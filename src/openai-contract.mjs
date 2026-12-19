@@ -1,14 +1,15 @@
 /** OpenAI compatibility contract v1: text/images Chat/Responses, JSON + SSE.
  * Known sampling controls are advisory and ignored; response_format and
  * text.format enforce validated Structured Outputs; other unknown keys remain
- * rejected. Safe Codex metadata is inert; tools use caller-owned protocol.
+ * rejected. output_config maps onto reasoning/structured controls.
+ * Safe Codex metadata is inert; tools use caller-owned protocol.
  * `native_search` is a documented Gemini-native opt-in, not OpenAI web_search.
  */
 import crypto from 'node:crypto';
 import { TOOL_LIMITS } from '../native-wire/consumer-tool-codec.mjs';
 import { plainObject, protocolError, parseBoundedJson, compileToolPolicy, isCompiledToolPolicy, getCompiledSerializedTools, validateToolCall, flattenMessages, buildToolInstruction } from './tool-protocol.mjs';
 import { PROMPT_TOOL_LIMITS, resolvePromptToolLimits, stripSchemaAnnotations } from './prompt-tool-schema.mjs';
-import { normalizeChatResponseFormat, normalizeResponsesText, buildStructuredOutputInstruction } from './gateway/structured-output.mjs';
+import { normalizeChatResponseFormat, normalizeResponsesText, normalizeOutputConfig, buildStructuredOutputInstruction } from './gateway/structured-output.mjs';
 import { isSafeWebUrl } from './image-url.mjs';
 import { MAX_IMAGES, MAX_IMAGE_URL_BYTES, MAX_TOTAL_IMAGE_URL_BYTES, createValidatedImageCache, normalizeImageUrl, normalizeAudioInput, normalizeVideoUrl, normalizeDocumentFile, resolveMaxImages, collectImageInputs } from './image-input.mjs';
 import { RESPONSE_TOOL_IDENTITIES, normalizeResponsesTools, responsesCallFields } from './responses-tool-namespaces.mjs';
@@ -150,9 +151,11 @@ export function freeTierEffectiveModel(model) {
 // Ordinary effort hints must never opt into native asynchronous Deep Think (3).
 // Extended thinking (2) is the existing normal-turn default, not an ordered scale.
 export const REASONING_EFFORT_LEVELS = Object.freeze({ none: 0, minimal: 0, low: 1, medium: 2, high: 2, xhigh: 2 });
-function thinkingSettings(body) {
+// 'max' clamps to 'xhigh' (level 2); level 3 needs explicit thinking_level (422s).
+const anthropicEffort = e => e === 'max' ? 'xhigh' : e;
+function thinkingSettings(body, outputConfigEffort = undefined) {
   const controls = [];
-  for (const effort of [body.reasoning_effort, body.reasoning?.effort]) {
+  for (const effort of [body.reasoning_effort, body.reasoning?.effort, outputConfigEffort]) {
     if (effort === undefined) continue;
     if (typeof effort !== 'string' || !Object.hasOwn(REASONING_EFFORT_LEVELS, effort)) fail('INVALID_REASONING_EFFORT');
     controls.push(REASONING_EFFORT_LEVELS[effort]);
@@ -437,7 +440,7 @@ function requestedModel(body) {
     alias: typeof model === 'string' ? canonicalModel(model) : model,
   };
 }
-function settings(body, { allowAutoModel = false } = {}) {
+function settings(body, { allowAutoModel = false } = {}, outputConfigEffort = undefined) {
   const { search, nativeTool, model, alias } = requestedModel(body);
   if (typeof model !== 'string') fail('UNSUPPORTED_MODEL', 400, 'model');
   const allowedModels = allowAutoModel || search ? [...NATIVE_MODELS, 'gemini-auto'] : NATIVE_MODELS;
@@ -445,7 +448,7 @@ function settings(body, { allowAutoModel = false } = {}) {
   // A fixed-level model (or Auto smart selection) carries a fixed/absent wire level, so caller
   // thinking hints are ignored rather than rejected. Native tool modes keep strict validation.
   const fixedLevel = fixedThinkingLevelFor(alias);
-  const thinking = fixedLevel ?? (ignoresThinkingInput(alias, { nativeTool }) ? 2 : thinkingSettings(body));
+  const thinking = fixedLevel ?? (ignoresThinkingInput(alias, { nativeTool }) ? 2 : thinkingSettings(body, outputConfigEffort));
   if (body.stream !== undefined && typeof body.stream !== 'boolean') fail('INVALID_STREAM', 400, 'stream');
   if (body.native_search !== undefined && typeof body.native_search !== 'boolean' && body.native_search !== 'auto') fail('INVALID_NATIVE_SEARCH', 400, 'native_search');
   if (body.native_youtube !== undefined && typeof body.native_youtube !== 'boolean') fail('INVALID_NATIVE_YOUTUBE', 400, 'native_youtube');
@@ -459,7 +462,7 @@ function settings(body, { allowAutoModel = false } = {}) {
 }
 // Known sampling/format hints are inert and deliberately omitted from the
 // canonical body, prompt and native request. Token hints remain disclosed below.
-function compatibility(payload, responses = false, { ignoreEffort = false } = {}) {
+function compatibility(payload, responses = false, { ignoreEffort = false, outputConfigEffort = undefined } = {}) {
   if (payload.store !== undefined && payload.store !== false && payload.store !== null) fail('UNSUPPORTED_STORE', 400, 'store');
   if (payload.parallel_tool_calls !== undefined && typeof payload.parallel_tool_calls !== 'boolean') fail('INVALID_PARALLEL_TOOL_CALLS', 400, 'parallel_tool_calls');
   let reasoning;
@@ -493,7 +496,8 @@ function compatibility(payload, responses = false, { ignoreEffort = false } = {}
     // Only retain that a hint was supplied, never its ignored value.
     tokenHints[key] = true;
   }
-  return { ...tokenHints, ...(payload.store === false ? { store: false } : {}), ...(payload.parallel_tool_calls === undefined ? {} : { parallel_tool_calls: payload.parallel_tool_calls }), ...(payload.reasoning_effort === undefined || ignoreEffort ? {} : {reasoning_effort:payload.reasoning_effort}), ...(reasoning ? { reasoning } : {}), ...(include ? { include } : {}), ...(prompt_cache_key !== undefined ? { prompt_cache_key } : {}), ...(client_metadata ? { client_metadata } : {}) };
+  const eff = ignoreEffort ? undefined : (payload.reasoning_effort ?? outputConfigEffort);
+  return { ...tokenHints, ...(payload.store === false ? { store: false } : {}), ...(payload.parallel_tool_calls === undefined ? {} : { parallel_tool_calls: payload.parallel_tool_calls }), ...(eff === undefined ? {} : {reasoning_effort:eff}), ...(reasoning ? { reasoning } : {}), ...(include ? { include } : {}), ...(prompt_cache_key !== undefined ? { prompt_cache_key } : {}), ...(client_metadata ? { client_metadata } : {}) };
 }
 
 function stripToolAnnotations(tools) {
@@ -629,14 +633,19 @@ export function normalizeChatRequest(payload, { allowAutoModel = false, maxImage
   const imageLimit = resolveMaxImages(maxImages);
   const resolvedToolLimits = toolLimits === undefined ? undefined : resolvePromptToolLimits(toolLimits);
   const imageCache = _imageCache ?? createValidatedImageCache();
-  keys(payload, ['model', 'messages', 'tools', 'tool_choice', 'thinking_level', 'reasoning_effort', 'stream', 'stream_options', 'store', 'parallel_tool_calls', 'reasoning', 'include', 'prompt_cache_key', 'client_metadata', 'native_search', 'native_youtube', 'max_tokens', 'max_completion_tokens', 'temperature', 'top_p', 'presence_penalty', 'frequency_penalty', 'seed', 'logprobs', 'top_logprobs', 'response_format', 'user', 'metadata', 'stop', 'n', 'service_tier', 'logit_bias', 'verbosity', 'modalities']);
+  keys(payload, ['model', 'messages', 'tools', 'tool_choice', 'thinking_level', 'reasoning_effort', 'stream', 'stream_options', 'store', 'parallel_tool_calls', 'reasoning', 'include', 'prompt_cache_key', 'client_metadata', 'native_search', 'native_youtube', 'max_tokens', 'max_completion_tokens', 'temperature', 'top_p', 'presence_penalty', 'frequency_penalty', 'seed', 'logprobs', 'top_logprobs', 'response_format', 'output_config', 'user', 'metadata', 'stop', 'n', 'service_tier', 'logit_bias', 'verbosity', 'modalities']);
   requestBudget(payload, { maxImages: imageLimit });
   validateInertOpenAIFields(payload);
+  const outputConfig = normalizeOutputConfig(payload.output_config);
+  const outputConfigEffort = anthropicEffort(outputConfig.effort);
   const requested = requestedModel(payload);
   const ignoreEffort = typeof requested.alias === 'string' && ignoresThinkingInput(requested.alias, { nativeTool: requested.nativeTool });
-  const compat = compatibility(payload, false, { ignoreEffort });
-  const resolved = settings(payload, { allowAutoModel });
-  const response_format = normalizeChatResponseFormat(payload.response_format);
+  const compat = compatibility(payload, false, { ignoreEffort, outputConfigEffort });
+  const resolved = settings(payload, { allowAutoModel }, outputConfigEffort);
+  const nativeResponseFormat = normalizeChatResponseFormat(payload.response_format);
+  const outputConfigFormat = outputConfig.responseFormat;
+  if (nativeResponseFormat && outputConfigFormat) fail('CONFLICTING_RESPONSE_FORMAT');
+  const response_format = nativeResponseFormat ?? outputConfigFormat;
   if (resolved.native_search && resolved.native_youtube) fail('NATIVE_TOOL_CONFLICT');
   if (resolved.native_search || resolved.native_youtube) {
     const prefix = resolved.native_youtube ? 'NATIVE_YOUTUBE' : 'NATIVE_SEARCH';
@@ -792,14 +801,18 @@ export function normalizeResponsesRequest(payload, { allowAutoModel = false, max
   const imageLimit = resolveMaxImages(maxImages);
   const resolvedToolLimits = toolLimits === undefined ? undefined : resolvePromptToolLimits(toolLimits);
   const imageCache = createValidatedImageCache();
-  keys(payload, ['model', 'input', 'instructions', 'tools', 'tool_choice', 'thinking_level', 'reasoning_effort', 'stream', 'store', 'parallel_tool_calls', 'reasoning', 'include', 'prompt_cache_key', 'client_metadata', 'native_search', 'native_youtube', 'temperature', 'top_p', 'max_output_tokens', 'text', 'user', 'metadata', 'service_tier', 'truncation']);
+  keys(payload, ['model', 'input', 'instructions', 'tools', 'tool_choice', 'thinking_level', 'reasoning_effort', 'stream', 'store', 'parallel_tool_calls', 'reasoning', 'include', 'prompt_cache_key', 'client_metadata', 'native_search', 'native_youtube', 'temperature', 'top_p', 'max_output_tokens', 'text', 'output_config', 'user', 'metadata', 'service_tier', 'truncation']);
   requestBudget(payload, { maxImages: imageLimit });
   validateInertOpenAIFields(payload, { responses: true });
+  const outputConfig = normalizeOutputConfig(payload.output_config);
+  const outputConfigEffort = anthropicEffort(outputConfig.effort);
   const requested = requestedModel(payload);
   const ignoreEffort = typeof requested.alias === 'string' && ignoresThinkingInput(requested.alias, { nativeTool: requested.nativeTool });
-  const compat = compatibility(payload, true, { ignoreEffort });
-  const resolved = settings(payload, { allowAutoModel });
-  const response_format = normalizeResponsesText(payload.text);
+  const compat = compatibility(payload, true, { ignoreEffort, outputConfigEffort });
+  const resolved = settings(payload, { allowAutoModel }, outputConfigEffort);
+  const nativeResponseFormat = normalizeResponsesText(payload.text);
+  if (nativeResponseFormat && outputConfig.responseFormat) fail('CONFLICTING_RESPONSE_FORMAT');
+  const response_format = nativeResponseFormat ?? outputConfig.responseFormat;
   const messages = [];
   if (payload.instructions !== undefined && payload.instructions !== null) messages.push({ role: 'system', content: text(payload.instructions) });
   const input = typeof payload.input === 'string' ? [{ role: 'user', content: payload.input }] : payload.input;

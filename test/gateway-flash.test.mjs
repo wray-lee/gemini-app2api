@@ -129,7 +129,7 @@ test('Helium refuses other resolved modes and legacy/missing field-30 attributio
   const f = await setup(t, {
     turns: [
       { text: 'SYNTHETIC_WRONG_MODEL_OUTPUT', mode: 6 },
-      { text: 'SYNTHETIC_WRONG_MODEL_OUTPUT', mode: 8, attribution: 'Used 4 Hydrogen High model' },
+      { text: 'SYNTHETIC_WRONG_MODEL_OUTPUT', mode: 8, attribution: 'Used 4 Helium High model' },
       { text: longDowngradeText, mode: 1, attribution: 'Used 3.5 Flash model' },
       { text: longDowngradeText, mode: 1, attribution: 'Used 3.5 Flash model' },
       { text: longDowngradeText, mode: 1, attribution: 'Used 3.5 Flash model' },
@@ -288,11 +288,11 @@ test('Helium accepts interleaved unresolved Legacy thinking frames before and af
       events: {
         async *[Symbol.asyncIterator]() {
           yield { type: 'frame', bytes: rawFrame(null, { mode: null, complete: false, attribution: 'Used Legacy model' }) };
-          yield { type: 'frame', bytes: rawFrame(null, { mode: 1, complete: false, attribution: 'Used 4 Hydrogen High model' }) };
+          yield { type: 'frame', bytes: rawFrame(null, { mode: 1, complete: false, attribution: 'Used 4 Helium High model' }) };
           yield { type: 'frame', bytes: rawFrame(null, { mode: 0, complete: false, attribution: 'Used Legacy model' }) };
-          yield { type: 'frame', bytes: rawFrame('Synthetic interleaved ', { mode: 1, complete: false, attribution: 'Used 4 Hydrogen High model' }) };
+          yield { type: 'frame', bytes: rawFrame('Synthetic interleaved ', { mode: 1, complete: false, attribution: 'Used 4 Helium High model' }) };
           yield { type: 'frame', bytes: rawFrame(null, { mode: null, complete: false, attribution: 'Used Legacy model' }) };
-          yield { type: 'frame', bytes: rawFrame('Synthetic interleaved Hydrogen answer', { mode: 1, complete: true, attribution: 'Used 4 Hydrogen High model' }) };
+          yield { type: 'frame', bytes: rawFrame('Synthetic interleaved Helium answer', { mode: 1, complete: true, attribution: 'Used 4 Helium High model' }) };
           yield { type: 'frame', bytes: rawFrame(null, { mode: null, complete: false, attribution: 'Used Legacy model' }) };
           yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
         },
@@ -306,7 +306,7 @@ test('Helium accepts interleaved unresolved Legacy thinking frames before and af
     const response = await f.api(path, { method: 'POST', body });
     assert.equal(response.status, 200);
     const wire = await response.text();
-    assert.ok(wire.includes('Synthetic interleaved Hydrogen answer'));
+    assert.ok(wire.includes('Synthetic interleaved Helium answer'));
   }
   const account = (await (await f.admin('accounts')).json()).accounts[0];
   assert.equal(account.modelStates[HELIUM].state, 'verified');

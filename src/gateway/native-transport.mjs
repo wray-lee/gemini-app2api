@@ -16,6 +16,7 @@ import {
   GrpcMessageReader,
   frameGrpcMessage,
   NATIVE_VERSION,
+  NATIVE_PERSISTENT_CLIENT_VERSION,
 } from "../../native-wire/robin-current.mjs";
 import { fault } from "./oauth-client-defaults.mjs";
 import { PROMPT_MAX_BYTES, temporaryChatForMode } from "../openai-contract.mjs";
@@ -61,6 +62,7 @@ export const NATIVE_RPC =
 // ProcessQuery compatibility snapshot shared with native-wire/robin-current.mjs.
 // A protocol constant, not a runtime App dependency or copied device identity.
 export const NATIVE_COMPATIBILITY_VERSION = NATIVE_VERSION;
+export const NATIVE_PERSISTENT_COMPATIBILITY_VERSION = NATIVE_PERSISTENT_CLIENT_VERSION;
 const FRAME2_LEAD = Buffer.concat([v(1, 1), varint(1007n * 8n + 2n)]);
 const FRAME2_INNER_TAG = varint(1n * 8n + 2n);
 const FRAME3_WIRE = frameGrpcMessage(
@@ -105,6 +107,7 @@ export function openDirectTurn(
     thinkingLevel = 2,
     smartModelSelection = false,
     temporaryChat,
+    clientVersion,
     continuation,
     timeoutMs = 180000,
     pingIntervalMs,
@@ -161,7 +164,7 @@ export function openDirectTurn(
       clientType: 21,
       languageCode: "en",
       interfaceLanguageCode: "en",
-      clientVersion: NATIVE_COMPATIBILITY_VERSION,
+      clientVersion: clientVersion ?? NATIVE_COMPATIBILITY_VERSION,
       clientInstanceId: crypto.randomUUID(),
       triggerType: 1,
       uiSource: 1,

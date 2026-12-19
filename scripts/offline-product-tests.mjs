@@ -67,6 +67,7 @@ export const productTests = Object.freeze([
   'test/gateway-tool-fences.test.mjs',
   'test/gateway-tos.test.mjs',
   'test/gateway-prefix-cache.test.mjs',
+  'test/gateway-persistent-chat.test.mjs',
   'test/plugin-prefix-cache.test.mjs',
   'test/gateway-traffic-shaping.test.mjs',
   'test/gateway-transport.test.mjs',

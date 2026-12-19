@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { parse } from '../native-wire/protobuf.mjs';
-import { decodeClientGenerateResponseFields, decodeContinuationResponse, inspectNativeToolReports } from '../native-wire/robin-current.mjs';
+import { decodeClientGenerateResponseFields, decodeContinuationResponse, inspectNativeToolReports, NATIVE_PERSISTENT_CLIENT_VERSION } from '../native-wire/robin-current.mjs';
 import { ProtocolError, protocolError, compileToolPolicy, isCompiledToolPolicy, createToolCallSplitter, validateToolCompletion } from './tool-protocol.mjs';
 import { resolvePromptToolLimits } from './prompt-tool-schema.mjs';
 import { MODEL_ALIASES, MODEL_ATTRIBUTION, MODEL_MODES, MODEL_SPECS, NATIVE_MODELS, ATTRIBUTION_TESTS, PROMPT_MAX_BYTES, CANONICAL_BUILT, requiresAttribution, canonicalModel, normalizeChatRequest, normalizeResponsesRequest, buildCanonicalPrompt, writeChatResponse, writeResponsesResponse, temporaryChatForMode } from './openai-contract.mjs';
@@ -223,7 +223,7 @@ export const EXECUTE_NATIVE_TURN = Symbol('executeNativeTurn');
 export const INSPECTED_TOOL_REPORTS = Symbol('inspectedToolReports');
 
 export class NativeDirectProvider {
-  constructor(authManager, { openTurn, uploadImages = uploadNativeImages, downloadImages = downloadRemoteImages, deleteConversation = undefined, nativeToolRunner = undefined, blobCache = createImageBlobCache(), timeoutMs = 600_000, postCompleteGraceMs = 2_000, postToolIdleMs = 6_000, postOutputIdleMs = 15_000, postOutputToolIdleMs = undefined, maxPostOutputThoughtHoldMs = undefined, modelAlias = 'gemini-neon', continuation = false, allowTextSnapshotReplacement = false, allowAutoModel = false } = {}) {
+  constructor(authManager, { openTurn, uploadImages = uploadNativeImages, downloadImages = downloadRemoteImages, deleteConversation = undefined, nativeToolRunner = undefined, blobCache = createImageBlobCache(), timeoutMs = 600_000, postCompleteGraceMs = 2_000, postToolIdleMs = 6_000, postOutputIdleMs = 15_000, postOutputToolIdleMs = undefined, maxPostOutputThoughtHoldMs = undefined, modelAlias = 'gemini-neon', continuation = false, allowTextSnapshotReplacement = false, allowAutoModel = false, persistentChat = false, onConversationObserved = undefined } = {}) {
     if (!authManager || typeof authManager.getValidAccessToken !== 'function') throw new TypeError('authManager.getValidAccessToken required');
     if (typeof openTurn !== 'function') throw new TypeError('openTurn required');
     if (typeof uploadImages !== 'function') throw new TypeError('uploadImages required');
@@ -242,6 +242,8 @@ export class NativeDirectProvider {
       : validateIdleMs(maxPostOutputThoughtHoldMs, 'maxPostOutputThoughtHoldMs');
     if (continuation !== false) throw protocolError('UNSUPPORTED_CONTINUATION', 400);
     if (typeof allowAutoModel !== 'boolean') throw new TypeError('invalid auto model policy');
+    if (typeof persistentChat !== 'boolean') throw new TypeError('invalid persistent chat policy');
+    if (onConversationObserved !== undefined && typeof onConversationObserved !== 'function') throw new TypeError('invalid conversation observer');
     const resolvedAlias = canonicalModel(modelAlias);
     const allowedModels = allowAutoModel ? [...NATIVE_MODELS, 'gemini-auto'] : NATIVE_MODELS;
     if (!allowedModels.includes(resolvedAlias)) throw protocolError('UNSUPPORTED_MODEL', 400);
@@ -258,6 +260,8 @@ export class NativeDirectProvider {
     if (typeof allowTextSnapshotReplacement !== 'boolean') throw new TypeError('invalid snapshot policy');
     this.allowTextSnapshotReplacement = allowTextSnapshotReplacement;
     this.allowAutoModel = allowAutoModel;
+    this.persistentChat = persistentChat;
+    this.onConversationObserved = onConversationObserved ?? null;
     this.modelAlias = resolvedAlias; this.continuationEnabled = false;
   }
 
@@ -376,6 +380,15 @@ export class NativeDirectProvider {
     // Never seed/capture continuation when a retry appended toolRecoveryInstruction,
     // because the upstream prompt diverges from the client's canonical history.
     const captureContinuation = Boolean((context.captureContinuation === true && !recoveryInstruction) || continuationRequest);
+    // Native tools and account tests retain their existing conversation lifecycle.
+    const persistentTurn = this.persistentChat === true && context.accountTest !== true && !body.native_search && !body.native_youtube;
+    const observedConversations = new Set();
+    const observeConversation = (conversationId) => {
+      if (!persistentTurn || !conversationId || typeof conversationId !== 'string') return;
+      if (observedConversations.has(conversationId)) return;
+      observedConversations.add(conversationId);
+      this.onConversationObserved?.(accountId, conversationId);
+    };
     if (
       continuationRequest &&
       Array.isArray(context.wireMessages) &&
@@ -420,6 +433,9 @@ export class NativeDirectProvider {
     let observedFallback = null, downgradeReason = null, observedAttribution = null;
     const attributionMatches = value => requiredAttribution === null || requiredAttribution(value);
     const attributionVerified = () => attributionMatches(observedAttribution);
+    let downgradeTrigger = null;
+    // Evidence only: first proven trigger wins; gates unchanged.
+    const markDowngradeTrigger = trigger => { if (downgradeTrigger === null) downgradeTrigger = trigger; };
     let snapshotId = null, revisionCount = 0, quotaObservation = null, quotaFrames = 0;
     let capturedContinuation = null, observed1003ConvId = null, observed1014ConvId = null, convIdConflict = false, continuationHandleRejection = null;
     let continuationVerified = !continuationRequest;
@@ -574,6 +590,7 @@ export class NativeDirectProvider {
       }
     };
     try {
+      if (persistentTurn && continuationRequest) observeConversation(continuationRequest.expectedConvId);
       if (images.some(image => image.url)) {
         phase = 'upload';
         const downloadStart = performance.now();
@@ -607,7 +624,8 @@ export class NativeDirectProvider {
         phase = 'open';
         let markOpenHeaders = null;
         try { markOpenHeaders = context.timing?.openStart?.() ?? null; } catch {}
-        turn = openTurn(token, { messages, images: attachments, temporaryChat: temporaryChatForMode(modeCategory),
+        turn = openTurn(token, { messages, images: attachments, temporaryChat: persistentTurn ? false : temporaryChatForMode(modeCategory),
+          ...(persistentTurn ? { clientVersion: NATIVE_PERSISTENT_CLIENT_VERSION } : {}),
           ...(continuationRequest ? { continuation: continuationRequest.bytes } : {}),
           modeCategory: isAutoModel ? null : modeCategory,
           thinkingLevel: isAutoModel ? null : body.thinking_level,
@@ -769,7 +787,7 @@ export class NativeDirectProvider {
             fail('NATIVE_RESPONSE_LIMIT');
           }
           phase = 'decode';
-          if (captureContinuation) {
+          if (captureContinuation || persistentTurn) {
             const decoded1014 = decodeContinuationHandle(event.bytes);
             const ext1014 = decoded1014.handle;
             if (decoded1014.reason) {
@@ -794,7 +812,8 @@ export class NativeDirectProvider {
                 convIdConflict = true;
               }
               observed1014ConvId = ext1014.conversationId;
-              capturedContinuation = ext1014;
+              if (captureContinuation) capturedContinuation = ext1014;
+              observeConversation(ext1014.conversationId);
             }
           }
           const info = frameInfo(event.bytes, { includeThoughts, preferWrappedThought: thoughtWrapped12_1_1, nativeToolTurn: turn[INSPECTED_TOOL_REPORTS] === true });
@@ -811,7 +830,9 @@ export class NativeDirectProvider {
               convIdConflict = true;
             }
             observed1003ConvId = info.conversationId;
+            observeConversation(info.conversationId);
           }
+          if (persistentTurn && !captureContinuation && info?.conversationId) observeConversation(info.conversationId);
           if (continuationRequest && !continuationVerified && info && ((info.text !== null && info.text.length > 0) || info.completed === true)) {
             try { turn?.cancel(); } catch {}
             fail('CONTINUATION_STALE_HANDLE', 502);
@@ -834,13 +855,14 @@ export class NativeDirectProvider {
           }
           if (frameResolved && info.attribution !== null && info.attribution.length > 0) {
             observedAttribution = info.attribution;
-            if (!attributionMatches(info.attribution)) downgrade = true;
+            if (!attributionMatches(info.attribution)) { downgrade = true; markDowngradeTrigger('attribution'); }
           }
           // Final generate evidence must name the requested mode unless auto selection is enabled.
           // Prior proven rejection is sticky; an unresolved zero is not a proven downgrade.
           if (!isAutoModel || autoSearch) {
-            if (!isAutoModel && observedMode !== null && observedMode !== 0 && observedMode !== modeCategory) downgrade = true;
-            if (info.fallback === 1 || (info.downgradeReason !== null && info.downgradeReason !== undefined && info.downgradeReason !== 0)) downgrade = true;
+            if (!isAutoModel && observedMode !== null && observedMode !== 0 && observedMode !== modeCategory) { downgrade = true; markDowngradeTrigger('mode'); }
+            if (info.fallback === 1) { downgrade = true; markDowngradeTrigger('fallback'); }
+            if (info.downgradeReason !== null && info.downgradeReason !== undefined && info.downgradeReason !== 0) { downgrade = true; markDowngradeTrigger('reason'); }
           }
           if (info.thinkingLevel !== null && info.thinkingLevel !== undefined) {
             if (!Number.isSafeInteger(info.thinkingLevel) || info.thinkingLevel < 0 || info.thinkingLevel > 4) fail('INVALID_NATIVE_THINKING_LEVEL');
@@ -1106,7 +1128,7 @@ export class NativeDirectProvider {
       if (outputShape.nativeRefusalPresent) fail('NATIVE_RESPONSE_REFUSED', 422);
       if (readExit === 'deferred_tool_error' && liveToolError) {
         if (!modeMatches(observedMode)) fail('MISSING_NATIVE_MODE_EVIDENCE');
-        if (!attributionVerified()) fail('MODEL_DOWNGRADE_REJECTED');
+        if (!attributionVerified()) { markDowngradeTrigger('missing_attribution'); fail('MODEL_DOWNGRADE_REJECTED'); }
         throw liveToolError;
       }
       if (!ended) fail('INCOMPLETE_NATIVE_RESPONSE');
@@ -1115,7 +1137,7 @@ export class NativeDirectProvider {
       if (ASYNC_DEEP_THINK_PLACEHOLDER_RE.test(rawText)) fail('NATIVE_ASYNC_RESPONSE_UNSUPPORTED', 422);
       if (!modelComplete) fail('INCOMPLETE_NATIVE_RESPONSE');
       if (!modeMatches(observedMode)) fail('MISSING_NATIVE_MODE_EVIDENCE');
-      if (!attributionVerified()) fail('MODEL_DOWNGRADE_REJECTED');
+      if (!attributionVerified()) { markDowngradeTrigger('missing_attribution'); fail('MODEL_DOWNGRADE_REJECTED'); }
       if (!rawText.trim()) {
         if (outputShape.nativeShareableTextBytes || outputShape.nativeStructuredOutputPresent) fail('NATIVE_OUTPUT_NOT_TEXT', 422);
         emptyResponseReason = rawText.length ? 'whitespace_only' : outputShape.nativeThoughtsPresent ? 'thoughts_only' : 'no_text';
@@ -1185,6 +1207,7 @@ export class NativeDirectProvider {
         thinkingLevel: observedThinking,
         continued: Boolean(continuationRequest),
         ...(cleanWireComplete ? { continuationHandle: { conversationId: capturedContinuation.conversationId, bytes: Buffer.from(capturedContinuation.bytes) } } : {}),
+        ...(persistentTurn ? { persistentConversationIds: [...observedConversations] } : {}),
         ...(!cleanWireComplete && withheldHandleRejection ? { continuationHandleRejection: withheldHandleRejection } : {}),
       };
       const effort = body.reasoning_effort ?? body.reasoning?.effort;
@@ -1195,6 +1218,7 @@ export class NativeDirectProvider {
       result.nativeEvidence = safeNativeEvidence({ phase: 'validate', upstreamHttpStatus: httpStatus, grpcStatus: grpc,
         wireEnded: ended, modelCompleted: modelComplete, frameCount: frames, receivedBytes: received,
         observedMode, observedThinking, fallback: observedFallback, downgradeReason,
+        attributionPresent: observedAttribution !== null && observedAttribution.length > 0, attributionVerified: attributionVerified(), downgradeTrigger, readExit,
         nativeTextBytes: Buffer.byteLength(rawText), ...outputShape,
         nativeResponseRevisions: revisionCount, nativeResponseIdentityVerified: snapshotId !== null });
       phase = 'output';
@@ -1241,6 +1265,7 @@ export class NativeDirectProvider {
         }
       }
       const safe = safeFailure(error);
+      if (persistentTurn && observedConversations.size) safe.persistentConversationIds = [...observedConversations];
       if (!modeVerified) safe.unverifiedOutput = true;
       note('provider_failure', { code: safe.code });
       let transport = {};
@@ -1266,6 +1291,7 @@ export class NativeDirectProvider {
         frameCount: frames, receivedBytes: transport.receivedBytes ?? received,
         observedMode, observedThinking,
         fallback: observedFallback, downgradeReason,
+        attributionPresent: observedAttribution !== null && observedAttribution.length > 0, attributionVerified: attributionVerified(), downgradeTrigger, readExit,
         toolProtocolReason: safe.toolProtocolReason,
         ...((readExit === 'deferred_tool_error' || (readExit === 'complete_grace' && phase === 'validate' && TOOL_ERRORS.has(safe.code))) ? { toolErrorEarlyStop: true } : {}),
         ...(outputObserved ? { nativeTextBytes: Buffer.byteLength(rawText), ...outputShape,

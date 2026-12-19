@@ -31,6 +31,8 @@
 
 ---
 
+啟用 `GATEWAY_PERSISTENT_CHAT=1` 可為普通 Chat/Responses 使用持久會話，實測恢復 Neon 和 Helium，Carbon 仍回傳 `MODEL_DOWNGRADE_REJECTED`。會話沿用現有 continuation cache，閒置 25 分鐘失效，自動清理另留 5 分鐘餘量，每 60 秒檢查。未重用的會話在 turn 結束後即可刪除。待刪 ID 持久化，失敗保留並 backoff 重試，重啟補刪。僅刪除閘道自身記錄的會話。Google 歷史在刪除成功前可見，無法保證 Google 後端副本立即清除，也無法撤銷先前的 memory、訓練或人工審閱。預設關閉，media、native search/YouTube 和帳號測試維持原有 temporary chat 行為，帳號測試仍可能回報降級。
+
 <a id="quick-start"></a>
 ## 快速開始
 
@@ -116,6 +118,7 @@ docker run -d --name gemini-app2api --init --restart unless-stopped \
 | **MCP 端點** | `http://127.0.0.1:18989/mcp` *（Streamable HTTP；可於後台 **設定** 一鍵開關；stdio 橋接可用 `bin/gemini-gateway mcp`）* |
 | **API Key** | 於後台 **API keys** 建立的客戶端金鑰 *（同時驗證 `/v1/*` 與 `/mcp`）* |
 | **模型** | `gemini-neon` *（旗艦 Pro；`gemini-argon` 自動別名至此）*、`gemini-carbon` *（Gemini 4 Carbon；符合資格的 Google AI Pro / Ultra 帳戶）*、`gemini-helium` *（高速）*、`gemini-helium-low` *（高速・固定低 thinking；Free 可選）*、`gemini-flash-lite`（[參考型號對照](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)） |
+
 | **端點** | `GET /v1/models` · `POST /v1/chat/completions` · `POST /v1/responses` · `POST /v1/images/generations` · `POST /v1/music/generations` · `POST /v1/videos/generations` · `POST /mcp`（[完整規格](docs/API_SUPPORT.md)） |
 
 ```sh
@@ -187,6 +190,7 @@ Gemini AI Pro 帳戶實測 `GetUsageInfo` 參考數據（`neon_pro_policy`，非
 | 多工具 Agent 呼叫步驟（`thinking=2`） | 每週 `~0.024%`（`~8s`） | 每週 `~0.037%`（`~14s`） | `~1.56×` |
 | 標準 ~14 KB 規劃輸出（`thinking=0`） | 每週 `~0.017%`（`~28s`） | 每週 `~0.086%`（`~36s`） | `~5.1×` |
 | 單帳號 5 小時滾動視窗推估容量 | `~40` 次大重寫 / `~210` 次工具步 | `~20` 次大重寫 / `~135` 次工具步 | — |
+
 
 ---
 

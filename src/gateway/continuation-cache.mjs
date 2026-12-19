@@ -626,6 +626,18 @@ export class ContinuationCache {
     if (Number.isFinite(bytes) && bytes > 0) this.#savedWireBytes += Math.floor(bytes);
   }
 
+  // Persistent-chat ledger hooks: a conversation is live while any cursor points at it.
+  hasConversation(conversationId) {
+    return typeof conversationId === "string" && this.#byConvId.has(conversationId);
+  }
+
+  evictConversation(conversationId) {
+    const entry = this.#byConvId.get(conversationId);
+    if (!entry) return false;
+    this.#deleteEntry(entry, true);
+    return true;
+  }
+
   evictByAccount(accountId) {
     if (!accountId) return 0;
     this.#accountEpochs.set(accountId, (this.#accountEpochs.get(accountId) ?? 0) + 1);

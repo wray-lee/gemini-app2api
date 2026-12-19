@@ -36,7 +36,7 @@ export const textFrame = (
   mode = 3,
   thinking = 2,
   attribution = mode === 1
-    ? "Used 4 Hydrogen High model"
+    ? "Used 4 Helium High model"
     : mode === 3
       ? "Used 4 Neon High model"
       : mode === 8
@@ -90,6 +90,9 @@ export async function fixture({
   downgradeBackoffScheduleMs = undefined,
   downgradeBackoffJitter = undefined,
   chatStreamThoughts = false,
+  allowPersistentChat = false,
+  deleteConversation = undefined,
+  persistentConversationId = "synthetic-persistent-conversation",
   prefixCacheLimits = undefined,
   toolLimits = undefined,
 } = {}) {
@@ -156,6 +159,8 @@ export async function fixture({
     ...(downgradeBackoffScheduleMs !== undefined ? { downgradeBackoffScheduleMs } : {}),
     ...(downgradeBackoffJitter !== undefined ? { downgradeBackoffJitter } : {}),
     chatStreamThoughts,
+    allowPersistentChat,
+    ...(deleteConversation ? { deleteConversation } : {}),
     ...(prefixCacheLimits !== undefined ? { prefixCacheLimits } : {}),
     ...(toolLimits !== undefined ? { toolLimits } : {}),
     downloadImages,
@@ -188,7 +193,7 @@ export async function fixture({
                   Object.hasOwn(next, "attribution")
                   ? next.attribution
                   : frameMode === 1
-                    ? "Used 4 Hydrogen High model"
+                    ? "Used 4 Helium High model"
                     : frameMode === 3
                       ? "Used 4 Neon High model"
                       : frameMode === 8
@@ -198,7 +203,7 @@ export async function fixture({
             };
             yield {
               type: "frame",
-              bytes: m(1014, m(1, m(1, Buffer.from("synthetic-conversation")))),
+              bytes: m(1014, m(1, m(1, Buffer.from(persistentConversationId)))),
             };
             yield { type: "end", httpStatus: 200, grpcStatus: 0 };
           },
@@ -257,6 +262,8 @@ export async function fixture({
     cookie,
     csrf: login.csrf,
     seen,
+    directory,
+    persistentLedger: app.persistentLedger ?? null,
     get cancelled() {
       return cancelled;
     },

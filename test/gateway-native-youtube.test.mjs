@@ -45,7 +45,7 @@ const ytFrame = ({
       : mode === 3
         ? "Used 4 Neon High model"
         : mode === 1
-          ? "Used 4 Hydrogen model"
+          ? "Used 4 Helium model"
           : null;
   const toolFields = tools.map((t) =>
     m(t.channel, m(2, Buffer.concat([str(1, t.id), v(3, t.state ?? 4)]))),
@@ -284,7 +284,7 @@ test("nativeYoutubeEnabled defaults false, blocks /v1/* and /mcp with 403 NATIVE
       assert.equal(res.status, 200, `${route} stream=${stream}`);
       const raw = await res.text();
       assert.match(raw, /Video summary with timestamp/);
-      assert.doesNotMatch(raw, /conv_yt_synthetic_123|Used 4 Hydrogen model|"attribution"/);
+      assert.doesNotMatch(raw, /conv_yt_synthetic_123|Used 4 Helium model|"attribution"/);
       assert.equal(f.seen.at(-1).temporaryChat, false);
       assert.equal(f.seen.at(-1).allowNativeTools, true);
       assert.deepEqual(f.deleted.at(-1), { token: "synthetic-yt-token", conversationId: "conv_yt_synthetic_123" });
@@ -462,7 +462,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
         Buffer.concat([
           m(1, Buffer.concat([str(1, "resp_yt_f14"), m(2, str(1, "Video summary with card")), m(14, Buffer.from([0xff, 0xff]))])),
           m(2, Buffer.concat([str(1, "conv_yt_f14"), str(2, "req_1")])),
-          str(30, "Used 4 Hydrogen model"),
+          str(30, "Used 4 Helium model"),
           v(9, 1),
           v(41, 1),
           v(42, 1),
@@ -490,7 +490,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
         Buffer.concat([
           m(1, Buffer.concat([str(1, "resp_unclass"), m(2, str(1, "Unclassified secret"))])),
           m(2, Buffer.concat([str(1, "conv_yt_unclass"), str(2, "req_1")])),
-          str(30, "Used 4 Hydrogen model"),
+          str(30, "Used 4 Helium model"),
           v(9, 1),
           v(41, 1),
           v(42, 1),
@@ -599,6 +599,9 @@ test("deleteNativeConversation encodes DeleteConversation protobuf payload and f
 
   const rejected = await deleteNativeConversation("tok-clean", "conv_abc_99", { connect: mockConnect(7) });
   assert.deepEqual(rejected, { ok: false, code: "CLEANUP_REJECTED" });
+
+  const notFound = await deleteNativeConversation("tok-clean", "conv_abc_99", { connect: mockConnect(5) });
+  assert.deepEqual(notFound, { ok: false, code: "CLEANUP_NOT_FOUND" });
 
   const invalidGrpc = await deleteNativeConversation("tok-clean", "conv_abc_99", { connect: mockConnect(99) });
   assert.deepEqual(invalidGrpc, { ok: false, code: "CLEANUP_REJECTED" });

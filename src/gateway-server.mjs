@@ -124,6 +124,8 @@ try {
   if (emptyFailover !== undefined && !["0", "1"].includes(emptyFailover)) throw fault("INVALID_EMPTY_RESPONSE_FAILOVER");
   const automaticRecovery = process.env.GATEWAY_AUTOMATIC_RECOVERY;
   if (automaticRecovery !== undefined && !['0', '1'].includes(automaticRecovery)) throw fault('INVALID_AUTOMATIC_RECOVERY');
+  const persistentChat = process.env.GATEWAY_PERSISTENT_CHAT;
+  if (persistentChat !== undefined && !['0', '1'].includes(persistentChat)) throw fault('INVALID_PERSISTENT_CHAT');
   const chatStreamThoughts = parseChatStreamThoughtsEnv(process.env.GATEWAY_CHAT_STREAM_THOUGHTS);
   // Fail fast on invalid HTTP/2 keepalive or prefix-cache capacity overrides.
   parseHttp2PingIntervalEnv(process.env[HTTP2_PING_INTERVAL_ENV]);
@@ -137,6 +139,7 @@ try {
     allowQuotaFailover: quotaFailover === "1",
     allowEmptyResponseFailover: emptyFailover === "1",
     allowAutomaticRecovery: automaticRecovery === '1',
+    allowPersistentChat: persistentChat === '1',
     routingAccountIds,
     probeHosts,
     callbackPort,

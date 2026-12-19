@@ -105,6 +105,10 @@ See [Operations Guide](docs/OPERATIONS.md#docker--linux-loopback-publishing--lin
 
 **Finish setup in browser:** Open **http://127.0.0.1:18989/admin/** → **Accounts → + Google sign-in** → click **Test** to verify entitlement → **API keys → Create key**.
 
+**Optional persistent chat (`GATEWAY_PERSISTENT_CHAT=1`)** uses non-temporary conversations and a current client version for ordinary chat turns. This restored Neon and Helium in live checks after temporary requests began resolving to Auto on 2026-12-18. Carbon still returned `MODEL_DOWNGRADE_REJECTED`. The existing continuation cache reuses conversations for up to 25 idle minutes. A durable ledger schedules deletion after the cursor expires, with a 5-minute margin and a 60-second sweep. Non-reused conversations are eligible for deletion after their turn. Failed deletions remain queued with backoff, and startup retries recorded conversations because in-memory cursors do not survive restart. Only IDs observed by this gateway are deleted. A corrupt ledger blocks startup, and storage or capacity failures reject new persistent turns.
+
+**Privacy and scope** — Google stores these conversations in account history until deletion succeeds. Deletion is best effort and cannot guarantee immediate removal of Google-held copies or undo earlier use for memory, training or human review. Keep Activity remains an account-level choice. Use a dedicated account if accepting this trade-off. Media, native search, native YouTube, MCP media tools and account tests retain their existing temporary-chat behavior. Account tests can therefore still report downgrade rejection. The default is off.
+
 ---
 
 <a id="connect-your-client"></a>
@@ -116,6 +120,7 @@ See [Operations Guide](docs/OPERATIONS.md#docker--linux-loopback-publishing--lin
 | **MCP Endpoint** | `http://127.0.0.1:18989/mcp` *(Streamable HTTP; toggleable in Admin **Settings**; stdio bridge via `bin/gemini-gateway mcp`)* |
 | **API Key** | Client key from **API keys** *(authenticates both `/v1/*` and `/mcp`)* |
 | **Models** | `gemini-neon` *(flagship Pro; `gemini-argon` aliases here)*, `gemini-carbon` *(Gemini 4 Carbon; eligible Google AI Pro / Ultra accounts)*, `gemini-helium` *(fast)*, `gemini-helium-low` *(fast, fixed low thinking — the Free-tier selectable explicit mode)*, `gemini-flash-lite` ([reference mapping](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)) |
+
 | **Endpoints** | `GET /v1/models` · `POST /v1/chat/completions` · `POST /v1/responses` · `POST /v1/images/generations` · `POST /v1/music/generations` · `POST /v1/videos/generations` · `POST /mcp` ([full contract](docs/API_SUPPORT.md)) |
 
 ```sh
@@ -187,6 +192,7 @@ Empirical `GetUsageInfo` observations on Gemini AI Pro accounts (`neon_pro_polic
 | Multi-tool agent `tool_call` step (`thinking=2`) | `~0.024%` weekly (`~8s`) | `~0.037%` weekly (`~14s`) | `~1.56×` |
 | Standard ~14 KB plan (`thinking=0`) | `~0.017%` weekly (`~28s`) | `~0.086%` weekly (`~36s`) | `~5.1×` |
 | Est. 5-hour single-account capacity | `~40` rewrites / `~210` tool steps | `~20` rewrites / `~135` tool steps | — |
+
 
 ---
 
