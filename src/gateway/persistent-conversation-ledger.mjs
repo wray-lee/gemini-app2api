@@ -88,7 +88,7 @@ export class PersistentConversationLedger {
     const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.entries) ? parsed.entries : null;
     if (!list) {
       try {
-        fs.renameSync(this.#file, );
+        fs.renameSync(this.#file, `${this.#file}.corrupt-${this.now()}`);
       } catch {}
       return;
     }
