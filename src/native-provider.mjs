@@ -425,6 +425,9 @@ export class NativeDirectProvider {
     let observedFallback = null, downgradeReason = null, observedAttribution = null;
     const attributionMatches = value => (!requiresHelium || HELIUM_ATTRIBUTION.test(value ?? '')) && (!requiresNeon || NEON_ATTRIBUTION.test(value ?? '')) && (!requiresCarbon || CARBON_ATTRIBUTION.test(value ?? ''));
     const attributionVerified = () => attributionMatches(observedAttribution);
+    let downgradeTrigger = null;
+    // Evidence only: first proven trigger wins; gates unchanged.
+    const markDowngradeTrigger = trigger => { if (downgradeTrigger === null) downgradeTrigger = trigger; };
     let snapshotId = null, revisionCount = 0, quotaObservation = null, quotaFrames = 0;
     let capturedContinuation = null, observed1003ConvId = null, observed1014ConvId = null, convIdConflict = false, continuationHandleRejection = null;
     let continuationVerified = !continuationRequest;
@@ -844,13 +847,14 @@ export class NativeDirectProvider {
           }
           if (frameResolved && info.attribution !== null && info.attribution.length > 0) {
             observedAttribution = info.attribution;
-            if (!attributionMatches(info.attribution)) downgrade = true;
+            if (!attributionMatches(info.attribution)) { downgrade = true; markDowngradeTrigger('attribution'); }
           }
           // Final generate evidence must name the requested mode unless auto selection is enabled.
           // Prior proven rejection is sticky; an unresolved zero is not a proven downgrade.
           if (!isAutoModel) {
-            if (observedMode !== null && observedMode !== 0 && observedMode !== modeCategory) downgrade = true;
-            if (info.fallback === 1 || (info.downgradeReason !== null && info.downgradeReason !== undefined && info.downgradeReason !== 0)) downgrade = true;
+            if (observedMode !== null && observedMode !== 0 && observedMode !== modeCategory) { downgrade = true; markDowngradeTrigger('mode'); }
+            if (info.fallback === 1) { downgrade = true; markDowngradeTrigger('fallback'); }
+            if (info.downgradeReason !== null && info.downgradeReason !== undefined && info.downgradeReason !== 0) { downgrade = true; markDowngradeTrigger('reason'); }
           }
           if (info.thinkingLevel !== null && info.thinkingLevel !== undefined) {
             if (!Number.isSafeInteger(info.thinkingLevel) || info.thinkingLevel < 0 || info.thinkingLevel > 4) fail('INVALID_NATIVE_THINKING_LEVEL');
@@ -1116,7 +1120,7 @@ export class NativeDirectProvider {
       if (outputShape.nativeRefusalPresent) fail('NATIVE_RESPONSE_REFUSED', 422);
       if (readExit === 'deferred_tool_error' && liveToolError) {
         if (!modeMatches(observedMode)) fail('MISSING_NATIVE_MODE_EVIDENCE');
-        if (!attributionVerified()) fail('MODEL_DOWNGRADE_REJECTED');
+        if (!attributionVerified()) { markDowngradeTrigger('missing_attribution'); fail('MODEL_DOWNGRADE_REJECTED'); }
         throw liveToolError;
       }
       if (!ended) fail('INCOMPLETE_NATIVE_RESPONSE');
@@ -1125,7 +1129,7 @@ export class NativeDirectProvider {
       if (ASYNC_DEEP_THINK_PLACEHOLDER_RE.test(rawText)) fail('NATIVE_ASYNC_RESPONSE_UNSUPPORTED', 422);
       if (!modelComplete) fail('INCOMPLETE_NATIVE_RESPONSE');
       if (!modeMatches(observedMode)) fail('MISSING_NATIVE_MODE_EVIDENCE');
-      if (!attributionVerified()) fail('MODEL_DOWNGRADE_REJECTED');
+      if (!attributionVerified()) { markDowngradeTrigger('missing_attribution'); fail('MODEL_DOWNGRADE_REJECTED'); }
       if (!rawText.trim()) {
         if (outputShape.nativeShareableTextBytes || outputShape.nativeStructuredOutputPresent) fail('NATIVE_OUTPUT_NOT_TEXT', 422);
         emptyResponseReason = rawText.length ? 'whitespace_only' : outputShape.nativeThoughtsPresent ? 'thoughts_only' : 'no_text';
@@ -1206,6 +1210,7 @@ export class NativeDirectProvider {
       result.nativeEvidence = safeNativeEvidence({ phase: 'validate', upstreamHttpStatus: httpStatus, grpcStatus: grpc,
         wireEnded: ended, modelCompleted: modelComplete, frameCount: frames, receivedBytes: received,
         observedMode, observedThinking, fallback: observedFallback, downgradeReason,
+        attributionPresent: observedAttribution !== null && observedAttribution.length > 0, attributionVerified: attributionVerified(), downgradeTrigger, readExit,
         nativeTextBytes: Buffer.byteLength(rawText), ...outputShape,
         nativeResponseRevisions: revisionCount, nativeResponseIdentityVerified: snapshotId !== null });
       phase = 'output';
@@ -1277,6 +1282,7 @@ export class NativeDirectProvider {
         frameCount: frames, receivedBytes: transport.receivedBytes ?? received,
         observedMode, observedThinking,
         fallback: observedFallback, downgradeReason,
+        attributionPresent: observedAttribution !== null && observedAttribution.length > 0, attributionVerified: attributionVerified(), downgradeTrigger, readExit,
         toolProtocolReason: safe.toolProtocolReason,
         ...((readExit === 'deferred_tool_error' || (readExit === 'complete_grace' && phase === 'validate' && TOOL_ERRORS.has(safe.code))) ? { toolErrorEarlyStop: true } : {}),
         ...(outputObserved ? { nativeTextBytes: Buffer.byteLength(rawText), ...outputShape,

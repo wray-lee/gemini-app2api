@@ -22,6 +22,9 @@ const TOOL_PROTOCOL_REASONS = new Set([
   'limit_exceeded',
   'invalid_syntax',
 ]);
+const DOWNGRADE_TRIGGERS = new Set(['attribution', 'mode', 'fallback', 'reason', 'missing_attribution']);
+// Existing readExit assignments in native-provider only; 'none' is the pre-read initial value.
+const READ_EXITS = new Set(['none', 'complete_grace', 'deferred_tool_error', 'suppressed_after_valid_call', 'suppressed_after_valid_text', 'wire_end']);
 const phases = new Set([
   "auth",
   "upload",
@@ -124,6 +127,10 @@ export function safeNativeEvidence(value) {
     observedThinking: bounded(value.observedThinking, 0, 4),
     ...(fallback !== null ? { fallback } : {}),
     ...(downgradeReason !== null ? { downgradeReason } : {}),
+    ...(DOWNGRADE_TRIGGERS.has(value.downgradeTrigger) ? { downgradeTrigger: value.downgradeTrigger } : {}),
+    ...(READ_EXITS.has(value.readExit) ? { readExit: value.readExit } : {}),
+    ...(typeof value.attributionPresent === 'boolean' ? { attributionPresent: value.attributionPresent } : {}),
+    ...(typeof value.attributionVerified === 'boolean' ? { attributionVerified: value.attributionVerified } : {}),
     ...(['frame_count', 'wire_bytes'].includes(value.nativeResponseLimitReason) ? { nativeResponseLimitReason: value.nativeResponseLimitReason } : {}),
     ...(value.outputFailureReason === 'generic_error_offer' ? { outputFailureReason: value.outputFailureReason } : {}),
     ...(value.outputFailureSource === 'exact_text_signature' ? { outputFailureSource: value.outputFailureSource } : {}),

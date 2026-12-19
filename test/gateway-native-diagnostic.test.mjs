@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import http2 from 'node:http2';
 import { NativeDiagnostic, NATIVE_DIAGNOSTIC_FILES as F, NATIVE_DIAGNOSTIC_LIMITS as L, nativeFrameMetadata } from '../src/gateway/native-diagnostic.mjs';
+import { TOOL_ERRORS } from '../src/gateway/automatic-recovery.mjs';
 import { NativeDirectProvider } from '../src/native-provider.mjs';
 import { openDirectTurn } from '../src/gateway/native-transport.mjs';
 import { frameGrpcMessage } from '../native-wire/robin-current.mjs';
@@ -113,6 +114,18 @@ test('frame metadata keeps only fixed-layer field shapes and bounded protocol en
   const bounded = nativeFrameMetadata(repeated);
   assert.ok(bounded.fields.length <= 32);
   assert.equal(bounded.truncated, true);
+});
+
+test('tool protocol codes keep their identity in armed traces instead of OTHER_ERROR', async t => {
+  const directory = temporary(t); arm(directory);
+  const trace = new NativeDiagnostic(directory).claim(id());
+  const attempt = trace.attempt();
+  for (const code of TOOL_ERRORS) attempt.event('provider_failure', { code });
+  attempt.event('provider_failure', { code: 'SYNTHETIC_UNKNOWN_CODE' });
+  trace.finish({ status: 502, errorCode: 'INVALID_TOOL_JSON', providerAttempts: 1 });
+  const report = await result(directory);
+  assert.deepEqual(report.attempts[0].events.map(entry => entry.code), [...TOOL_ERRORS, 'OTHER_ERROR']);
+  assert.equal(report.errorCode, 'INVALID_TOOL_JSON');
 });
 
 test('attempt/event/frame/report bounds preserve first and last records and exclude arbitrary data', async t => {

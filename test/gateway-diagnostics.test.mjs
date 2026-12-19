@@ -47,6 +47,25 @@ test("fallback and downgrade reasons retain only bounded optional numeric eviden
   assert.equal(Object.hasOwn(safeNativeEvidence({ fallback: 2 }), "fallback"), false);
 });
 
+test("attribution, downgrade trigger and read exit retain only fixed evidence enums", () => {
+  for (const expected of [
+    { attributionPresent: true, attributionVerified: true, downgradeTrigger: "mode", readExit: "wire_end" },
+    { attributionPresent: false, attributionVerified: false, downgradeTrigger: "missing_attribution", readExit: "none" },
+  ]) {
+    const evidence = safeNativeEvidence(expected);
+    assert.deepEqual({ attributionPresent: evidence.attributionPresent, attributionVerified: evidence.attributionVerified, downgradeTrigger: evidence.downgradeTrigger, readExit: evidence.readExit }, expected);
+    assert.deepEqual(safeNativeEvidence(evidence), evidence);
+  }
+  for (const trigger of ["attribution", "fallback", "reason"]) assert.equal(safeNativeEvidence({ downgradeTrigger: trigger }).downgradeTrigger, trigger);
+  for (const readExit of ["complete_grace", "deferred_tool_error", "suppressed_after_valid_call", "suppressed_after_valid_text"]) assert.equal(safeNativeEvidence({ readExit }).readExit, readExit);
+  const bad = safeNativeEvidence({ attributionPresent: "PRIVATE", attributionVerified: 1, downgradeTrigger: "PRIVATE", readExit: "PRIVATE_TOKEN" });
+  assert.equal(Object.hasOwn(bad, "attributionPresent"), false);
+  assert.equal(Object.hasOwn(bad, "attributionVerified"), false);
+  assert.equal(Object.hasOwn(bad, "downgradeTrigger"), false);
+  assert.equal(Object.hasOwn(bad, "readExit"), false);
+  assert.doesNotMatch(JSON.stringify(bad), /PRIVATE|TOKEN/);
+});
+
 test("quota and non-quota downgrade reasons survive early cancellation into admin evidence", async t => {
   for (const reason of [1, 2, 5]) {
     const f = await fixture({ allowFailover: false }); t.after(f.close);
@@ -68,12 +87,91 @@ test("quota and non-quota downgrade reasons survive early cancellation into admi
     assert.equal(evidence.observedMode, 6);
     assert.equal(evidence.fallback, 1);
     assert.equal(evidence.downgradeReason, reason);
+    assert.equal(evidence.downgradeTrigger, "mode");
+    assert.equal(evidence.attributionPresent, false);
+    assert.equal(evidence.readExit, "none");
     assert.equal(evidence.modelCompleted, false);
     assert.equal(cancelled, true);
     const failed = f.app.accounts.list().find(account => account.lastError);
     assert.equal(failed.lastError.nativeEvidence.downgradeReason, reason);
   }
 });
+test("provider downgrade triggers are first-wins evidence with no unverified output", async t => {
+  const frame = ({ mode = 3, thinking = 2, completed = 1, fallback = 0, downgradeReason = 0, attribution } = {}) =>
+    m(1003, m(1, Buffer.concat([
+      m(1, m(2, m(1, Buffer.from("SYNTHETIC_EVIDENCE_TEXT")))),
+      v(9, completed),
+      v(11, fallback),
+      ...(attribution !== undefined ? [m(30, Buffer.from(attribution))] : []),
+      v(31, downgradeReason),
+      v(41, mode),
+      v(42, thinking),
+    ])));
+  const cases = [
+    {
+      name: "attribution mismatch",
+      model: "gemini-helium",
+      frame: frame({ mode: 1, attribution: "Used 4 Neon High model" }),
+      trigger: "attribution", attributionPresent: true, attributionVerified: false, readExit: "none",
+    },
+    {
+      name: "fallback only",
+      model: "gemini-neon",
+      frame: frame({ mode: 3, attribution: "Used 4 Neon High model", fallback: 1 }),
+      trigger: "fallback", attributionPresent: true, attributionVerified: true, readExit: "none", fallback: 1,
+    },
+    {
+      name: "reason only",
+      model: "gemini-neon",
+      frame: frame({ mode: 3, attribution: "Used 4 Neon High model", downgradeReason: 5 }),
+      trigger: "reason", attributionPresent: true, attributionVerified: true, readExit: "none", downgradeReason: 5,
+    },
+    {
+      name: "missing attribution at completion",
+      model: "gemini-helium",
+      frame: frame({ mode: 1 }),
+      trigger: "missing_attribution", attributionPresent: false, attributionVerified: false, readExit: "wire_end",
+    },
+    {
+      name: "attribution wins over fallback and reason in one frame",
+      model: "gemini-helium",
+      frame: frame({ mode: 1, attribution: "Used 4 Neon High model", fallback: 1, downgradeReason: 5 }),
+      trigger: "attribution", attributionPresent: true, attributionVerified: false, readExit: "none",
+    },
+    {
+      name: "fallback wins over reason in one frame",
+      model: "gemini-neon",
+      frame: frame({ mode: 3, attribution: "Used 4 Neon High model", fallback: 1, downgradeReason: 5 }),
+      trigger: "fallback", attributionPresent: true, attributionVerified: true, readExit: "none",
+    },
+  ];
+  for (const c of cases) {
+    const f = await fixture({ allowFailover: false }); t.after(f.close);
+    f.app.provider.openTurn = () => ({
+      events: { async *[Symbol.asyncIterator]() {
+        yield { type: "frame", bytes: c.frame };
+        yield { type: "end", httpStatus: 200, grpcStatus: 0 };
+      } },
+      cancel() {},
+    });
+    const response = await f.api("/v1/chat/completions", { method: "POST", body: { ...chat, model: c.model } });
+    assert.equal(response.status, 502, c.name);
+    const bodyText = await response.text();
+    const payload = JSON.parse(bodyText);
+    assert.equal(payload.error.code, "MODEL_DOWNGRADE_REJECTED", c.name);
+    assert.equal(payload.error.nativeEvidence, undefined, c.name);
+    assert.doesNotMatch(bodyText, /SYNTHETIC_EVIDENCE_TEXT/, c.name);
+    const evidence = f.app.overview().requests[0].nativeEvidence;
+    assert.equal(evidence.downgradeTrigger, c.trigger, c.name);
+    assert.equal(evidence.attributionPresent, c.attributionPresent, c.name);
+    assert.equal(evidence.attributionVerified, c.attributionVerified, c.name);
+    assert.equal(evidence.readExit, c.readExit, c.name);
+    if (c.fallback !== undefined) assert.equal(evidence.fallback, c.fallback, c.name);
+    if (c.downgradeReason !== undefined) assert.equal(evidence.downgradeReason, c.downgradeReason, c.name);
+    assert.doesNotMatch(JSON.stringify(evidence), /SYNTHETIC/, c.name);
+  }
+});
+
 test("HTTP failure correlates to admin-only native status without leaking content", async (t) => {
   const f = await fixture({ allowFailover: false });
   t.after(f.close);
@@ -111,6 +209,9 @@ test("HTTP failure correlates to admin-only native status without leaking conten
     receivedBytes: 32,
     observedMode: null,
     observedThinking: null,
+    attributionPresent: false,
+    attributionVerified: false,
+    readExit: "wire_end",
   });
   assert.doesNotMatch(JSON.stringify(overview), /SYNTHETIC_PRIVATE/);
   assert.equal((await f.api("/admin/api/overview")).status, 401);
