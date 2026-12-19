@@ -22,7 +22,7 @@ import {
 import { PROVIDER_ID, VIRTUAL_BASE_URL, OPENCODE_MODELS, buildOpenCodeV2Models, mergeOpenCodeConfig, filterOpenCodeModels } from '../extensions/opencode/models.js';
 import { MODEL_SPECS } from '../src/openai-contract.mjs';
 
-// Plus accounts keep hydrogen, flash-lite, and auto (Neon and Carbon are excluded on Free and Plus).
+// Plus accounts keep helium, flash-lite, and auto (Neon and Carbon are excluded on Free and Plus).
 const MODEL_IDS_FOR_PLUS = Object.keys(MODEL_SPECS).filter((id) => id !== 'gemini-neon' && id !== 'gemini-carbon');
 
 function makeFrame(text, { mode = 3, thinking = 2, attribution = 'Used 4 Neon High model', complete = true } = {}) {
@@ -74,7 +74,7 @@ test('OpenCode config hook registers gemini-app provider from MODEL_SPECS and pr
   assert.equal(cfg.provider[PROVIDER_ID].options.baseURL, VIRTUAL_BASE_URL);
   assert.equal(cfg.provider[PROVIDER_ID].options.customFlag, true);
   assert.equal(cfg.provider[PROVIDER_ID].models['gemini-neon'].name, 'Custom Neon');
-  assert.equal(cfg.provider[PROVIDER_ID].models['gemini-hydrogen'].limit.context, 256000);
+  assert.equal(cfg.provider[PROVIDER_ID].models['gemini-helium'].limit.context, 256000);
 
   // Free tier filter keeps only gemini-auto; Pro keeps all models; Plus hides gemini-neon and gemini-carbon
   assert.deepEqual(Object.keys(filterOpenCodeModels(OPENCODE_MODELS, 'free')), ['gemini-auto']);
@@ -83,7 +83,7 @@ test('OpenCode config hook registers gemini-app provider from MODEL_SPECS and pr
 });
 
 test('OpenCode registers gemini-carbon with Neon-equivalent metadata and lists it for Pro, Ultra, or unknown tiers (hidden on Free and Plus)', () => {
-  const expectedOrder = ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'];
+  const expectedOrder = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto'];
   assert.deepEqual(Object.keys(OPENCODE_MODELS), expectedOrder);
   const carbon = OPENCODE_MODELS['gemini-carbon'];
   assert.equal(carbon.id, 'gemini-carbon');
@@ -1622,7 +1622,7 @@ test('OpenCode surfaces sanitized upstream grpc-message on NATIVE_PRECONDITION_R
     const res = await fn(`${VIRTUAL_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'gemini-hydrogen', stream, messages: [{ role: 'user', content: 'Reply only with OK.' }] }),
+      body: JSON.stringify({ model: 'gemini-helium', stream, messages: [{ role: 'user', content: 'Reply only with OK.' }] }),
     });
     assert.equal(calls, 1, `${label}: must not retry NATIVE_PRECONDITION_REQUIRED`);
     assert.equal(res.status, 412, `${label}: standalone bridge maps precondition to 412`);
@@ -1657,7 +1657,7 @@ test('OpenCode surfaces sanitized upstream grpc-message on NATIVE_PRECONDITION_R
               Buffer.concat([
                 m(1, Buffer.concat([m(1, Buffer.from('resp-mid')), m(2, m(1, Buffer.from('A'.repeat(2100))))])),
                 v(9, 0),
-                m(30, Buffer.from('Used 4 Hydrogen model')),
+                m(30, Buffer.from('Used 4 Helium model')),
                 v(41, 1),
                 v(42, 2),
               ]),
@@ -1671,7 +1671,7 @@ test('OpenCode surfaces sanitized upstream grpc-message on NATIVE_PRECONDITION_R
   const midRes = await midStreamFetch(`${VIRTUAL_BASE_URL}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model: 'gemini-hydrogen', stream: true, messages: [{ role: 'user', content: 'Stream test' }] }),
+    body: JSON.stringify({ model: 'gemini-helium', stream: true, messages: [{ role: 'user', content: 'Stream test' }] }),
   });
   assert.equal(midRes.status, 200);
   const sseText = await midRes.text();

@@ -103,7 +103,7 @@ test('demo API actions are synthetic and never call fetch', async () => {
   const overview = await f.api('/overview');
   assert.equal(overview.mode, 'native-direct');
   assert.equal(overview.toolProtocol, 'prompt');
-  assert.deepEqual(overview.models, ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite']);
+  assert.deepEqual(overview.models, ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite']);
   assert.ok(overview.accounts.every(a => a.quota.remainingPercent === null));
   assert.equal(calls, 0);
   await f.api('/accounts/acct_primary', { method: 'PATCH', data: { enabled: false } });
@@ -594,7 +594,7 @@ test('account deep-link lookup survives prior errors, failed older refreshes, an
     status: 200,
     json: async () => ({
       version: '1.0.0',
-      models: ['gemini-argon', 'gemini-hydrogen', 'gemini-flash-lite'],
+      models: ['gemini-argon', 'gemini-helium', 'gemini-flash-lite'],
       accounts,
       requests: [],
       sessions: [],
@@ -614,7 +614,7 @@ test('account deep-link lookup survives prior errors, failed older refreshes, an
     f.S.accounts = [{ id: 'acc_1' }];
     f.S.overview = {
       version: '1.0.0',
-      models: ['gemini-argon', 'gemini-hydrogen', 'gemini-flash-lite'],
+      models: ['gemini-argon', 'gemini-helium', 'gemini-flash-lite'],
       accounts: f.S.accounts,
       requests: [],
       sessions: [],
@@ -818,9 +818,9 @@ test('demo.ready derives dynamically from eligible accounts across makeDemo, set
   assert.equal(overview.ready, true);
   assert.equal(diag.ready, true);
   assert.equal(overview.modelTelemetry.zeroPromptLogging, true);
-  assert.ok(overview.modelTelemetry.byModel['gemini-hydrogen'].requests > 0);
-  assert.ok(overview.accounts[0].modelTelemetry['gemini-hydrogen'].requests > 0);
-  assert.equal(diag.modelTelemetry.byModel['gemini-hydrogen'].requests, overview.modelTelemetry.byModel['gemini-hydrogen'].requests);
+  assert.ok(overview.modelTelemetry.byModel['gemini-helium'].requests > 0);
+  assert.ok(overview.accounts[0].modelTelemetry['gemini-helium'].requests > 0);
+  assert.equal(diag.modelTelemetry.byModel['gemini-helium'].requests, overview.modelTelemetry.byModel['gemini-helium'].requests);
 
   // Disabling the two routing-eligible accounts flips ready to false on both overview & diagnostics.
   await f.demoApi('/accounts/acct_secondary', 'PATCH', { enabled: false });
@@ -844,7 +844,7 @@ test('demo.ready derives dynamically from eligible accounts across makeDemo, set
   const emptyDiag = await f.demoApi('/diagnostics', 'GET');
   assert.equal(emptyOverview.ready, false);
   assert.equal(emptyDiag.ready, false);
-  assert.equal(emptyOverview.modelTelemetry.byModel['gemini-hydrogen'].requests, 0);
+  assert.equal(emptyOverview.modelTelemetry.byModel['gemini-helium'].requests, 0);
 
   // Auth scenario derives ready from remaining eligible reserve account, then flips to false when disabled.
   f.setDemoScenario('auth');
@@ -878,7 +878,7 @@ test('overviewModelTelemetry and accountModelTelemetryView render bilingual meta
   assert.match(enJoined, /Model Traffic & Reliability/);
   assert.match(enJoined, /Metadata only · Zero prompt logging/);
   assert.match(enJoined, /Per-Model Traffic & Errors/);
-  assert.match(enJoined, /gemini-hydrogen/);
+  assert.match(enJoined, /gemini-helium/);
   assert.match(enJoined, /Soft error/);
 
   f.S.lang = 'zh-HK';
@@ -1037,7 +1037,7 @@ test('Carbon is the fourth model: demo lists it, plan-gated on Free/Plus with it
   const f = fixture(true);
   f.S.overview = f.makeDemo();
   f.S.accounts = f.S.overview.accounts;
-  assert.deepEqual(plain(f.S.overview.models), ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite']);
+  assert.deepEqual(plain(f.S.overview.models), ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite']);
   assert.deepEqual(Object.keys(f.S.overview.modelTelemetry.byModel), plain(f.S.overview.models));
   const [primary, secondary, reserve] = f.S.accounts;
   // Demo Pro and unknown accounts are not plan-excluded; Plus demo account is excluded from both Neon and Carbon.
@@ -1061,7 +1061,7 @@ test('Carbon is the fourth model: demo lists it, plan-gated on Free/Plus with it
   f.S.lang = 'en';
   f.createdTexts.length = 0;
   f.accountModelChips(reserve);
-  for (const label of ['neon', 'carbon', 'hydrogen', 'lite']) assert.ok(f.createdTexts.includes(label), `chip ${label}`);
+  for (const label of ['neon', 'carbon', 'helium', 'lite']) assert.ok(f.createdTexts.includes(label), `chip ${label}`);
   const hostile = ['__proto__', 'constructor', 'prototype'];
   f.S.overview.models = [...hostile, 'gemini-carbon'];
   f.createdTexts.length = 0;

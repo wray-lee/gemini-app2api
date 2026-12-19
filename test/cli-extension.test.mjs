@@ -155,7 +155,7 @@ test('models command lists gemini-carbon with Neon-equivalent metadata in the di
   const oauthCap = makeCapture();
   assert.equal(await runGeminiCli(['models', '--json'], { stdout: oauthCap.stdout, stderr: oauthCap.stderr, env: {} }), 0);
   const oauthData = JSON.parse(oauthCap.out);
-  assert.deepEqual(oauthData.models.map((m) => m.id), ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto']);
+  assert.deepEqual(oauthData.models.map((m) => m.id), ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto']);
   assert.deepEqual(oauthData.models.find((m) => m.id === 'gemini-carbon'), {
     id: 'gemini-carbon',
     contextWindow: 256000,
@@ -208,7 +208,7 @@ test('ask supports positional prompts, stdin piping, -- separator, --system-file
   {
     const cap = makeCapture();
     const code = await runGeminiCli(
-      ['ask', '-m', 'gemini-hydrogen', '-t', 'low', '--system-file', sysFile, '-i', imgFile, '--timeout', '45', '--', 'Review', 'this'],
+      ['ask', '-m', 'gemini-helium', '-t', 'low', '--system-file', sysFile, '-i', imgFile, '--timeout', '45', '--', 'Review', 'this'],
       {
         stdin: makeStdin('diff --git a/x b/x\n+const y = 1;\n'),
         stdout: cap.stdout,
@@ -220,7 +220,7 @@ test('ask supports positional prompts, stdin piping, -- separator, --system-file
     assert.equal(cap.out, 'Hello world\n');
     assert.equal(cap.err, '');
     const call = seenCalls.at(-1);
-    assert.equal(call.args.model, 'gemini-hydrogen');
+    assert.equal(call.args.model, 'gemini-helium');
     assert.equal(call.args.thinking_level, 'low');
     assert.equal(call.args.system, 'Be ultra concise.');
     assert.deepEqual(call.args.images, [{ path: imgFile }]);
@@ -1449,7 +1449,7 @@ test('readonly grep preserves case-insensitive matching and cursor BFS order', (
   ]);
 });
 
-test('CLI ask (plain and --tools) defaults confirmed Plus accounts to gemini-hydrogen while preserving explicit -m gemini-neon and unconfirmed tiers', async (t) => {
+test('CLI ask (plain and --tools) defaults confirmed Plus accounts to gemini-helium while preserving explicit -m gemini-neon and unconfirmed tiers', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gemini-cli-plus-default-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'sample.txt'), 'hello\n');
@@ -1459,7 +1459,7 @@ test('CLI ask (plain and --tools) defaults confirmed Plus accounts to gemini-hyd
     m(1003, m(1, Buffer.concat([
       m(1, Buffer.concat([str(1, 'resp-plus'), m(2, str(1, text))])),
       v(9, 1),
-      str(30, mode === 1 ? 'Used 4 Hydrogen model' : 'Used 4 Neon High model'),
+      str(30, mode === 1 ? 'Used 4 Helium model' : 'Used 4 Neon High model'),
       v(41, mode),
       v(42, 2),
     ])));
@@ -1504,7 +1504,7 @@ test('CLI ask (plain and --tools) defaults confirmed Plus accounts to gemini-hyd
     return { seenModes, out: cap.out.trim() };
   };
 
-  // 1. Confirmed Plus + omitted -m -> defaults to gemini-hydrogen (mode 1) for both plain ask and --tools ask.
+  // 1. Confirmed Plus + omitted -m -> defaults to gemini-helium (mode 1) for both plain ask and --tools ask.
   const plainPlus = await runCase({ argv: ['ask', 'hello'], subscriptionRpc: 'GetUserStatus' });
   assert.deepEqual(plainPlus.seenModes, [1]);
   assert.equal(plainPlus.out, 'mode:1');

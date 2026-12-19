@@ -69,7 +69,7 @@ test('openclaw.plugin.json manifest declares valid provider, schema, aliases, an
 test('model normalization, alias resolution, and Free-tier filtering work deterministically', () => {
   assert.equal(normalizeGeminiAppModelId('gemini-argon'), 'gemini-neon');
   assert.equal(normalizeGeminiAppModelId('gemini-app/gemini-argon'), 'gemini-neon');
-  assert.equal(normalizeGeminiAppModelId('models/gemini-hydrogen'), 'gemini-hydrogen');
+  assert.equal(normalizeGeminiAppModelId('models/gemini-helium'), 'gemini-helium');
   assert.equal(normalizeGeminiAppModelId('neon'), 'gemini-neon');
   assert.equal(normalizeGeminiAppModelId('unknown-model'), null);
 
@@ -89,7 +89,7 @@ test('Gemini Carbon is cataloged with Neon-equivalent metadata, aliased, and lis
   const manifestPath = path.resolve(import.meta.dirname, '..', 'extensions/openclaw/openclaw.plugin.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const catalog = manifest.modelCatalog.providers['gemini-app'].models;
-  assert.deepEqual(catalog.map((x) => x.id), ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto']);
+  assert.deepEqual(catalog.map((x) => x.id), ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto']);
   assert.deepEqual(catalog.find((x) => x.id === 'gemini-carbon'), {
     id: 'gemini-carbon',
     name: 'Gemini Carbon',
@@ -126,7 +126,7 @@ test('Gemini Carbon is cataloged with Neon-equivalent metadata, aliased, and lis
   assert.equal(resolved.contextWindow, 256000);
   assert.equal(resolved.maxTokens, 16384);
 
-  const carbonIds = ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'];
+  const carbonIds = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto'];
   const plusIds = carbonIds.filter((id) => id !== 'gemini-neon' && id !== 'gemini-carbon');
   for (const tier of ['pro', 'ultra', 'ultra_neon', 'unknown', undefined]) {
     assert.deepEqual(filterOpenClawModels(OPENCLAW_MODELS, tier).map((x) => x.id), carbonIds, `tier ${tier} keeps Neon and Carbon`);
@@ -234,7 +234,7 @@ test('OAuth login supports local browser flow, remote VPS callback flow, scoped 
     assertCurrent() {},
   });
   assert.equal(plusRes.profiles[0].credential.subscriptionTier, 'plus');
-  assert.equal(plusRes.defaultModel, 'gemini-app/gemini-hydrogen');
+  assert.equal(plusRes.defaultModel, 'gemini-app/gemini-helium');
   assert.equal(loginNotes(plusRes).includes('gemini-neon'), false);
   assert.equal(loginNotes(plusRes).includes('gemini-carbon'), false);
   assert.equal(plusRes.configPatch.models.providers['gemini-app'].models.length, 3);

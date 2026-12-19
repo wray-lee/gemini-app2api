@@ -76,12 +76,12 @@ test('unrecognized Google subscription enum remains unknown rather than guessed 
   } finally { await f.close(); }
 });
 
-test('confirmed Free subscription clears stale pre-Free Neon access badge on card and drawer while keeping Hydrogen', async ({ page }) => {
+test('confirmed Free subscription clears stale pre-Free Neon access badge on card and drawer while keeping Helium', async ({ page }) => {
   const preFreeAt = Date.parse('2026-10-25T12:00:00.000Z');
   const f = await fixture({ adminPassword: '', subscriptionFetch: async () => ({ payload: snapshot(1), observedAt: '2026-10-28T12:00:00.000Z' }) });
   f.store.data.accounts[0].providerStates = {
     'gemini-neon': { state: 'verified', checkedAt: preFreeAt, mode: 3, attributionVerified: true },
-    'gemini-hydrogen': { state: 'verified', checkedAt: preFreeAt, mode: 1, attributionVerified: true },
+    'gemini-helium': { state: 'verified', checkedAt: preFreeAt, mode: 1, attributionVerified: true },
   };
   f.store.save();
   try {
@@ -100,12 +100,12 @@ test('confirmed Free subscription clears stale pre-Free Neon access badge on car
     await expect(carbonRow).toHaveAttribute('data-plan-excluded', 'true');
     await expect(carbonRow).toContainText('Requires Pro / Ultra · not routed');
     await expect(carbonRow).not.toContainText('Free plan');
-    await expect(page.locator('#account-drawer [data-provider-model="gemini-hydrogen"]')).toHaveAttribute('data-provider-state', 'verified');
+    await expect(page.locator('#account-drawer [data-provider-model="gemini-helium"]')).toHaveAttribute('data-provider-state', 'verified');
     await page.keyboard.press('Escape');
     await expect(card.locator('[data-model-chip="gemini-neon"]')).toHaveClass(/unavailable/);
     await expect(card.locator('[data-model-chip="gemini-neon"]')).not.toHaveClass(/\bok\b/);
     await expect(card.locator('[data-model-chip="gemini-carbon"]')).toHaveClass(/unavailable/);
     await expect(card.locator('[data-model-chip="gemini-carbon"]')).toHaveText('carbon');
-    await expect(card.locator('[data-model-chip="gemini-hydrogen"]')).toHaveClass(/ok/);
+    await expect(card.locator('[data-model-chip="gemini-helium"]')).toHaveClass(/ok/);
   } finally { await f.close(); }
 });

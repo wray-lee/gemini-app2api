@@ -1,7 +1,7 @@
 {
   "name": "gemini-app2api",
   "version": "1.17.1",
-  "description": "Zero-dependency native Gemini App HTTP/2 gateway, Antigravity plugin, MCP server, CLI & coding-agent extensions (Pi, OpenClaw, OpenCode) — Gemini 4 Neon/Carbon/Hydrogen, native Search, Nano Banana images, Lyria music, Veo video/GIF & multimodal PDF/media.",
+  "description": "Zero-dependency native Gemini App HTTP/2 gateway, Antigravity plugin, MCP server, CLI & coding-agent extensions (Pi, OpenClaw, OpenCode) — Gemini 4 Neon/Carbon/Helium, native Search, Nano Banana images, Lyria music, Veo video/GIF & multimodal PDF/media.",
   "private": true,
   "repository": {
     "type": "git",
@@ -121,7 +121,7 @@
   "keywords": [
     "gemini",
     "neon",
-    "hydrogen",
+    "helium",
     "argon",
     "http2",
     "openai-api",

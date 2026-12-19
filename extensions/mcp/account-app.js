@@ -124,9 +124,9 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-CN': 'Google 登录链接',
   }),
   signedOutIntro: Object.freeze({
-    en: 'Sign in with your Google account to use Gemini App quota (Neon, Carbon, Hydrogen, Google Search, Nano Banana image generation, Lyria music, Veo video/GIF, and YouTube analysis) from Antigravity.',
-    'zh-HK': '登入您的 Google 帳號，即可在 Antigravity 中使用 Gemini App 額度（Neon、Carbon、Hydrogen、Google 搜尋、Nano Banana 圖片生成、Lyria 音樂、Veo 影片/GIF 與 YouTube 分析）。',
-    'zh-CN': '登录你的 Google 账号，即可在 Antigravity 中使用 Gemini App 额度（Neon、Carbon、Hydrogen、Google 搜索、Nano Banana 生图、Lyria 音乐、Veo 视频/GIF 与 YouTube 分析）。',
+    en: 'Sign in with your Google account to use Gemini App quota (Neon, Carbon, Helium, Google Search, Nano Banana image generation, Lyria music, Veo video/GIF, and YouTube analysis) from Antigravity.',
+    'zh-HK': '登入您的 Google 帳號，即可在 Antigravity 中使用 Gemini App 額度（Neon、Carbon、Helium、Google 搜尋、Nano Banana 圖片生成、Lyria 音樂、Veo 影片/GIF 與 YouTube 分析）。',
+    'zh-CN': '登录你的 Google 账号，即可在 Antigravity 中使用 Gemini App 额度（Neon、Carbon、Helium、Google 搜索、Nano Banana 生图、Lyria 音乐、Veo 视频/GIF 与 YouTube 分析）。',
   }),
   acceptTermsCheckbox: Object.freeze({
     en: 'Accept Gemini ToS (off: sign in only; you can accept later from the Account card or the official Gemini App).',

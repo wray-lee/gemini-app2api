@@ -76,19 +76,19 @@ Optional environment overrides if using your own OAuth desktop client:
 | :--- | :--- | ---: | ---: | :--- |
 | `gemini-neon` | Gemini Neon | 256,000 | 16,384 | Text, images (PNG/JPEG/WebP/GIF), tools, thinking (`minimal`–`xhigh`); `gemini-argon` temporarily aliases here |
 | `gemini-carbon` | Gemini Carbon | 256,000 | 16,384 | Gemini 4 Carbon (eligible AI Pro / Ultra accounts); text, images (PNG/JPEG/WebP/GIF), tools, thinking (`minimal`–`xhigh`); 256,000 is Neon's advisory value (not needle-tested for Carbon) |
-| `gemini-hydrogen` | Gemini Hydrogen | 256,000 | 16,384 | Text, images (PNG/JPEG/WebP/GIF), tools, thinking (`minimal`–`xhigh`) |
+| `gemini-helium` | Gemini Helium | 256,000 | 16,384 | Text, images (PNG/JPEG/WebP/GIF), tools, thinking (`minimal`–`xhigh`) |
 | `gemini-flash-lite` | Gemini Flash Lite | 128,000 | 8,192 | Text, images (PNG/JPEG/WebP/GIF), tools, thinking (`minimal`–`xhigh`) |
 | `gemini-auto` | Gemini Auto | 128,000 | 8,192 | Smart Model Selection for Free & paid Google accounts (text, images (PNG/JPEG/WebP/GIF), tools) |
 
 > **Image Input Note**: PNG, JPEG, WebP (static), and GIF (`GIF87a`/`GIF89a`) are supported. GIFs are passed through unchanged (animated GIFs rely on upstream first-frame handling; APNG and animated WebP remain unsupported).
 
-> **Subscription Tier Detection**: `/login gemini-app` automatically detects your account's Google AI subscription tier via `GetUserStatus`. **Free** accounts filter to `gemini-auto`, **AI Plus** accounts expose `gemini-hydrogen`, `gemini-flash-lite`, and `gemini-auto` (hiding `gemini-neon` and `gemini-carbon`), and **AI Pro** / **AI Ultra** accounts expose all models (Carbon access on Pro is account-dependent). Run `/gemini-quota` anytime to inspect your tier and rolling usage windows.
+> **Subscription Tier Detection**: `/login gemini-app` automatically detects your account's Google AI subscription tier via `GetUserStatus`. **Free** accounts filter to `gemini-auto`, **AI Plus** accounts expose `gemini-helium`, `gemini-flash-lite`, and `gemini-auto` (hiding `gemini-neon` and `gemini-carbon`), and **AI Pro** / **AI Ultra** accounts expose all models (Carbon access on Pro is account-dependent). Run `/gemini-quota` anytime to inspect your tier and rolling usage windows.
 >
-> **Quota Tip**: On `thinking=2` coding and tool-call loops, `gemini-neon` uses only `~1.5x–2x` the rolling-window quota of `gemini-hydrogen` (and `~4x–5x` on `thinking=0` generation), so you can daily-drive `gemini-neon` comfortably or switch to `gemini-hydrogen` when you want `~1.7x–2.6x` faster responses and extra quota headroom.
+> **Quota Tip**: On `thinking=2` coding and tool-call loops, `gemini-neon` uses only `~1.5x–2x` the rolling-window quota of `gemini-helium` (and `~4x–5x` on `thinking=0` generation), so you can daily-drive `gemini-neon` comfortably or switch to `gemini-helium` when you want `~1.7x–2.6x` faster responses and extra quota headroom.
 >
 > **Usage Accounting**: Token counters reported in Pi are local character-based estimates over message text (`~3.5` chars/token, excluding image payloads and tool schemas) rather than official Google token counts.
 >
-> **Auto-Compaction**: The configured `contextWindow` (`256,000` for Neon/Carbon/Hydrogen; `128,000` for Flash Lite/Auto) works automatically with Pi's proactive compaction (`contextWindow - reserveTokens`) and `413` context-overflow recovery compaction (or manual `/compact`).
+> **Auto-Compaction**: The configured `contextWindow` (`256,000` for Neon/Carbon/Helium; `128,000` for Flash Lite/Auto) works automatically with Pi's proactive compaction (`contextWindow - reserveTokens`) and `413` context-overflow recovery compaction (or manual `/compact`).
 
 ## Commands & Opt-in Features
 

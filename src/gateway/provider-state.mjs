@@ -8,8 +8,8 @@ import {
   isHighResImageTier,
 } from "./subscription.mjs";
 export { NATIVE_MODELS as ACCOUNT_MODELS };
-export const hasHydrogenAttribution = (value) =>
-  typeof value === "string" && /\bhydrogen\b/i.test(value);
+export const hasHeliumAttribution = (value) =>
+  typeof value === "string" && /\bhelium\b/i.test(value);
 export const hasNeonAttribution = (value) =>
   typeof value === "string" && /\bneon\b/i.test(value);
 export const hasCarbonAttribution = (value) =>
@@ -54,10 +54,10 @@ export function modelRoutingAllowed(account, model) {
   return true;
 }
 const requiresAttribution = (model) =>
-  model === "gemini-hydrogen" || model === "gemini-neon" || model === "gemini-carbon";
+  model === "gemini-helium" || model === "gemini-neon" || model === "gemini-carbon";
 const hasExpectedAttribution = (model, value) =>
-  model === "gemini-hydrogen"
-    ? hasHydrogenAttribution(value)
+  model === "gemini-helium"
+    ? hasHeliumAttribution(value)
     : model === "gemini-neon"
       ? hasNeonAttribution(value)
       : model === "gemini-carbon"

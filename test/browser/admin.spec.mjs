@@ -1421,7 +1421,7 @@ test("drawer preserves deep links across delayed account list refresh, keeps scr
     failures: 0,
     inFlight: 0,
     modelStates: {
-      'gemini-hydrogen': { state: 'unverified' },
+      'gemini-helium': { state: 'unverified' },
       'gemini-neon': { state: 'unverified' },
       'gemini-flash-lite': { state: 'unverified' },
     },
@@ -1437,7 +1437,7 @@ test("drawer preserves deep links across delayed account list refresh, keeps scr
     failures: 0,
     inFlight: 0,
     modelStates: {
-      'gemini-hydrogen': { state: 'unverified' },
+      'gemini-helium': { state: 'unverified' },
       'gemini-neon': { state: 'unverified' },
     },
   };
@@ -1452,7 +1452,7 @@ test("drawer preserves deep links across delayed account list refresh, keeps scr
     failures: 0,
     inFlight: 0,
     modelStates: {
-      'gemini-hydrogen': { state: 'unverified' },
+      'gemini-helium': { state: 'unverified' },
       'gemini-neon': { state: 'unverified' },
     },
   };
@@ -1741,7 +1741,7 @@ test("overview and account drawer render bilingual metadata-only model telemetry
   const okRes = await f.api("/v1/chat/completions", {
     method: "POST",
     body: {
-      model: "gemini-hydrogen",
+      model: "gemini-helium",
       messages: [{ role: "user", content: "SECRET_BROWSER_PROMPT_1" }],
     },
   });
@@ -1765,8 +1765,8 @@ test("overview and account drawer render bilingual metadata-only model telemetry
   await expect(panel).toBeVisible();
   await expect(panel).toContainText("Model Traffic & Reliability");
   await expect(panel).toContainText("Metadata only · Zero prompt logging");
-  const hydrogenCard = panel.locator('[data-telemetry-model="gemini-hydrogen"]');
-  await expect(hydrogenCard).toContainText("1/1 ok");
+  const heliumCard = panel.locator('[data-telemetry-model="gemini-helium"]');
+  await expect(heliumCard).toContainText("1/1 ok");
   const argonCard = panel.locator('[data-telemetry-model="gemini-neon"]');
   await expect(argonCard).toContainText("Soft error");
   await expect(argonCard).toContainText("1");
@@ -1796,12 +1796,12 @@ test("overview and account drawer render bilingual metadata-only model telemetry
   const drawerTelemetry = drawer.locator('[data-account-model-telemetry="acc-0"]');
   await expect(drawerTelemetry).toBeVisible();
   await expect(drawerTelemetry).toContainText("各模型流量與錯誤分佈");
-  await expect(drawerTelemetry).toContainText("gemini-hydrogen");
+  await expect(drawerTelemetry).toContainText("gemini-helium");
   await expect(drawerTelemetry).toContainText("軟錯誤");
   expect(await drawerTelemetry.textContent()).not.toMatch(/SECRET_BROWSER/);
 
   // Scroll drawer body and confirm re-render on in-drawer action preserves scrollTop and focus.
-  const drawerTestBtn = drawer.locator('[data-action="test-model"][data-id="acc-0"][data-model="gemini-hydrogen"]');
+  const drawerTestBtn = drawer.locator('[data-action="test-model"][data-id="acc-0"][data-model="gemini-helium"]');
   await drawerTestBtn.focus();
   await page.evaluate(() => {
     const body = document.getElementById("drawer-body");
@@ -1823,20 +1823,20 @@ test("overview and account drawer render bilingual metadata-only model telemetry
   await expect(drawer).toBeHidden();
 });
 
-test("demo mode computes ready dynamically across mutations and scenarios while displaying hydrogen telemetry", async ({ page }) => {
+test("demo mode computes ready dynamically across mutations and scenarios while displaying helium telemetry", async ({ page }) => {
   await page.goto(f.base + "/admin/?demo=1");
   await expect(page.locator('[data-page="accounts"]')).toBeVisible();
 
   await page.locator('[data-account-card="acct_primary"] [data-action="open-drawer"]').click();
   const drawerTelemetry = page.locator('#account-drawer [data-account-model-telemetry="acct_primary"]');
   await expect(drawerTelemetry).toBeVisible();
-  await expect(drawerTelemetry).toContainText("gemini-hydrogen");
+  await expect(drawerTelemetry).toContainText("gemini-helium");
   await page.locator("#drawer-close").click();
 
   await route(page, "overview");
   await expect(page.locator("#overview-status")).toContainText("Local routing available");
   await expect(page.locator("#overview-status")).toContainText("2 routable accounts");
-  await expect(page.locator('#overview-model-telemetry [data-telemetry-model="gemini-hydrogen"]')).toContainText("1,891/1,904 ok");
+  await expect(page.locator('#overview-model-telemetry [data-telemetry-model="gemini-helium"]')).toContainText("1,891/1,904 ok");
 
   // Disabling remaining eligible accounts updates demo.ready dynamically to false.
   await route(page, "accounts");
@@ -1852,7 +1852,7 @@ test("demo mode computes ready dynamically across mutations and scenarios while 
   // Scenario switching derives ready truthfully for both empty and auth fixtures.
   await page.locator("#demo-scenario").selectOption("empty");
   await expect(page.locator("#overview-status")).toContainText("Local routing unavailable");
-  await expect(page.locator('#overview-model-telemetry [data-telemetry-model="gemini-hydrogen"]')).toContainText("Idle");
+  await expect(page.locator('#overview-model-telemetry [data-telemetry-model="gemini-helium"]')).toContainText("Idle");
 
   await page.locator("#demo-scenario").selectOption("auth");
   await expect(page.locator("#overview-status")).toContainText("Local routing available");

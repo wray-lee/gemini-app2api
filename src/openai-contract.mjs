@@ -16,18 +16,18 @@ import { toResponsesUsage } from './openai-usage.mjs';
 
 export const CANONICAL_BUILT = Symbol('canonicalBuilt');
 const fail = (code, status = 400, param = null) => { throw protocolError(code, status, param); };
-export const NATIVE_MODELS = Object.freeze(['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite']);
+export const NATIVE_MODELS = Object.freeze(['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite']);
 // Temporary compatibility alias while clients migrate from retired gemini-argon to gemini-neon (mode 3). Mode 8 is no longer Argon: it is Gemini 4 Carbon.
 export const MODEL_ALIASES = Object.freeze({ 'gemini-argon': 'gemini-neon' });
-// Native ModeCategory wire values: PRO=3 (Gemini 4 Neon), ULTRA=8 (Gemini 4 Carbon, eligible Google AI Pro / Ultra accounts), FAST=1 (Gemini 4 Hydrogen), FLASH_LITE=6. Never auto/Plus.
-export const MODEL_MODES = Object.freeze({ 'gemini-neon': 3, 'gemini-carbon': 8, 'gemini-hydrogen': 1, 'gemini-flash-lite': 6 });
+// Native ModeCategory wire values: PRO=3 (Gemini 4 Neon), ULTRA=8 (Gemini 4 Carbon, eligible Google AI Pro / Ultra accounts), FAST=1 (Gemini 4 Helium), FLASH_LITE=6. Never auto/Plus.
+export const MODEL_MODES = Object.freeze({ 'gemini-neon': 3, 'gemini-carbon': 8, 'gemini-helium': 1, 'gemini-flash-lite': 6 });
 export const NATIVE_SEARCH_THINKING_LEVELS = Object.freeze({
   'gemini-neon': Object.freeze([0, 1, 2]),
-  'gemini-hydrogen': Object.freeze([0, 1, 2]),
+  'gemini-helium': Object.freeze([0, 1, 2]),
 });
 export const NATIVE_YOUTUBE_THINKING_LEVELS = Object.freeze({
   'gemini-neon': Object.freeze([2]),
-  'gemini-hydrogen': Object.freeze([0, 1, 2]),
+  'gemini-helium': Object.freeze([0, 1, 2]),
 });
 export function isNativeSearchModeAllowed(model, thinkingLevel) {
   return typeof model === 'string' && Object.hasOwn(NATIVE_SEARCH_THINKING_LEVELS, model) && NATIVE_SEARCH_THINKING_LEVELS[model].includes(thinkingLevel);
@@ -37,8 +37,8 @@ export function isNativeYoutubeModeAllowed(model, thinkingLevel) {
 }
 export function isNativeToolThinkingPromotionAllowed(toolMode, model, thinkingLevel) {
   if (thinkingLevel !== 0) return false;
-  if (toolMode === 'youtube_tool') return model === 'gemini-hydrogen';
-  if (toolMode === 'google') return model === 'gemini-hydrogen' || model === 'gemini-neon';
+  if (toolMode === 'youtube_tool') return model === 'gemini-helium';
+  if (toolMode === 'google') return model === 'gemini-helium' || model === 'gemini-neon';
   return false;
 }
 const PUBLIC_YOUTUBE_HOSTS = new Set([
@@ -90,7 +90,7 @@ export const MODEL_SPECS = Object.freeze({
   'gemini-neon': Object.freeze({ name: 'Gemini Neon', contextWindow: 256000, maxTokens: 16384, reasoning: true, advertiseContextWindow: true }),
   // Same advisory window as Neon (same app path); not measured with a needle test for Carbon.
   'gemini-carbon': Object.freeze({ name: 'Gemini Carbon', contextWindow: 256000, maxTokens: 16384, reasoning: true, advertiseContextWindow: true }),
-  'gemini-hydrogen': Object.freeze({ name: 'Gemini Hydrogen', contextWindow: 256000, maxTokens: 16384, reasoning: true, advertiseContextWindow: true }),
+  'gemini-helium': Object.freeze({ name: 'Gemini Helium', contextWindow: 256000, maxTokens: 16384, reasoning: true, advertiseContextWindow: true }),
   'gemini-flash-lite': Object.freeze({ name: 'Gemini Flash Lite', contextWindow: 128000, maxTokens: 8192, reasoning: true, advertiseContextWindow: false }),
   'gemini-auto': Object.freeze({ name: 'Gemini Auto', contextWindow: 128000, maxTokens: 8192, reasoning: false, advertiseContextWindow: false }),
 });

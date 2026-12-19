@@ -51,14 +51,14 @@ export const MUSIC_GEN_FORMAT_TO_MIME = Object.freeze({
 export const MUSIC_GEN_MODEL_SPECS = Object.freeze({
   lyria: Object.freeze({
     id: 'lyria',
-    routingModel: 'gemini-hydrogen',
+    routingModel: 'gemini-helium',
     modeCategory: 1,
     thinkingLevel: 0,
     smartModelSelection: false,
   }),
   'lyria-3.5': Object.freeze({
     id: 'lyria-3.5',
-    routingModel: 'gemini-hydrogen',
+    routingModel: 'gemini-helium',
     modeCategory: 1,
     thinkingLevel: 0,
     smartModelSelection: false,

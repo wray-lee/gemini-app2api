@@ -27,7 +27,7 @@ const textFrame = (text = "Synthetic answer", mode = 3, thinking = 2, attributio
       : mode === 3
         ? "Used 4 Neon High model"
         : mode === 1
-          ? "Used 4 Hydrogen model"
+          ? "Used 4 Helium model"
           : null;
   return m(
     1003,
@@ -430,7 +430,7 @@ test("precondition and credential failures stop the diagnostic round", async () 
   }
 });
 
-test("native-search diagnostic supports gemini-hydrogen across thinking levels 0/1/2, scoped 0->1 promotion, and rejects mismatches/invalid inputs", async () => {
+test("native-search diagnostic supports gemini-helium across thinking levels 0/1/2, scoped 0->1 promotion, and rejects mismatches/invalid inputs", async () => {
   for (const [reqLevel, obsLevel] of [[2, 2], [1, 1], [0, 0], [0, 1]]) {
     const report = await runNativeSearchDiagnostic({
       getAccessToken: async () => "token",
@@ -438,22 +438,22 @@ test("native-search diagnostic supports gemini-hydrogen across thinking levels 0
         assert.equal(options.modeCategory, 1);
         assert.equal(options.thinkingLevel, reqLevel);
         return synthetic([
-          { type: "frame", bytes: textFrame(`hydrogen level ${reqLevel}->${obsLevel}`, 1, obsLevel) },
+          { type: "frame", bytes: textFrame(`helium level ${reqLevel}->${obsLevel}`, 1, obsLevel) },
           { type: "end", httpStatus: 200, grpcStatus: 0 },
         ]);
       },
-      query: "Synthetic hydrogen search",
-      model: "gemini-hydrogen",
+      query: "Synthetic helium search",
+      model: "gemini-helium",
       thinkingLevel: reqLevel,
       allowNativeTools: true,
     });
     assert.equal(report.ok, true, `${reqLevel}->${obsLevel}`);
-    assert.equal(report.requestedModel, "gemini-hydrogen");
+    assert.equal(report.requestedModel, "gemini-helium");
     assert.equal(report.resolvedModeCategory, 1);
     assert.equal(report.requestedThinkingLevel, reqLevel);
     assert.equal(report.thinkingLevel, obsLevel);
-    assert.equal(report[INTERNAL_ATTRIBUTION], "Used 4 Hydrogen model");
-    assert.doesNotMatch(JSON.stringify(report), /Used 4 Hydrogen model|"attribution"/);
+    assert.equal(report[INTERNAL_ATTRIBUTION], "Used 4 Helium model");
+    assert.doesNotMatch(JSON.stringify(report), /Used 4 Helium model|"attribution"/);
   }
 
   // Non-search baseline diagnostic (allowNativeTools: false) keeps strict thinking equality.
@@ -463,8 +463,8 @@ test("native-search diagnostic supports gemini-hydrogen across thinking levels 0
       { type: "frame", bytes: textFrame("baseline promoted", 1, 1) },
       { type: "end", httpStatus: 200, grpcStatus: 0 },
     ]),
-    query: "Synthetic hydrogen control",
-    model: "gemini-hydrogen",
+    query: "Synthetic helium control",
+    model: "gemini-helium",
     thinkingLevel: 0,
     allowNativeTools: false,
   });
@@ -479,8 +479,8 @@ test("native-search diagnostic supports gemini-hydrogen across thinking levels 0
         { type: "frame", bytes: textFrame("wrong level", 1, obsLevel) },
         { type: "end", httpStatus: 200, grpcStatus: 0 },
       ]),
-      query: "Synthetic hydrogen mismatch",
-      model: "gemini-hydrogen",
+      query: "Synthetic helium mismatch",
+      model: "gemini-helium",
       thinkingLevel: reqLevel,
       allowNativeTools: true,
     });
@@ -488,7 +488,7 @@ test("native-search diagnostic supports gemini-hydrogen across thinking levels 0
     assert.equal(mismatch.errorCode, "NATIVE_THINKING_MISMATCH");
   }
 
-  // Wrong or missing Hydrogen attribution fails closed with MODEL_DOWNGRADE_REJECTED.
+  // Wrong or missing Helium attribution fails closed with MODEL_DOWNGRADE_REJECTED.
   for (const badAttr of ["Used 4 Neon High model", "Used 3.5 Flash model", null]) {
     const downgraded = await runNativeSearchDiagnostic({
       getAccessToken: async () => "token",
@@ -496,8 +496,8 @@ test("native-search diagnostic supports gemini-hydrogen across thinking levels 0
         { type: "frame", bytes: textFrame("wrong attr", 1, 2, badAttr) },
         { type: "end", httpStatus: 200, grpcStatus: 0 },
       ]),
-      query: "Synthetic hydrogen attribution check",
-      model: "gemini-hydrogen",
+      query: "Synthetic helium attribution check",
+      model: "gemini-helium",
       thinkingLevel: 2,
       allowNativeTools: true,
     });
@@ -569,7 +569,7 @@ test("native-search diagnostic supports gemini-hydrogen across thinking levels 0
   for (const [toolMode, badModel, badLevel] of [
     ["google", "gemini-flash-lite", 2],
     ["google", "gemini-carbon", 2],
-    ["google", "gemini-hydrogen", 4],
+    ["google", "gemini-helium", 4],
     ["google", "gemini-neon", 4],
     ["youtube_tool", "gemini-neon", 0],
     ["youtube_tool", "gemini-neon", 1],
@@ -595,14 +595,14 @@ test("native-search diagnostic supports gemini-hydrogen across thinking levels 0
   // Diagnostic preserves provider errorStatus and stopRound for quota/refusal, and omits errorStatus on wrapper failures.
   const quotaBytes = m(1003, m(1, Buffer.concat([
     m(1, Buffer.concat([m(1, Buffer.from("r1")), m(2, m(1, Buffer.from("q")))])),
-    m(30, Buffer.from("Used 4 Hydrogen model")),
+    m(30, Buffer.from("Used 4 Helium model")),
     v(9, 1), v(11, 0), v(31, 8), v(41, 1), v(42, 2),
   ])));
   const quotaReport = await runNativeSearchDiagnostic({
     getAccessToken: async () => "token",
     openTurn: () => synthetic([{ type: "frame", bytes: quotaBytes }, { type: "end", httpStatus: 200, grpcStatus: 0 }]),
     query: "Synthetic quota check",
-    model: "gemini-hydrogen",
+    model: "gemini-helium",
     thinkingLevel: 2,
     allowNativeTools: true,
   });
@@ -616,7 +616,7 @@ test("native-search diagnostic supports gemini-hydrogen across thinking levels 0
     getAccessToken: async () => "token",
     openTurn: () => synthetic([{ type: "frame", bytes: badWrapperBytes }, { type: "end", httpStatus: 200, grpcStatus: 0 }]),
     query: "Synthetic wrapper failure check",
-    model: "gemini-hydrogen",
+    model: "gemini-helium",
     thinkingLevel: 2,
     allowNativeTools: true,
   });
@@ -722,7 +722,7 @@ test("Issue #30: google mode ignores exact field-8 thought-summary status while 
       Buffer.concat([
         m(1, Buffer.concat([m(1, Buffer.from("r-yt")), m(2, m(1, Buffer.from("YT answer")))])),
         thoughtSummaryStatus("Thinking about video"),
-        m(30, Buffer.from("Used 4 Hydrogen model")),
+        m(30, Buffer.from("Used 4 Helium model")),
         v(9, 1),
         v(11, 0),
         v(31, 0),
@@ -735,7 +735,7 @@ test("Issue #30: google mode ignores exact field-8 thought-summary status while 
     getAccessToken: async () => "token",
     openTurn: () => synthetic([{ type: "frame", bytes: ytFrame }, { type: "end", httpStatus: 200, grpcStatus: 0 }]),
     query: "Summarize https://youtu.be/dQw4w9WgXcQ",
-    model: "gemini-hydrogen",
+    model: "gemini-helium",
     thinkingLevel: 1,
     toolMode: "youtube_tool",
     allowNativeTools: true,

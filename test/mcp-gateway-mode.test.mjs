@@ -175,7 +175,7 @@ test('Gateway settings validation, URL normalization, secret masking, profile is
 
   // Switching to a DIFFERENT hostname also drops BOTH apiKey and gateway defaultModel
   agy.setGatewayConfig({ url: 'http://127.0.0.1:49688', apiKey: 'sk-super-secret-9876' });
-  agy.setGatewayDefaultModel('gemini-hydrogen');
+  agy.setGatewayDefaultModel('gemini-helium');
   agy.setGatewayConfig({ url: 'https://other-gateway.example.com' });
   assert.equal(agy.readState().gateway.url, 'https://other-gateway.example.com');
   assert.equal(agy.readState().gateway.apiKey, null);
@@ -243,7 +243,7 @@ test('Gateway Mode routes ask_gemini, search, youtube, image, music, video, and 
         object: 'list',
         data: [
           { id: 'gemini-neon', object: 'model' },
-          { id: 'gemini-hydrogen', object: 'model' },
+          { id: 'gemini-helium', object: 'model' },
           { id: 'claude-sonnet-4', object: 'model' },
         ],
       }));
@@ -368,7 +368,7 @@ test('Gateway Mode routes ask_gemini, search, youtube, image, music, video, and 
       if (jsonBody?.native_search) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
-          model: 'gemini-hydrogen',
+          model: 'gemini-helium',
           choices: [{
             message: {
               content: 'Latest release summary.',
@@ -381,7 +381,7 @@ test('Gateway Mode routes ask_gemini, search, youtube, image, music, video, and 
       if (jsonBody?.native_youtube) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
-          model: jsonBody.model || 'gemini-hydrogen',
+          model: jsonBody.model || 'gemini-helium',
           native_youtube: { conversationCleanedUp: true },
           choices: [{ message: { content: 'Video summary content.' } }],
         }));
@@ -517,7 +517,7 @@ test('Gateway Mode routes ask_gemini, search, youtube, image, music, video, and 
   assert.equal(saveRes.isError, undefined);
   assert.equal(saveRes.structuredContent.connectionMode, 'gateway');
   assert.equal(saveRes.structuredContent.gateway.connected, true);
-  assert.deepEqual(saveRes.structuredContent.gateway.models, ['gemini-neon', 'gemini-hydrogen', 'claude-sonnet-4']);
+  assert.deepEqual(saveRes.structuredContent.gateway.models, ['gemini-neon', 'gemini-helium', 'claude-sonnet-4']);
   assert.equal(saveRes.structuredContent.gateway.quotaParsed.eligibleAccounts, 3);
   assert.deepEqual(saveRes.structuredContent.gateway.quotaParsed.tiers.map((x) => x.tier), ['pro', 'plus', 'free']);
   assert.equal(saveRes.structuredContent.gateway.quotaParsed.tiers[0].windows[0].label, 'Current usage');
@@ -530,20 +530,20 @@ test('Gateway Mode routes ask_gemini, search, youtube, image, music, video, and 
   // 3. ask_gemini with local image + PDF path preload & Gateway defaultModel honor via UI action
   const setGwModelRes = await handlers.callTool(
     'gemini_account_ui_action',
-    { action: 'set_default_model', model: 'gemini-hydrogen' },
+    { action: 'set_default_model', model: 'gemini-helium' },
     { clientSupportsMcpApps: true },
   );
   assert.equal(setGwModelRes.isError, undefined);
-  assert.equal(setGwModelRes.structuredContent.gateway.defaultModel, 'gemini-hydrogen');
+  assert.equal(setGwModelRes.structuredContent.gateway.defaultModel, 'gemini-helium');
   const askRes = await handlers.callTool('ask_gemini', {
     prompt: 'Describe image and PDF',
     images: [{ path: refImgPath }],
     documents: [{ path: refPdfPath }],
   });
   assert.equal(askRes.isError, undefined, `askRes error: ${JSON.stringify(askRes)}`);
-  assert.equal(askRes.content[0].text, 'Answered via gemini-hydrogen');
+  assert.equal(askRes.content[0].text, 'Answered via gemini-helium');
   const chatReq = requests.find((r) => r.url === '/v1/chat/completions');
-  assert.equal(chatReq.body.model, 'gemini-hydrogen');
+  assert.equal(chatReq.body.model, 'gemini-helium');
   const userContent = chatReq.body.messages[0].content;
   assert.equal(userContent[1].type, 'image_url');
   assert.match(userContent[1].image_url.url, /^data:image\/png;base64,/);
@@ -774,7 +774,7 @@ test('Gateway Mode gracefully degrades when /mcp is unavailable or unrelated, an
         object: 'list',
         data: [
           { id: 'gemini-neon', object: 'model' },
-          { id: 'gemini-hydrogen', object: 'model' },
+          { id: 'gemini-helium', object: 'model' },
         ],
       }));
       return;
@@ -940,7 +940,7 @@ test('MCP App UI supports Direct <-> Gateway switching, Save & Test, masked key,
       defaultModel: 'auto',
       autoResolvedModel: savedGw ? 'gemini-neon' : null,
       connected: Boolean(savedGw),
-      models: savedGw ? ['gemini-neon', 'gemini-hydrogen', 'gpt-5'] : [],
+      models: savedGw ? ['gemini-neon', 'gemini-helium', 'gpt-5'] : [],
       mcpAvailable: Boolean(savedGw),
       mcpNote: null,
       quotaParsed: savedGw
@@ -989,8 +989,8 @@ test('MCP App UI supports Direct <-> Gateway switching, Save & Test, masked key,
     subscriptionTier: 'pro',
     tierLabel: 'Google AI Pro',
     tierConfirmed: true,
-    availableModels: ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
-    eligibleModels: ['gemini-neon', 'gemini-hydrogen'],
+    availableModels: ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto'],
+    eligibleModels: ['gemini-neon', 'gemini-helium'],
     autoResolvedModel: 'gemini-neon',
     quotaIncluded: false,
     quotaRows: [],
@@ -1621,8 +1621,8 @@ test('Dual-review final hardening: OAuth action guard, quota mode-switch race, G
 
   // 4. Changing canonical Gateway base URL on same origin resets gateway.defaultModel to auto
   featureSettings.setGatewayConfig({ url: `${server.url}/proxy-a`, mode: CONNECTION_MODE_GATEWAY });
-  featureSettings.setGatewayDefaultModel('gemini-hydrogen');
-  assert.equal(featureSettings.readState().gateway.defaultModel, 'gemini-hydrogen');
+  featureSettings.setGatewayDefaultModel('gemini-helium');
+  assert.equal(featureSettings.readState().gateway.defaultModel, 'gemini-helium');
   featureSettings.setGatewayConfig({ url: server.url, mode: CONNECTION_MODE_GATEWAY });
   assert.equal(featureSettings.readState().gateway.defaultModel, 'auto');
   const nativeChatRes = await handlers.callTool('ask_gemini', { prompt: 'hello native' });

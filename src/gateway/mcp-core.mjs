@@ -72,7 +72,7 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
   return Object.freeze([
     {
       name: 'ask_gemini',
-      description: 'Ask Gemini (256k Neon/Carbon/Hydrogen, Flash Lite, or Auto) for review, long-context, PDF, or image analysis.',
+      description: 'Ask Gemini (256k Neon/Carbon/Helium, Flash Lite, or Auto) for review, long-context, PDF, or image analysis.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -90,7 +90,7 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
             type: 'string',
             enum: [...models],
             description:
-              'Model ID (omit to use default): gemini-neon (256k), gemini-carbon (Pro/Ultra, 256k), gemini-hydrogen (fast, 256k), gemini-flash-lite (128k)' +
+              'Model ID (omit to use default): gemini-neon (256k), gemini-carbon (Pro/Ultra, 256k), gemini-helium (fast, 256k), gemini-flash-lite (128k)' +
               (models.includes('gemini-auto') ? ', gemini-auto (Free/dynamic).' : '.'),
           },
           thinking_level: {
@@ -129,7 +129,7 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
     },
     {
       name: 'gemini_search',
-      description: 'Google Search-grounded query via Gemini Hydrogen with verified source citations.',
+      description: 'Google Search-grounded query via Gemini Helium with verified source citations.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -170,15 +170,15 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
                 },
                 model: {
                   type: 'string',
-                  enum: ['gemini-hydrogen', 'gemini-neon'],
-                  description: 'gemini-hydrogen (default) or gemini-neon (thinking 2).',
+                  enum: ['gemini-helium', 'gemini-neon'],
+                  description: 'gemini-helium (default) or gemini-neon (thinking 2).',
                 },
                 thinking_level: {
                   oneOf: [
                     { type: 'integer', minimum: 0, maximum: 2 },
                     { type: 'string', enum: ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'] },
                   ],
-                  description: '0..2 on gemini-hydrogen (default: 1), or 2 on gemini-neon.',
+                  description: '0..2 on gemini-helium (default: 1), or 2 on gemini-neon.',
                 },
               },
             },
@@ -432,7 +432,7 @@ export function normalizeGeminiSearchArgs(args) {
   if (system.trim()) messages.push({ role: 'system', content: system });
   messages.push({ role: 'user', content: query });
   return {
-    model: 'gemini-hydrogen',
+    model: 'gemini-helium',
     thinking_level: 1,
     native_search: true,
     messages,
@@ -459,18 +459,18 @@ export function normalizeGeminiYoutubeArgs(args) {
   if (system === null) {
     throw Object.assign(new Error('`system` must be a string'), { code: 'INVALID_ARGUMENTS' });
   }
-  const rawModel = args.model === undefined ? 'gemini-hydrogen' : args.model;
+  const rawModel = args.model === undefined ? 'gemini-helium' : args.model;
   if (typeof rawModel !== 'string') {
     throw Object.assign(new Error('`model` must be a string'), { code: 'UNSUPPORTED_MODEL' });
   }
   const model = canonicalModel(rawModel.trim());
-  const defaultThinking = model === 'gemini-hydrogen' ? 1 : 2;
+  const defaultThinking = model === 'gemini-helium' ? 1 : 2;
   const thinkingLevel = args.thinking_level === undefined || args.thinking_level === null
     ? defaultThinking
     : normalizeMcpThinkingLevel(args.thinking_level);
   if (!isNativeYoutubeModeAllowed(model, thinkingLevel)) {
     throw Object.assign(
-      new Error(`Unsupported model/thinking_level for gemini_youtube (${model}, level ${thinkingLevel}). Supported: gemini-hydrogen (0..2) or gemini-neon (2).`),
+      new Error(`Unsupported model/thinking_level for gemini_youtube (${model}, level ${thinkingLevel}). Supported: gemini-helium (0..2) or gemini-neon (2).`),
       { code: 'UNSUPPORTED_NATIVE_YOUTUBE_MODE' },
     );
   }

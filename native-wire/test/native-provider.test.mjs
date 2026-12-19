@@ -7,7 +7,7 @@ import { lengthDelimited as m, varintField as v } from '../protobuf.mjs';
 const tools = [{ type: 'function', function: { name: 'exec_command', parameters: { type: 'object', properties: { cmd: { type: 'string' } }, required: ['cmd'], additionalProperties: false } } }];
 const request = (extra = {}) => ({ messages: [{ role: 'user', content: 'fixture prompt' }], ...extra });
 const fence = '```tool_call\n{"name":"exec_command","arguments":{"cmd":"ls"}}\n```';
-const frame = (text = 'ok', { id, mode = 3, complete = true, thinking = 2, attribution = mode === 1 ? 'Used 4 Hydrogen High model' : mode === 3 ? 'Used 4 Neon High model' : mode === 8 ? 'Used 4 Carbon High model' : undefined, fallback, downgrade, nativeTools = false } = {}) => m(1003, m(1, Buffer.concat([
+const frame = (text = 'ok', { id, mode = 3, complete = true, thinking = 2, attribution = mode === 1 ? 'Used 4 Helium High model' : mode === 3 ? 'Used 4 Neon High model' : mode === 8 ? 'Used 4 Carbon High model' : undefined, fallback, downgrade, nativeTools = false } = {}) => m(1003, m(1, Buffer.concat([
   ...(text === null ? [] : [m(1, Buffer.concat([...(id === undefined ? [] : [m(1, Buffer.from(id))]), m(2, m(1, Buffer.from(text)))]))]),
   ...(mode === null ? [] : [v(41, mode)]), ...(thinking === null ? [] : [v(42, thinking)]),
   v(9, Number(complete)), ...(fallback === undefined ? [] : [v(11, fallback)]), ...(attribution === undefined || attribution === null ? [] : [m(30, Buffer.from(attribution))]), ...(downgrade === undefined ? [] : [v(31, downgrade)]), ...(nativeTools ? [m(7, Buffer.alloc(0))] : []),
@@ -36,9 +36,9 @@ function response() {
 const rejects = (promise, code, status = 502) => assert.rejects(promise, error => error.code === code && error.status === status && !error.message.includes('fixture'));
 
 test('advertised models are exact modes 3/8/1/6, selected model labels, gemini-argon alias, and unique result ids', async () => {
-  assert.deepEqual(NATIVE_MODELS, ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite']);
+  assert.deepEqual(NATIVE_MODELS, ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite']);
   const ids = new Set();
-  for (const [model, mode] of [['gemini-neon', 3], ['gemini-carbon', 8], ['gemini-hydrogen', 1], ['gemini-flash-lite', 6]]) {
+  for (const [model, mode] of [['gemini-neon', 3], ['gemini-carbon', 8], ['gemini-helium', 1], ['gemini-flash-lite', 6]]) {
     const { p, state } = fixture([event(frame('ok', { mode })), end()]);
     const result = await p.runTurn('a', request({ model: 'models/' + model }));
     assert.equal(result.model, model); assert.equal(result.content, 'ok');
@@ -62,13 +62,13 @@ test('advertised models are exact modes 3/8/1/6, selected model labels, gemini-a
     assert.equal(result.attribution, 'Used 4 Neon High model');
   }
   // gemini-neon rejects non-Neon or missing field-30 attribution.
-  for (const badAttr of [null, 'Used 4 Argon model', 'Used 4 Hydrogen High model']) {
+  for (const badAttr of [null, 'Used 4 Argon model', 'Used 4 Helium High model']) {
     const { p } = fixture([event(frame('ok', { mode: 3, attribution: badAttr })), end()]);
     await rejects(p.runTurn('a', request({ model: 'gemini-neon' })), 'MODEL_DOWNGRADE_REJECTED');
   }
 });
 
-test('gemini-carbon requires resolved mode 8 plus Carbon attribution, and Carbon/Neon/Hydrogen/argon never accept each other\'s evidence', async () => {
+test('gemini-carbon requires resolved mode 8 plus Carbon attribution, and Carbon/Neon/Helium/argon never accept each other\'s evidence', async () => {
   for (const model of ['gemini-carbon', 'models/gemini-carbon']) {
     const { p, state } = fixture([event(frame('ok', { mode: 8, attribution: 'Used 4 Carbon High model' })), end()]);
     const result = await p.runTurn('a', request({ model }));
@@ -85,16 +85,16 @@ test('gemini-carbon requires resolved mode 8 plus Carbon attribution, and Carbon
   }
   // A Carbon request is downgraded by another model's attribution, no attribution, or any resolved mode other than 8.
   for (const info of [
-    { mode: 8, attribution: 'Used 4 Neon High model' }, { mode: 8, attribution: 'Used 4 Hydrogen High model' }, { mode: 8, attribution: 'Used 4 Argon model' },
+    { mode: 8, attribution: 'Used 4 Neon High model' }, { mode: 8, attribution: 'Used 4 Helium High model' }, { mode: 8, attribution: 'Used 4 Argon model' },
     { mode: 8, attribution: null }, { mode: 3, attribution: 'Used 4 Carbon High model' }, { mode: 3 }, { mode: 1 }, { mode: 6 },
   ]) {
     const { p } = fixture([event(frame('ok', info)), end()]);
     await rejects(p.runTurn('a', request({ model: 'gemini-carbon' })), 'MODEL_DOWNGRADE_REJECTED');
   }
-  // Neon, Hydrogen and the retired gemini-argon alias (which is Neon) refuse Carbon evidence, even with a matching mode.
+  // Neon, Helium and the retired gemini-argon alias (which is Neon) refuse Carbon evidence, even with a matching mode.
   for (const [model, info] of [
     ['gemini-neon', { mode: 3, attribution: 'Used 4 Carbon High model' }], ['gemini-neon', { mode: 8 }],
-    ['gemini-hydrogen', { mode: 1, attribution: 'Used 4 Carbon High model' }], ['gemini-hydrogen', { mode: 8 }],
+    ['gemini-helium', { mode: 1, attribution: 'Used 4 Carbon High model' }], ['gemini-helium', { mode: 8 }],
     ['gemini-argon', { mode: 8 }], ['gemini-argon', { mode: 3, attribution: 'Used 4 Carbon High model' }],
   ]) {
     const { p } = fixture([event(frame('ok', info)), end()]);
@@ -307,12 +307,12 @@ test('gemini-carbon enforces mode 8 plus Carbon attribution across incremental a
   assert.equal(deltas.filter(d => d.content).map(d => d.content).join(''), 'hello world');
 });
 
-test('gemini-hydrogen enforces field 30 Hydrogen attribution across buffered, incremental and error paths', async () => {
-  for (const attribution of ['Used 4 Hydrogen High model', 'Used 4 Hydrogen model']) {
+test('gemini-helium enforces field 30 Helium attribution across buffered, incremental and error paths', async () => {
+  for (const attribution of ['Used 4 Helium High model', 'Used 4 Helium model']) {
     const deltas = [];
     const { p } = fixture([event(frame('ok', { mode: 1, attribution })), end()]);
-    const result = await p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput: true });
-    assert.equal(result.model, 'gemini-hydrogen');
+    const result = await p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput: true });
+    assert.equal(result.model, 'gemini-helium');
     assert.equal(result.attribution, attribution);
     assert.equal(deltas.filter(d => d.content).map(d => d.content).join(''), 'ok');
   }
@@ -323,7 +323,7 @@ test('gemini-hydrogen enforces field 30 Hydrogen attribution across buffered, in
         openTurn: () => ({
           events: { async *[Symbol.asyncIterator]() {
             yield event(frame('LEAKED_TEXT\n' + fence, { mode: 1, attribution, complete: true }));
-            if (attribution && !/\bhydrogen\b/i.test(attribution)) secondFrameRead = true;
+            if (attribution && !/\bhelium\b/i.test(attribution)) secondFrameRead = true;
             yield end();
           } },
           cancel() { state.cancelled++; },
@@ -331,33 +331,33 @@ test('gemini-hydrogen enforces field 30 Hydrogen attribution across buffered, in
       });
       const deltas = [];
       await assert.rejects(
-        p.runTurn('a', request({ model: 'gemini-hydrogen', tools }), item => deltas.push(item), { incrementalOutput }),
+        p.runTurn('a', request({ model: 'gemini-helium', tools }), item => deltas.push(item), { incrementalOutput }),
         error => error.code === 'MODEL_DOWNGRADE_REJECTED' && error.status === 502 && error.unverifiedOutput === true && error.partialResult === undefined,
       );
       assert.equal(secondFrameRead, false);
       assert.deepEqual(deltas.filter(d => d.content || d.call), []);
     }
   }
-  // Delayed attribution withholds incremental text until Hydrogen attribution arrives.
+  // Delayed attribution withholds incremental text until Helium attribution arrives.
   const stages = [];
   const delayed = fixture([], {
     openTurn: () => ({
       events: { async *[Symbol.asyncIterator]() {
         yield event(frame('hello ', { mode: 1, attribution: null, complete: false }));
         stages.push(deltas.filter(d => d.content).map(d => d.content).join(''));
-        yield event(frame('hello world', { mode: 1, attribution: 'Used 4 Hydrogen High model', complete: true }));
+        yield event(frame('hello world', { mode: 1, attribution: 'Used 4 Helium High model', complete: true }));
         yield end();
       } },
       cancel() {},
     }),
   });
   const deltas = [];
-  const ok = await delayed.p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput: true });
+  const ok = await delayed.p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput: true });
   assert.deepEqual(stages, ['']);
   assert.equal(ok.content, 'hello world');
   assert.equal(deltas.filter(d => d.content).map(d => d.content).join(''), 'hello world');
 
-  // Stream reset before Hydrogen attribution never flushes or attaches partialResult.
+  // Stream reset before Helium attribution never flushes or attaches partialResult.
   const resetDeltas = [];
   const resetFixture = fixture([], {
     openTurn: () => ({
@@ -369,28 +369,28 @@ test('gemini-hydrogen enforces field 30 Hydrogen attribution across buffered, in
     }),
   });
   await assert.rejects(
-    resetFixture.p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => resetDeltas.push(item), { incrementalOutput: true }),
+    resetFixture.p.runTurn('a', request({ model: 'gemini-helium' }), item => resetDeltas.push(item), { incrementalOutput: true }),
     error => error.code === 'NATIVE_STREAM_RESET' && error.unverifiedOutput === true && error.partialResult === undefined,
   );
   assert.deepEqual(resetDeltas.filter(d => d.content || d.call), []);
 
   // Duplicate or invalid wire type on field 30 fails with INVALID_NATIVE_RESPONSE.
-  const dupAttr = m(1003, m(1, Buffer.concat([m(30, Buffer.from('Used 4 Hydrogen model')), m(30, Buffer.from('Used 4 Hydrogen High model')), v(41, 1), v(9, 1)])));
-  await rejects(fixture([event(dupAttr), end()]).p.runTurn('a', request({ model: 'gemini-hydrogen' })), 'INVALID_NATIVE_RESPONSE');
+  const dupAttr = m(1003, m(1, Buffer.concat([m(30, Buffer.from('Used 4 Helium model')), m(30, Buffer.from('Used 4 Helium High model')), v(41, 1), v(9, 1)])));
+  await rejects(fixture([event(dupAttr), end()]).p.runTurn('a', request({ model: 'gemini-helium' })), 'INVALID_NATIVE_RESPONSE');
   const badAttrWire = m(1003, m(1, Buffer.concat([v(30, 1), v(41, 1), v(9, 1)])));
-  await rejects(fixture([event(badAttrWire), end()]).p.runTurn('a', request({ model: 'gemini-hydrogen' })), 'INVALID_NATIVE_RESPONSE');
+  await rejects(fixture([event(badAttrWire), end()]).p.runTurn('a', request({ model: 'gemini-helium' })), 'INVALID_NATIVE_RESPONSE');
 });
 
-test('gemini-hydrogen ignores unresolved legacy thinking heartbeats while failing closed on resolved/text/completed non-Hydrogen frames', async () => {
+test('gemini-helium ignores unresolved legacy thinking heartbeats while failing closed on resolved/text/completed non-Helium frames', async () => {
   const interleavedEvents = () => [
     event(frame(null, { mode: null, attribution: 'Used Legacy model', complete: false })),
     event(frame('', { mode: 0, attribution: 'Used Legacy model', complete: false })),
-    event(frame(null, { mode: 1, attribution: 'Used 4 Hydrogen High model', complete: false })),
+    event(frame(null, { mode: 1, attribution: 'Used 4 Helium High model', complete: false })),
     event(frame(null, { mode: null, attribution: 'Used Legacy model', complete: false })),
     event(frame('', { mode: 0, attribution: 'Used Legacy model', complete: false })),
-    event(frame('hello ', { mode: 1, attribution: 'Used 4 Hydrogen High model', complete: false })),
+    event(frame('hello ', { mode: 1, attribution: 'Used 4 Helium High model', complete: false })),
     event(frame(null, { mode: 0, attribution: 'Used Legacy model', complete: false })),
-    event(frame('hello world', { mode: 1, attribution: 'Used 4 Hydrogen High model', complete: true })),
+    event(frame('hello world', { mode: 1, attribution: 'Used 4 Helium High model', complete: true })),
     event(frame(null, { mode: null, attribution: 'Used Legacy model', complete: false })),
     event(frame(null, { mode: 0, attribution: 'Used Legacy model', complete: false })),
     end(),
@@ -398,10 +398,10 @@ test('gemini-hydrogen ignores unresolved legacy thinking heartbeats while failin
   for (const incrementalOutput of [false, true]) {
     const deltas = [];
     const { p } = fixture(interleavedEvents());
-    const result = await p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput });
+    const result = await p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput });
     assert.equal(result.content, 'hello world');
     assert.equal(result.resolvedModeCategory, 1);
-    assert.equal(result.attribution, 'Used 4 Hydrogen High model');
+    assert.equal(result.attribution, 'Used 4 Helium High model');
     assert.equal(deltas.filter(d => d.content).map(d => d.content).join(''), 'hello world');
   }
 
@@ -435,16 +435,16 @@ test('gemini-hydrogen ignores unresolved legacy thinking heartbeats while failin
       event(frame('', { mode: 0, attribution: 'Used Legacy model', complete: false })),
       end(),
     ]);
-    await rejects(p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput }), 'INCOMPLETE_NATIVE_RESPONSE');
+    await rejects(p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput }), 'INCOMPLETE_NATIVE_RESPONSE');
     assert.deepEqual(deltas.filter(d => d.content || d.call), []);
   }
 
   await rejects(
     fixture([
-      event(frame(null, { mode: 1, attribution: 'Used 4 Hydrogen High model', complete: false })),
-      event(frame('ok', { mode: 0, attribution: 'Used 4 Hydrogen High model', complete: true })),
+      event(frame(null, { mode: 1, attribution: 'Used 4 Helium High model', complete: false })),
+      event(frame('ok', { mode: 0, attribution: 'Used 4 Helium High model', complete: true })),
       end(),
-    ]).p.runTurn('a', request({ model: 'gemini-hydrogen' })),
+    ]).p.runTurn('a', request({ model: 'gemini-helium' })),
     'MISSING_NATIVE_MODE_EVIDENCE',
   );
 
@@ -462,7 +462,7 @@ test('gemini-hydrogen ignores unresolved legacy thinking heartbeats while failin
       const deltas = [];
       const { p } = fixture(badEvents);
       await assert.rejects(
-        p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput }),
+        p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput }),
         error => error.code === 'MODEL_DOWNGRADE_REJECTED' && error.status === 502 && error.unverifiedOutput === true && error.partialResult === undefined,
       );
       assert.deepEqual(deltas.filter(d => d.content || d.call), []);
@@ -472,12 +472,12 @@ test('gemini-hydrogen ignores unresolved legacy thinking heartbeats while failin
   for (const incrementalOutput of [false, true]) {
     const deltas = [];
     const { p } = fixture([
-      event(frame('hello ', { mode: 1, attribution: 'Used 4 Hydrogen High model', complete: false })),
+      event(frame('hello ', { mode: 1, attribution: 'Used 4 Helium High model', complete: false })),
       event(frame('hello world', { mode: 1, attribution: 'Used 3.5 Flash model', complete: true })),
       end(),
     ]);
     await assert.rejects(
-      p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput }),
+      p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput }),
       error => error.code === 'MODEL_DOWNGRADE_REJECTED' && error.status === 502 && error.unverifiedOutput === true && error.partialResult === undefined,
     );
     const emitted = deltas.filter(d => d.content).map(d => d.content).join('');

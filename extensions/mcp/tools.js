@@ -216,7 +216,7 @@ function autoResolvedModelForTier(tier, subscriptionRpc) {
   const confirmed = subscriptionRpc === 'GetUserStatus' ? tier : 'unknown';
   if (confirmed === 'unknown') return null;
   if (confirmed === 'free') return 'gemini-auto';
-  return isModelExcludedForTier('gemini-neon', confirmed) ? 'gemini-hydrogen' : 'gemini-neon';
+  return isModelExcludedForTier('gemini-neon', confirmed) ? 'gemini-helium' : 'gemini-neon';
 }
 
 function toStructuredQuotaRows(usageInfo) {
@@ -628,7 +628,7 @@ function formatFriendlyMcpError(err, loginCommand = 'npx mcp-gemini-app login') 
     return `Google authentication failed (${code}). Run \`${loginCommand}\` to sign in again.`;
   }
   if (code === 'NATIVE_QUOTA_EXHAUSTED' || code === 'QUOTA_RATE_LIMITED') {
-    return `Google Gemini quota exhausted or rate-limited (${code}). Try \`gemini-hydrogen\` or wait for quota reset.`;
+    return `Google Gemini quota exhausted or rate-limited (${code}). Try \`gemini-helium\` or wait for quota reset.`;
   }
   const upstreamMessage = extractSafeUpstreamMessage(err, { singleLine: true });
   if (code === 'NATIVE_PRECONDITION_REQUIRED') {
@@ -1016,7 +1016,7 @@ export function createMcpToolHandlers({
       ? confirmedTier === 'free'
         ? 'gemini-auto'
         : !modelExplicit && isModelExcludedForTier(baseModel, confirmedTier)
-          ? 'gemini-hydrogen'
+          ? 'gemini-helium'
           : baseModel
       : payload.model;
     const effectivePayload = {

@@ -31,6 +31,8 @@
 
 ---
 
+启用 `GATEWAY_PERSISTENT_CHAT=1` 可为普通 Chat/Responses 使用持久会话，实测恢复 Neon 和 Helium，Carbon 仍返回 `MODEL_DOWNGRADE_REJECTED`。会话沿用现有 continuation cache，闲置 25 分钟失效，自动清理另留 5 分钟余量，每 60 秒检查。未复用的会话在 turn 结束后即可删除。待删 ID 持久化，失败保留并 backoff 重试，重启补删。仅删除网关自身记录的会话。Google 历史在删除成功前可见，无法保证 Google 后端副本立即清除，也无法撤销先前的 memory、训练或人工审阅。默认关闭，media、native search/YouTube 和账号测试保持原来的 temporary chat 行为，账号测试仍可能报告降级。
+
 <a id="quick-start"></a>
 ## 快速开始
 
@@ -102,7 +104,7 @@ docker run -d --name gemini-app2api --init --restart unless-stopped \
 | **Base URL** | `http://127.0.0.1:18989/v1` *（或 Compose 内网 `http://gateway:18989/v1`／自定义 HTTPS 代理）* |
 | **MCP 端点** | `http://127.0.0.1:18989/mcp` *（Streamable HTTP；可在后台 **设置** 一键开关；stdio 桥接可用 `bin/gemini-gateway mcp`）* |
 | **API Key** | 在后台 **API 密钥** 中创建的客户端密钥 *（同时鉴权 `/v1/*` 与 `/mcp`）* |
-| **模型** | `gemini-neon` *（旗舰 Pro；`gemini-argon` 自动别名为此）*、`gemini-carbon` *（Gemini 4 Carbon；符合资格的 Google AI Pro / Ultra 账户）*、`gemini-hydrogen` *（高速）*、`gemini-flash-lite`（[参考型号对照](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)） |
+| **模型** | `gemini-neon` *（旗舰 Pro；`gemini-argon` 自动别名为此）*、`gemini-carbon` *（Gemini 4 Carbon；符合资格的 Google AI Pro / Ultra 账户）*、`gemini-helium` *（高速）*、`gemini-flash-lite`（[参考型号对照](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)） |
 | **端点** | `GET /v1/models` · `POST /v1/chat/completions` · `POST /v1/responses` · `POST /v1/images/generations` · `POST /v1/music/generations` · `POST /v1/videos/generations` · `POST /mcp`（[完整规格](docs/API_SUPPORT.md)） |
 
 ```sh
@@ -134,7 +136,7 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
   - **纯 stdio MCP 客户端（如 Claude Desktop）：** 运行本地部署路径 `node /path/to/gemini-app2api/bin/gemini-gateway mcp`（配置 `GEMINI_GATEWAY_URL` + `GEMINI_GATEWAY_API_KEY`），或使用独立版 [`extensions/mcp`](extensions/mcp/README.md)。
 - **OpenAI Codex CLI（`~/.codex/config.toml`）** —— 原生 `/v1/responses` 与 `namespace` 工具：
   ```toml
-  model = "gemini-hydrogen" # 或 "gemini-neon"
+  model = "gemini-helium" # 或 "gemini-neon"
   model_provider = "gemini_app2api"
   model_reasoning_summary = "none"
   web_search = "disabled"
@@ -145,8 +147,8 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
   env_key = "GEMINI_GATEWAY_KEY"
   wire_api = "responses"
   ```
-- **Cline / Roo Code：** 选择 `OpenAI Compatible`，Base URL 填 `http://127.0.0.1:18989/v1`，模型填 `gemini-hydrogen` 或 `gemini-neon`。
-- **Cursor：** Settings → Models 新增 `gemini-neon` / `gemini-hydrogen` → 开启 Override OpenAI Base URL（若经过 Cursor 云端中继需配置 HTTPS 隧道）。
+- **Cline / Roo Code：** 选择 `OpenAI Compatible`，Base URL 填 `http://127.0.0.1:18989/v1`，模型填 `gemini-helium` 或 `gemini-neon`。
+- **Cursor：** Settings → Models 新增 `gemini-neon` / `gemini-helium` → 开启 Override OpenAI Base URL（若经过 Cursor 云端中继需配置 HTTPS 隧道）。
 - **Cherry Studio / Open WebUI / SDK：** 新增 OpenAI Provider 指向 `http://127.0.0.1:18989/v1`；完整示例见 [`examples/client.mjs`](examples/client.mjs) 与 [`examples/client.py`](examples/client.py)。
 
 </details>
@@ -160,17 +162,10 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
 |---|---|---:|---|
 | **`gemini-neon`** | Gemini 4 Neon 旗舰 Pro 深度推理与开发（`gemini-argon` 自动别名为此） | `PRO` (`3`) | `512,000` |
 | **`gemini-carbon`** | Gemini 4 Carbon（Gemini 应用模式 8）；适用于符合资格的 Google AI Pro / Ultra 账户（排除 Free 及 Plus；实际权限视账户而定）。`512,000` 与 Neon 为同一建议值（走同一应用路径），尚未对 Carbon 做过大海捞针测试 | `ULTRA` (`8`) | `512,000` |
-| **`gemini-hydrogen`** | Gemini 4 Hydrogen 低延迟日常推理（快 ~1.7–2.6 倍、更省额度） | `FAST` (`1`) | `512,000` |
+| **`gemini-helium`** | Gemini 4 Helium 高速推理 | `FAST` (`1`) | `256,000` |
 | **`gemini-flash-lite`** | 高吞吐轻量任务 | `6` | — |
 
-Gemini AI Pro 账户实测 `GetUsageInfo` 参考数据（`neon_pro_policy`，非官方 SLA 承诺）：
-
-| 工程负载 | `gemini-hydrogen` | `gemini-neon` | Neon 倍率 |
-|---|---|---|---:|
-| 大型 Code Review＋全文件重写（`thinking=2`） | 每周 `~0.12%`（`~76s`） | 每周 `~0.25%`（`~198s`） | `~2.0×` |
-| 多工具 Agent 调用步骤（`thinking=2`） | 每周 `~0.024%`（`~8s`） | 每周 `~0.037%`（`~14s`） | `~1.56×` |
-| 标准 ~14 KB 规划输出（`thinking=0`） | 每周 `~0.017%`（`~28s`） | 每周 `~0.086%`（`~36s`） | `~5.1×` |
-| 单账户 5 小时滚动窗口推估容量 | `~40` 次大重写 / `~210` 次工具步 | `~20` 次大重写 / `~135` 次工具步 | — |
+此 fork 尚未完成 Helium 的性能与额度消耗基准测试。
 
 ---
 

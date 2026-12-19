@@ -50,7 +50,7 @@ function formatFriendlyError(error, isAborted, modelId) {
     error?.code === 'NATIVE_QUOTA_EXHAUSTED' ||
     error?.code === 'NATIVE_QUOTA_INSUFFICIENT'
   ) {
-    return 'Google Gemini quota exhausted for this account. Please wait for your usage window to reset or try gemini-hydrogen.';
+    return 'Google Gemini quota exhausted for this account. Please wait for your usage window to reset or try gemini-helium.';
   }
   if (
     error?.status === 413 ||
@@ -82,7 +82,7 @@ function formatFriendlyError(error, isAborted, modelId) {
     return `Native response failed verification: [NATIVE_PRECONDITION_REQUIRED]${upstreamMessage ? ` — ${upstreamMessage}` : ''}. Free Gemini accounts only support gemini-auto (switch to gemini-auto or run /login gemini-app; if new to Gemini, ensure Terms of Service are accepted at https://gemini.google.com).`;
   }
   if (code === 'MODEL_DOWNGRADE_REJECTED') {
-    return `Requested model (${modelId || 'selected model'}) was downgraded or is unavailable for this account [MODEL_DOWNGRADE_REJECTED]. Try gemini-hydrogen, or switch to gemini-auto on Free accounts.`;
+    return `Requested model (${modelId || 'selected model'}) was downgraded or is unavailable for this account [MODEL_DOWNGRADE_REJECTED]. Try gemini-helium, or switch to gemini-auto on Free accounts.`;
   }
   const param = typeof error?.param === 'string' && error.param.length > 0 ? ` (param: ${error.param})` : '';
   const message = typeof error?.message === 'string' && error.message.length > 0 ? error.message : '';

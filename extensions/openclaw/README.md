@@ -41,7 +41,7 @@ Once authenticated, select any `gemini-app/*` model in OpenClaw:
 |---|---:|---|
 | `gemini-app/gemini-neon` | `256,000` | High-capability Gemini 4 Neon (`PRO`, Google AI Pro / Ultra; thinking supported; `gemini-argon` aliases here; omitted at login on Free and Plus) |
 | `gemini-app/gemini-carbon` | `256,000` | Gemini 4 Carbon (eligible Google AI Pro / Ultra accounts; left out of the model list written at login for Free and Plus accounts, while the static catalog in `openclaw.plugin.json` and the dynamic catalog still list it) |
-| `gemini-app/gemini-hydrogen` | `256,000` | Fast Gemini 4 Hydrogen (`FAST`, ~2× faster and lower quota usage) |
+| `gemini-app/gemini-helium` | `256,000` | Fast Gemini 4 Helium (`FAST`, ~2× faster and lower quota usage) |
 | `gemini-app/gemini-flash-lite` | `128,000` | Lightweight model for quick tasks |
 | `gemini-app/gemini-auto` | `128,000` | Dynamic routing (automatically selected for Free-tier Google accounts) |
 

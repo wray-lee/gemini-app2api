@@ -92,7 +92,9 @@ See [Operations Guide](docs/OPERATIONS.md#docker--linux-loopback-publishing--lin
 
 **Finish setup in browser:** Open **http://127.0.0.1:18989/admin/** → **Accounts → + Google sign-in** → click **Test** to verify entitlement → **API keys → Create key**.
 
-**Optional persistent chat (GATEWAY_PERSISTENT_CHAT=1):** since 2026-12-18 upstream resolves every temporaryChat request to Auto, so Neon/Carbon/Hydrogen are rejected as downgrades. This opt-in omits isTemporaryChat and sends a current client version for ordinary chat turns only, restoring the requested mode; every conversation the gateway creates is then deleted (right after the turn, or by a background sweep once continuation cursors expire), so nothing is left in account history beyond that window. Privacy trade-off: conversations exist in Google history until deleted, and Google may retain data per its policy. Default off; media, native_search/native_youtube, MCP media tools and account tests keep temporaryChat.
+**Optional persistent chat (`GATEWAY_PERSISTENT_CHAT=1`)** uses non-temporary conversations and a current client version for ordinary chat turns. This restored Neon and Helium in live checks after temporary requests began resolving to Auto on 2026-12-18. Carbon still returned `MODEL_DOWNGRADE_REJECTED`. The existing continuation cache reuses conversations for up to 25 idle minutes. A durable ledger schedules deletion after the cursor expires, with a 5-minute margin and a 60-second sweep. Non-reused conversations are eligible for deletion after their turn. Failed deletions remain queued with backoff, and startup retries recorded conversations because in-memory cursors do not survive restart. Only IDs observed by this gateway are deleted. A corrupt ledger blocks startup, and storage or capacity failures reject new persistent turns.
+
+**Privacy and scope** — Google stores these conversations in account history until deletion succeeds. Deletion is best effort and cannot guarantee immediate removal of Google-held copies or undo earlier use for memory, training or human review. Keep Activity remains an account-level choice. Use a dedicated account if accepting this trade-off. Media, native search, native YouTube, MCP media tools and account tests retain their existing temporary-chat behavior. Account tests can therefore still report downgrade rejection. The default is off.
 
 ---
 
@@ -104,7 +106,7 @@ See [Operations Guide](docs/OPERATIONS.md#docker--linux-loopback-publishing--lin
 | **Base URL** | `http://127.0.0.1:18989/v1` *(or `http://gateway:18989/v1` inside Compose / your HTTPS proxy URL)* |
 | **MCP Endpoint** | `http://127.0.0.1:18989/mcp` *(Streamable HTTP; toggleable in Admin **Settings**; stdio bridge via `bin/gemini-gateway mcp`)* |
 | **API Key** | Client key from **API keys** *(authenticates both `/v1/*` and `/mcp`)* |
-| **Models** | `gemini-neon` *(flagship Pro; `gemini-argon` aliases here)*, `gemini-carbon` *(Gemini 4 Carbon; eligible Google AI Pro / Ultra accounts)*, `gemini-hydrogen` *(fast)*, `gemini-flash-lite` ([reference mapping](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)) |
+| **Models** | `gemini-neon` *(flagship Pro; `gemini-argon` aliases here)*, `gemini-carbon` *(Gemini 4 Carbon; eligible Google AI Pro / Ultra accounts)*, `gemini-helium` *(fast)*, `gemini-flash-lite` ([reference mapping](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)) |
 | **Endpoints** | `GET /v1/models` · `POST /v1/chat/completions` · `POST /v1/responses` · `POST /v1/images/generations` · `POST /v1/music/generations` · `POST /v1/videos/generations` · `POST /mcp` ([full contract](docs/API_SUPPORT.md)) |
 
 ```sh
@@ -136,7 +138,7 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
   - **stdio-only MCP clients (e.g. Claude Desktop):** invoke your local `node /path/to/gemini-app2api/bin/gemini-gateway mcp` with `GEMINI_GATEWAY_URL` + `GEMINI_GATEWAY_API_KEY`, or use standalone [`extensions/mcp`](extensions/mcp/README.md).
 - **OpenAI Codex CLI (`~/.codex/config.toml`)** — native `/v1/responses` + namespace tools:
   ```toml
-  model = "gemini-hydrogen" # or "gemini-neon"
+  model = "gemini-helium" # or "gemini-neon"
   model_provider = "gemini_app2api"
   model_reasoning_summary = "none"
   web_search = "disabled"
@@ -147,8 +149,8 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
   env_key = "GEMINI_GATEWAY_KEY"
   wire_api = "responses"
   ```
-- **Cline / Roo Code:** API Provider `OpenAI Compatible`, Base URL `http://127.0.0.1:18989/v1`, Model `gemini-hydrogen` or `gemini-neon`.
-- **Cursor:** Settings → Models → add `gemini-neon` / `gemini-hydrogen` → Override OpenAI Base URL (HTTPS tunnel required if Cursor's cloud relay is active).
+- **Cline / Roo Code:** API Provider `OpenAI Compatible`, Base URL `http://127.0.0.1:18989/v1`, Model `gemini-helium` or `gemini-neon`.
+- **Cursor:** Settings → Models → add `gemini-neon` / `gemini-helium` → Override OpenAI Base URL (HTTPS tunnel required if Cursor's cloud relay is active).
 - **Cherry Studio / Open WebUI / SDKs:** OpenAI provider with `http://127.0.0.1:18989/v1`; see [`examples/client.mjs`](examples/client.mjs) and [`examples/client.py`](examples/client.py).
 
 </details>
@@ -162,17 +164,10 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
 |---|---|---:|---|
 | **`gemini-neon`** | Gemini 4 Neon flagship Pro reasoning & coding (`gemini-argon` aliases here) | `PRO` (`3`) | `256,000` |
 | **`gemini-carbon`** | Gemini 4 Carbon (Gemini app mode 8); available on eligible Google AI Pro and Ultra accounts (excluded on Free and Plus; actual access is account-dependent). The `256,000` value is the same advisory value as Neon (same app path) and has not been needle-tested for Carbon | `ULTRA` (`8`) | `256,000` |
-| **`gemini-hydrogen`** | Gemini 4 Hydrogen low-latency reasoning (~1.7–2.6× faster, lighter quota) | `FAST` (`1`) | `256,000` |
+| **`gemini-helium`** | Gemini 4 Helium fast reasoning | `FAST` (`1`) | `256,000` |
 | **`gemini-flash-lite`** | High-throughput lightweight tasks | `6` | — |
 
-Empirical `GetUsageInfo` observations on Gemini AI Pro accounts (`neon_pro_policy`; not official Google SLA figures):
-
-| Workload | `gemini-hydrogen` | `gemini-neon` | Neon Multiple |
-|---|---|---|---:|
-| Massive code review + rewrite (`thinking=2`) | `~0.12%` weekly (`~76s`) | `~0.25%` weekly (`~198s`) | `~2.0×` |
-| Multi-tool agent `tool_call` step (`thinking=2`) | `~0.024%` weekly (`~8s`) | `~0.037%` weekly (`~14s`) | `~1.56×` |
-| Standard ~14 KB plan (`thinking=0`) | `~0.017%` weekly (`~28s`) | `~0.086%` weekly (`~36s`) | `~5.1×` |
-| Est. 5-hour single-account capacity | `~40` rewrites / `~210` tool steps | `~20` rewrites / `~135` tool steps | — |
+Helium performance and quota consumption have not been benchmarked by this fork.
 
 ---
 

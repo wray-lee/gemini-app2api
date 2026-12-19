@@ -331,7 +331,7 @@ test('aborted request after readJson is dropped before inference and app.close()
   assert.equal(afterDisk, beforeDisk);
 });
 
-test('confirmed Free subscription invalidates stale pre-Free Neon verification and excludes Neon routing while keeping Hydrogen/Lite', async t => {
+test('confirmed Free subscription invalidates stale pre-Free Neon verification and excludes Neon routing while keeping Helium/Lite', async t => {
   const preFreeAt = Date.parse('2026-10-25T12:00:00.000Z');
   const freeObservedAt = '2026-10-28T12:00:00.000Z';
   const postFreeAt = Date.parse('2026-10-28T13:00:00.000Z');
@@ -340,10 +340,10 @@ test('confirmed Free subscription invalidates stale pre-Free Neon verification a
   });
   t.after(f.close);
 
-  // Seed acc-0 with pre-Free verified Neon + Hydrogen + Flash-Lite (as if it used to be Pro).
+  // Seed acc-0 with pre-Free verified Neon + Helium + Flash-Lite (as if it used to be Pro).
   f.store.data.accounts[0].providerStates = {
     'gemini-neon': { state: 'verified', checkedAt: preFreeAt, mode: 3, attributionVerified: true },
-    'gemini-hydrogen': { state: 'verified', checkedAt: preFreeAt, mode: 1, attributionVerified: true },
+    'gemini-helium': { state: 'verified', checkedAt: preFreeAt, mode: 1, attributionVerified: true },
     'gemini-flash-lite': { state: 'verified', checkedAt: preFreeAt, mode: 6 },
   };
   f.store.save();
@@ -358,18 +358,18 @@ test('confirmed Free subscription invalidates stale pre-Free Neon verification a
 
   const snapAfterFree = f.app.pool.snapshotAccounts().find(a => a.id === 'acc-0');
   assert.equal(snapAfterFree.modelStates['gemini-neon'].state, 'unverified');
-  assert.equal(snapAfterFree.modelStates['gemini-hydrogen'].state, 'verified');
+  assert.equal(snapAfterFree.modelStates['gemini-helium'].state, 'verified');
   assert.equal(snapAfterFree.modelStates['gemini-flash-lite'].state, 'verified');
   assert.equal(snapAfterFree.routingEligibilityByModel['gemini-neon'], false);
-  assert.equal(snapAfterFree.routingEligibilityByModel['gemini-hydrogen'], true);
+  assert.equal(snapAfterFree.routingEligibilityByModel['gemini-helium'], true);
   assert.equal(snapAfterFree.routingEligibilityByModel['gemini-flash-lite'], true);
   assert.deepEqual(snapAfterFree.planExcludedModels, ['gemini-neon', 'gemini-carbon']);
   assert.equal(snapAfterFree.routingEligible, true);
   assert.equal(f.app.pool.available('gemini-neon').some(a => a.id === 'acc-0'), false);
-  assert.equal(f.app.pool.available('gemini-hydrogen').some(a => a.id === 'acc-0'), true);
+  assert.equal(f.app.pool.available('gemini-helium').some(a => a.id === 'acc-0'), true);
   assert.equal(f.app.pool.available('gemini-flash-lite').some(a => a.id === 'acc-0'), true);
 
-  // Disabling acc-0 must NOT misclassify hydrogen/flash-lite as planExcludedModels.
+  // Disabling acc-0 must NOT misclassify helium/flash-lite as planExcludedModels.
   f.store.data.accounts[0].enabled = false;
   const disabledSnap = f.app.pool.snapshotAccounts().find(a => a.id === 'acc-0');
   assert.deepEqual(disabledSnap.planExcludedModels, ['gemini-neon', 'gemini-carbon']);
@@ -394,19 +394,19 @@ test('confirmed Free subscription invalidates stale pre-Free Neon verification a
   // Even if another model later overwrites lastError, the downgraded model remains unverified.
   f.app.accounts.recordUpstreamError('acc-0', {
     code: 'TOOL_ARGUMENT_SCHEMA_MISMATCH',
-    model: 'gemini-hydrogen',
+    model: 'gemini-helium',
     status: 502,
     at: postFreeAt + 2000,
   });
   assert.equal(f.app.accounts.list()[0].modelStates['gemini-neon'].state, 'unverified');
-  assert.equal(f.app.accounts.list()[0].modelStates['gemini-hydrogen'].state, 'verified');
+  assert.equal(f.app.accounts.list()[0].modelStates['gemini-helium'].state, 'verified');
 });
 
-test('Carbon verification needs mode 8 plus Carbon attribution and records attributionVerified; Neon, Hydrogen and Flash Lite keep their own rules', () => {
+test('Carbon verification needs mode 8 plus Carbon attribution and records attributionVerified; Neon, Helium and Flash Lite keep their own rules', () => {
   const CARBON = 'gemini-carbon';
   // Real attributions seen on a Google AI Ultra account: High (level 2), Medium (level 4) and the plain form (levels 0 and 1).
   for (const value of ['Used 4 Carbon High model', 'Used 4 Carbon Medium model', 'Used 4 Carbon model']) assert.equal(hasCarbonAttribution(value), true, value);
-  for (const value of ['Used 4 Neon High model', 'Used 4 Hydrogen High model', 'Used 4 Carbonara model', 'Used 4 Carbonated model', '', null, undefined, 8]) assert.equal(hasCarbonAttribution(value), false);
+  for (const value of ['Used 4 Neon High model', 'Used 4 Helium High model', 'Used 4 Carbonara model', 'Used 4 Carbonated model', '', null, undefined, 8]) assert.equal(hasCarbonAttribution(value), false);
   assert.deepEqual(verifiedState(CARBON, { model: CARBON, resolvedModeCategory: 8, attribution: 'Used 4 Carbon High model' }, 1000), { state: 'verified', checkedAt: 1000, mode: 8, attributionVerified: true });
   for (const result of [
     { model: CARBON, resolvedModeCategory: 8 },
@@ -418,8 +418,8 @@ test('Carbon verification needs mode 8 plus Carbon attribution and records attri
   // The other models neither accept Carbon evidence nor change what they need.
   assert.equal(verifiedState('gemini-neon', { model: 'gemini-neon', resolvedModeCategory: 3, attribution: 'Used 4 Carbon High model' }), null);
   assert.equal(verifiedState('gemini-neon', { model: 'gemini-neon', resolvedModeCategory: 3, attribution: 'Used 4 Neon High model' }).attributionVerified, true);
-  assert.equal(verifiedState('gemini-hydrogen', { model: 'gemini-hydrogen', resolvedModeCategory: 1, attribution: 'Used 4 Carbon High model' }), null);
-  assert.equal(verifiedState('gemini-hydrogen', { model: 'gemini-hydrogen', resolvedModeCategory: 1, attribution: 'Used 4 Hydrogen High model' }).attributionVerified, true);
+  assert.equal(verifiedState('gemini-helium', { model: 'gemini-helium', resolvedModeCategory: 1, attribution: 'Used 4 Carbon High model' }), null);
+  assert.equal(verifiedState('gemini-helium', { model: 'gemini-helium', resolvedModeCategory: 1, attribution: 'Used 4 Helium High model' }).attributionVerified, true);
   assert.equal(Object.hasOwn(verifiedState('gemini-flash-lite', { model: 'gemini-flash-lite', resolvedModeCategory: 6 }, 1000), 'attributionVerified'), false);
   // A persisted Carbon state without the attribution flag, or with another mode, is not trusted.
   const now = Date.now();
@@ -455,8 +455,8 @@ test('Neon and Carbon routing leave confirmed Free and Plus accounts out unless 
       assert.equal(modelState(fresh, model).state, 'verified', `${plan} ${model} fresh`);
       assert.equal(modelRoutingAllowed(fresh, model), true, `${plan} ${model} fresh`);
     }
-    // Hydrogen and Flash Lite are never gated by Free/Plus plans.
-    for (const other of ['gemini-hydrogen', 'gemini-flash-lite']) assert.equal(modelRoutingAllowed(account, other), true, plan + ' ' + other);
+    // Helium and Flash Lite are never gated by Free/Plus plans.
+    for (const other of ['gemini-helium', 'gemini-flash-lite']) assert.equal(modelRoutingAllowed(account, other), true, plan + ' ' + other);
   }
   for (const [label, account] of [
     ['pro', { subscription: official(2) }],
@@ -476,7 +476,7 @@ test('Neon and Carbon routing leave confirmed Free and Plus accounts out unless 
   for (const model of ['__proto__', 'constructor', 'prototype']) assert.equal(modelRoutingAllowed({ subscription: official(1) }, model), true);
 });
 
-test('Pool and HTTP keep Neon and Carbon off confirmed Free/Plus accounts, route them to Pro/Ultra, and still serve Hydrogen on Plus', async t => {
+test('Pool and HTTP keep Neon and Carbon off confirmed Free/Plus accounts, route them to Pro/Ultra, and still serve Helium on Plus', async t => {
   const f = await fixture({ accountCount: 2, allowFailover: false });
   t.after(f.close);
   const official = nativeTier => ({ source: 'official', provider: 'google-robin', rpc: 'GetUserStatus', status: 'ok', nativeTier, updatedAt: '2026-11-20T12:00:00.000Z' });
@@ -490,7 +490,7 @@ test('Pool and HTTP keep Neon and Carbon off confirmed Free/Plus accounts, route
     assert.deepEqual(a.planExcludedModels, excluded, 'tier ' + nativeTier);
     assert.equal(a.routingEligibilityByModel['gemini-neon'], !excluded.includes('gemini-neon'));
     assert.equal(a.routingEligibilityByModel['gemini-carbon'], !excluded.includes('gemini-carbon'));
-    assert.equal(a.routingEligibilityByModel['gemini-hydrogen'], true);
+    assert.equal(a.routingEligibilityByModel['gemini-helium'], true);
     assert.equal(a.routingEligibilityByModel['gemini-flash-lite'], true);
     assert.equal(ids('gemini-neon').includes('acc-0'), !excluded.includes('gemini-neon'));
     assert.equal(ids('gemini-carbon').includes('acc-0'), !excluded.includes('gemini-carbon'));
@@ -502,7 +502,7 @@ test('Pool and HTTP keep Neon and Carbon off confirmed Free/Plus accounts, route
   f.store.save();
   assert.deepEqual(ids('gemini-carbon'), ['acc-1']);
   assert.deepEqual(ids('gemini-neon'), ['acc-1']);
-  assert.deepEqual(ids('gemini-hydrogen'), ['acc-0', 'acc-1']);
+  assert.deepEqual(ids('gemini-helium'), ['acc-0', 'acc-1']);
   const body = { model: 'gemini-carbon', messages: [{ role: 'user', content: 'Synthetic Carbon request' }] };
   const served = await f.api('/v1/chat/completions', { method: 'POST', body });
   assert.equal(served.status, 200); assert.equal(served.headers.get('x-native-mode'), '8'); await served.text();
@@ -513,13 +513,13 @@ test('Pool and HTTP keep Neon and Carbon off confirmed Free/Plus accounts, route
   assert.equal(f.store.data.accounts[1].providerStates['gemini-carbon'].attributionVerified, true);
   assert.equal(pro.modelStates['gemini-neon'].state, 'unverified');
   assert.equal((await (await f.request('/ready')).json()).upstreamVerified, false); // /ready stays Neon-only: a verified Carbon turn does not move it
-  // Without an eligible Pro/Ultra account in the pool, both Carbon and Neon are refused before any upstream call, while Hydrogen is still served on Plus.
+  // Without an eligible Pro/Ultra account in the pool, both Carbon and Neon are refused before any upstream call, while Helium is still served on Plus.
   f.store.data.accounts[1].enabled = false;
   const refusedCarbon = await f.api('/v1/chat/completions', { method: 'POST', body }); assert.equal(refusedCarbon.status, 503); await refusedCarbon.text();
   const refusedNeon = await f.api('/v1/chat/completions', { method: 'POST', body: { ...body, model: 'gemini-neon' } }); assert.equal(refusedNeon.status, 503); await refusedNeon.text();
   assert.equal(f.seen.length, 1);
-  const hydrogen = await f.api('/v1/chat/completions', { method: 'POST', body: { ...body, model: 'gemini-hydrogen' } });
-  assert.equal(hydrogen.status, 200); await hydrogen.text(); assert.equal(f.seen.at(-1).modeCategory, 1);
+  const helium = await f.api('/v1/chat/completions', { method: 'POST', body: { ...body, model: 'gemini-helium' } });
+  assert.equal(helium.status, 200); await helium.text(); assert.equal(f.seen.at(-1).modeCategory, 1);
 });
 
 test('Confirmed Pro account without upstream Carbon entitlement fails honestly on precondition or downgrade while keeping Neon usable', async t => {
@@ -555,7 +555,7 @@ test('Confirmed Pro account without upstream Carbon entitlement fails honestly o
   assert.equal(f.app.accounts.list()[0].modelStates['gemini-neon'].state, 'verified');
 });
 
-test('Tier-conservation routing (lowest_first): Hydrogen, Flash Lite, AdmissionQueue, session affinity, Lyria, and Veo preserve higher-tier quotas', async (t) => {
+test('Tier-conservation routing (lowest_first): Helium, Flash Lite, AdmissionQueue, session affinity, Lyria, and Veo preserve higher-tier quotas', async (t) => {
   const nowIso = '2026-12-17T00:00:00.000Z';
   const official = (nativeTier) => ({
     source: 'official',
@@ -576,7 +576,7 @@ test('Tier-conservation routing (lowest_first): Hydrogen, Flash Lite, AdmissionQ
     turns: Array.from({ length: 24 }, (_, i) => ({
       text: `Reply ${i}`,
       mode: 1,
-      attribution: 'Used 4 Hydrogen High model',
+      attribution: 'Used 4 Helium High model',
     })),
   });
   t.after(f.close);
@@ -587,26 +587,26 @@ test('Tier-conservation routing (lowest_first): Hydrogen, Flash Lite, AdmissionQ
   f.store.data.accounts[4].subscription = official(1); // acc-4: free
   f.store.save();
 
-  // 1. Fresh gemini-hydrogen requests round-robin across confirmed Free accounts first.
+  // 1. Fresh gemini-helium requests round-robin across confirmed Free accounts first.
   const usedIds = [];
   for (let i = 0; i < 4; i++) {
     const res = await f.api('/v1/chat/completions', {
       method: 'POST',
-      body: { model: 'gemini-hydrogen', messages: [{ role: 'user', content: `H-${i}` }] },
+      body: { model: 'gemini-helium', messages: [{ role: 'user', content: `H-${i}` }] },
     });
     assert.equal(res.status, 200);
     await res.text();
     usedIds.push(f.app.overview().requests[0].accountId);
   }
-  assert.deepEqual(usedIds, ['acc-3', 'acc-4', 'acc-3', 'acc-4'], 'gemini-hydrogen must consume Free accounts before Plus/Unknown/Pro');
+  assert.deepEqual(usedIds, ['acc-3', 'acc-4', 'acc-3', 'acc-4'], 'gemini-helium must consume Free accounts before Plus/Unknown/Pro');
 
-  // 2. When Free accounts are unavailable, gemini-hydrogen spills to Plus -> Unknown -> Pro in strict order.
+  // 2. When Free accounts are unavailable, gemini-helium spills to Plus -> Unknown -> Pro in strict order.
   f.store.data.accounts[3].enabled = false;
   f.store.data.accounts[4].enabled = false;
   const rPlus = await f.api('/v1/chat/completions', {
     method: 'POST',
     headers: { 'X-Session-ID': 'sticky-plus-session' },
-    body: { model: 'gemini-hydrogen', messages: [{ role: 'user', content: 'H-plus' }] },
+    body: { model: 'gemini-helium', messages: [{ role: 'user', content: 'H-plus' }] },
   });
   assert.equal(rPlus.status, 200);
   await rPlus.text();
@@ -617,55 +617,55 @@ test('Tier-conservation routing (lowest_first): Hydrogen, Flash Lite, AdmissionQ
   const rSticky = await f.api('/v1/chat/completions', {
     method: 'POST',
     headers: { 'X-Session-ID': 'sticky-plus-session' },
-    body: { model: 'gemini-hydrogen', messages: [{ role: 'user', content: 'H-plus-turn-2' }] },
+    body: { model: 'gemini-helium', messages: [{ role: 'user', content: 'H-plus-turn-2' }] },
   });
   assert.equal(rSticky.status, 200);
   await rSticky.text();
   assert.equal(f.app.overview().requests[0].accountId, 'acc-1', 'sticky session on Plus must stay pinned even when Free becomes available');
 
-  // 4. AdmissionQueue / reserveSlot also respects lowest_first for gemini-hydrogen and gemini-flash-lite.
-  const slotH = f.app.pool.reserveSlot('gemini-hydrogen');
-  assert.equal(slotH.accountId, 'acc-3', 'reserveSlot must pick Free first for gemini-hydrogen');
+  // 4. AdmissionQueue / reserveSlot also respects lowest_first for gemini-helium and gemini-flash-lite.
+  const slotH = f.app.pool.reserveSlot('gemini-helium');
+  assert.equal(slotH.accountId, 'acc-3', 'reserveSlot must pick Free first for gemini-helium');
   slotH.release();
   const slotFL = f.app.pool.reserveSlot('gemini-flash-lite');
   assert.equal(slotFL.accountId, 'acc-3', 'reserveSlot must pick Free first for gemini-flash-lite');
   slotFL.release();
 
   // 5. Avoiding the sole available Free account fails over to Plus (never stuck on avoided Free).
-  const avoidSlot = f.app.pool.reserveSlot('gemini-hydrogen', { preferredAccountId: 'acc-3', avoidAccountId: 'acc-3' });
+  const avoidSlot = f.app.pool.reserveSlot('gemini-helium', { preferredAccountId: 'acc-3', avoidAccountId: 'acc-3' });
   assert.equal(avoidSlot.accountId, 'acc-1', 'avoidAccountId on sole Free account must spill to Plus');
   avoidSlot.release();
 
   // 6. Disabling Plus spills to Unknown, then disabling Unknown spills to Pro.
   f.store.data.accounts[3].enabled = false;
   f.store.data.accounts[1].enabled = false;
-  const slotUnk = f.app.pool.reserveSlot('gemini-hydrogen');
+  const slotUnk = f.app.pool.reserveSlot('gemini-helium');
   assert.equal(slotUnk.accountId, 'acc-2', 'must spill to Unknown when Free & Plus are unavailable');
   slotUnk.release();
   f.store.data.accounts[2].enabled = false;
-  const slotPro = f.app.pool.reserveSlot('gemini-hydrogen');
+  const slotPro = f.app.pool.reserveSlot('gemini-helium');
   assert.equal(slotPro.accountId, 'acc-0', 'must spill to Pro when Free, Plus, and Unknown are unavailable');
   slotPro.release();
 
   // 7. Veo eligibility (excludeConfirmedFree + lowest_first) selects Plus BEFORE Pro (never Free).
   for (const a of f.store.data.accounts) a.enabled = true;
   const veoEligibility = { excludeConfirmedFree: true, preferTierOrder: 'lowest_first' };
-  const veoSlot1 = f.app.pool.reserveSlot('gemini-hydrogen', null, veoEligibility);
+  const veoSlot1 = f.app.pool.reserveSlot('gemini-helium', null, veoEligibility);
   assert.equal(veoSlot1.accountId, 'acc-1', 'Veo must exclude Free and select Plus before Unknown/Pro');
   veoSlot1.release();
   f.store.data.accounts[1].enabled = false;
-  const veoSlot2 = f.app.pool.reserveSlot('gemini-hydrogen', null, veoEligibility);
+  const veoSlot2 = f.app.pool.reserveSlot('gemini-helium', null, veoEligibility);
   assert.equal(veoSlot2.accountId, 'acc-2', 'Veo spills from Plus to Unknown');
   veoSlot2.release();
   f.store.data.accounts[2].enabled = false;
-  const veoSlot3 = f.app.pool.reserveSlot('gemini-hydrogen', null, veoEligibility);
+  const veoSlot3 = f.app.pool.reserveSlot('gemini-helium', null, veoEligibility);
   assert.equal(veoSlot3.accountId, 'acc-0', 'Veo spills to Pro when Plus & Unknown are unavailable');
   veoSlot3.release();
 
   // 8. Lyria eligibility (lowest_first) selects Free -> Plus -> Unknown -> Pro -> Ultra, and high_first fallback prefers Free before Plus.
   for (const a of f.store.data.accounts) a.enabled = true;
   const lyriaEligibility = { preferTierOrder: 'lowest_first' };
-  const lyriaSlot = f.app.pool.reserveSlot('gemini-hydrogen', null, lyriaEligibility);
+  const lyriaSlot = f.app.pool.reserveSlot('gemini-helium', null, lyriaEligibility);
   assert.ok(lyriaSlot.accountId === 'acc-3' || lyriaSlot.accountId === 'acc-4', 'Lyria must select Free first');
   lyriaSlot.release();
 
@@ -674,7 +674,7 @@ test('Tier-conservation routing (lowest_first): Hydrogen, Flash Lite, AdmissionQ
   f.store.data.accounts[3].enabled = false;
   f.store.data.accounts[4].enabled = false;
   f.store.data.accounts[1].enabled = false;
-  const slotProBeforeUltra = f.app.pool.reserveSlot('gemini-hydrogen');
+  const slotProBeforeUltra = f.app.pool.reserveSlot('gemini-helium');
   assert.equal(slotProBeforeUltra.accountId, 'acc-0', 'lowest_first must prefer Pro before Ultra');
   slotProBeforeUltra.release();
 
@@ -683,7 +683,7 @@ test('Tier-conservation routing (lowest_first): Hydrogen, Flash Lite, AdmissionQ
   f.store.data.accounts[2].enabled = false; // disable Ultra
   f.store.data.accounts[1].enabled = true;  // Plus
   f.store.data.accounts[3].enabled = true;  // Free
-  const slotHighFallback = f.app.pool.reserveSlot('gemini-hydrogen', null, { preferTierOrder: 'high_first' });
+  const slotHighFallback = f.app.pool.reserveSlot('gemini-helium', null, { preferTierOrder: 'high_first' });
   assert.equal(slotHighFallback.accountId, 'acc-3', 'high_first fallback must prefer Free before Plus to preserve Plus Veo quota');
   slotHighFallback.release();
 });

@@ -68,7 +68,7 @@ function buildNativeFrame(
     thinking = 2,
     responseId = 'resp_synthetic_1',
     attribution = mode === 1
-      ? 'Used 4 Hydrogen High model'
+      ? 'Used 4 Helium High model'
       : mode === 3
         ? 'Used 4 Neon High model'
         : mode === 8
@@ -449,7 +449,7 @@ test('OAuth login propagates non-TOS auth errors during terms verification', asy
 test('transcript collapses multi-system messages, encodes/decodes nested IDs & MCP tool names, and passes normalizeChatRequest', async () => {
   const longMcpName = 'mcp.server.namespace.extremely_long_tool_identifier_that_exceeds_sixty_four_characters';
   const nestedRawId = 'call_parent_123/0';
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const context = {
     messages: [
       { role: 'system', content: 'Base instruction', toolsAdded: [{ name: longMcpName, description: 'MCP tool', parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } }], timestamp: 1 },
@@ -624,7 +624,7 @@ test('onPayload replacement hook and resolveThinkingLevel semantics work as spec
 });
 
 test('transcript supports string ToolResultMessage content and duplicate raw toolCall IDs across turns', async () => {
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const context = {
     messages: [
       {
@@ -685,7 +685,7 @@ test('transcript supports string ToolResultMessage content and duplicate raw too
 });
 
 test('transcript handles orphan toolResult followed by matching raw toolCall ID without duplicate tool_call_id', async () => {
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const context = {
     messages: [
       {
@@ -741,7 +741,7 @@ test('transcript handles orphan toolResult followed by matching raw toolCall ID 
 });
 
 test('transcript deterministically pairs parallel duplicate raw toolCall IDs in FIFO order', async () => {
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const context = {
     messages: [
       {
@@ -838,7 +838,7 @@ test('stream maintains single mutable partial AssistantMessage across text and d
     }),
   });
 
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const longUserPrompt = 'Read README ' + 'x'.repeat(3500);
   const context = {
     messages: [
@@ -1258,7 +1258,7 @@ test('Pi CLI offline smoke test loads ./extensions/pi and registers gemini-app m
   assert.equal(result.status, 0, `pi --list-models failed: ${result.stderr}`);
   assert.match(result.stdout, /gemini-neon/);
   assert.match(result.stdout, /gemini-carbon/);
-  assert.match(result.stdout, /gemini-hydrogen/);
+  assert.match(result.stdout, /gemini-helium/);
   assert.match(result.stdout, /gemini-flash-lite/);
   assert.match(result.stdout, /gemini-auto/);
 });
@@ -1306,7 +1306,7 @@ test('formatFriendlyError surfaces ProtocolError codes and /login hint on auth e
 });
 
 test('transcript sanitizes lone UTF-16 surrogates in user/tool messages so normalizeChatRequest succeeds', async () => {
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const context = {
     messages: [
       {
@@ -1367,7 +1367,7 @@ test('completeCallbackUrl throws INVALID_CALLBACK_URL when code is missing witho
 // =============================================================================
 
 test('buildChatPayload falls back to built-in helpers for both legacy Context and TranscriptContext sections/deltas', async () => {
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
 
   const legacyContext = {
     systemPrompt: 'System header',
@@ -1461,7 +1461,7 @@ test('registerGeminiAppExtension streams end-to-end when transcript helpers are 
     },
   );
 
-  const model = registeredProvider.models.find((m) => m.id === 'gemini-hydrogen');
+  const model = registeredProvider.models.find((m) => m.id === 'gemini-helium');
   const stream = registeredProvider.api.streamSimple(
     model,
     {
@@ -1568,7 +1568,7 @@ test('registerGeminiAppExtension falls back to 2-arg registerProvider(id, config
 
   const result = await config
     .streamSimple(
-      config.models.find((m) => m.id === 'gemini-hydrogen'),
+      config.models.find((m) => m.id === 'gemini-helium'),
       { systemPrompt: '2-arg sys', messages: [{ role: 'user', content: 'hello', timestamp: 1 }] },
       { apiKey: 'fixture-token' },
     )
@@ -1771,23 +1771,23 @@ test('filterGeminiModels restricts Free accounts to gemini-auto on both createPr
   // legacy credentials missing subscriptionRpc: 'GetUserStatus' keep all models selectable.
   assert.deepEqual(
     filterGeminiModels(MODELS, { type: 'oauth', subscriptionTier: 'pro', subscriptionRpc: 'GetUserStatus' }).map((m) => m.id),
-    ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+    ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto'],
   );
   assert.deepEqual(
     filterGeminiModels(MODELS, { type: 'oauth', subscriptionTier: 'plus', subscriptionRpc: 'GetUserStatus' }).map((m) => m.id),
-    ['gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+    ['gemini-helium', 'gemini-flash-lite', 'gemini-auto'],
   );
   assert.deepEqual(
     filterGeminiModels(MODELS, { type: 'oauth', subscriptionTier: 'plus' }).map((m) => m.id),
-    ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+    ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto'],
   );
   assert.deepEqual(
     filterGeminiModels(MODELS, { type: 'oauth', subscriptionTier: 'free' }).map((m) => m.id),
-    ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+    ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto'],
   );
   assert.deepEqual(
     filterGeminiModels(MODELS, undefined).map((m) => m.id),
-    ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+    ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto'],
   );
 
   let createdDef = null;
@@ -1815,7 +1815,7 @@ test('filterGeminiModels restricts Free accounts to gemini-auto on both createPr
 
 test('Pi registers gemini-carbon with Neon-equivalent metadata and hides it from Free and Plus accounts only', () => {
   const ids = MODELS.map((m) => m.id);
-  assert.deepEqual(ids, ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto']);
+  assert.deepEqual(ids, ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto']);
   const carbon = MODELS.find((m) => m.id === 'gemini-carbon');
   const neon = MODELS.find((m) => m.id === 'gemini-neon');
   assert.equal(carbon.name, 'Gemini Carbon');
@@ -1946,9 +1946,9 @@ test('formatFriendlyError exposes upstreamMessage for NATIVE_PRECONDITION_REQUIR
   assert.match(downgradeRes.errorMessage, /gemini-auto/);
 });
 
-test('pi-gemini-app suppresses hallucinated [Caller tool result] after streamed tool calls on gemini-hydrogen', async () => {
-  const hydrogenModel = MODELS.find((item) => item.id === 'gemini-hydrogen');
-  assert.ok(hydrogenModel);
+test('pi-gemini-app suppresses hallucinated [Caller tool result] after streamed tool calls on gemini-helium', async () => {
+  const heliumModel = MODELS.find((item) => item.id === 'gemini-helium');
+  assert.ok(heliumModel);
   const full = [
     '```tool_call',
     '{"name":"read","arguments":{"path":"a.txt"}}',
@@ -1967,8 +1967,8 @@ test('pi-gemini-app suppresses hallucinated [Caller tool result] after streamed 
     ...systemHelpers,
     openTurn: () => ({
       events: (async function* () {
-        yield { type: 'frame', bytes: buildNativeFrame(full.slice(0, cut1), { mode: 1, attribution: 'Used 4 Hydrogen model', complete: false }) };
-        yield { type: 'frame', bytes: buildNativeFrame(full, { mode: 1, attribution: 'Used 4 Hydrogen model', complete: true }) };
+        yield { type: 'frame', bytes: buildNativeFrame(full.slice(0, cut1), { mode: 1, attribution: 'Used 4 Helium model', complete: false }) };
+        yield { type: 'frame', bytes: buildNativeFrame(full, { mode: 1, attribution: 'Used 4 Helium model', complete: true }) };
         yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
       })(),
       cancel() {},
@@ -1984,7 +1984,7 @@ test('pi-gemini-app suppresses hallucinated [Caller tool result] after streamed 
       },
     ],
   };
-  const msg = await handler.streamSimple(hydrogenModel, context, { apiKey: 'fixture-token' }).result();
+  const msg = await handler.streamSimple(heliumModel, context, { apiKey: 'fixture-token' }).result();
   assert.equal(msg.stopReason, 'toolUse');
   const toolCalls = msg.content.filter((b) => b.type === 'toolCall');
   assert.deepEqual(

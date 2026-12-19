@@ -38,7 +38,7 @@ Add `opencode-gemini-app` to `plugin` in your `opencode.json`:
 }
 ```
 
-The package automatically exposes OpenCode V2's server plugin on `./server` and OpenCode V1's plugin entrypoint on `.`, registering the `gemini-app` provider and its models (`gemini-neon`, `gemini-carbon`, `gemini-hydrogen`, `gemini-flash-lite`, `gemini-auto`) with no manual provider block required.
+The package automatically exposes OpenCode V2's server plugin on `./server` and OpenCode V1's plugin entrypoint on `.`, registering the `gemini-app` provider and its models (`gemini-neon`, `gemini-carbon`, `gemini-helium`, `gemini-flash-lite`, `gemini-auto`) with no manual provider block required.
 
 ## Sign In & Select a Model
 
@@ -55,7 +55,7 @@ The package automatically exposes OpenCode V2's server plugin on `./server` and 
 |---|---:|---|
 | `gemini-app/gemini-neon` | `256,000` | High-capability Gemini 4 Neon (`PRO`, Google AI Pro / Ultra; hidden on Free and Plus; thinking + tools + images) |
 | `gemini-app/gemini-carbon` | `256,000` | Gemini 4 Carbon (eligible Google AI Pro / Ultra accounts; hidden on Free and Plus) |
-| `gemini-app/gemini-hydrogen` | `256,000` | Fast Gemini 4 Hydrogen (`FAST`, ~2× faster and lower quota usage) |
+| `gemini-app/gemini-helium` | `256,000` | Fast Gemini 4 Helium (`FAST`, ~2× faster and lower quota usage) |
 | `gemini-app/gemini-flash-lite` | `128,000` | Lightweight model for quick tasks |
 | `gemini-app/gemini-auto` | `128,000` | Dynamic routing (automatically used for Free-tier Google accounts) |
 
@@ -76,7 +76,7 @@ The package automatically exposes OpenCode V2's server plugin on `./server` and 
   GEMINI_OPENCODE_ACCEPT_TERMS=0 opencode
   ```
   If an already-connected account still hits a terms error, run `/connect` again (or accept terms once in the official Gemini mobile app).
-- **Mode / tier checks**: If an explicit model (`gemini-neon`, `gemini-hydrogen`, `gemini-flash-lite`) fails with `NATIVE_PRECONDITION_REQUIRED`, try `gemini-app/gemini-auto` to distinguish an explicit-mode/subscription restriction from an account-wide precondition. The error response includes Google's sanitized `grpc-message` (when supplied).
+- **Mode / tier checks**: If an explicit model (`gemini-neon`, `gemini-helium`, `gemini-flash-lite`) fails with `NATIVE_PRECONDITION_REQUIRED`, try `gemini-app/gemini-auto` to distinguish an explicit-mode/subscription restriction from an account-wide precondition. The error response includes Google's sanitized `grpc-message` (when supplied).
 
 ## Disclaimer & License
 

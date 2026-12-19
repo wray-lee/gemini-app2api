@@ -126,7 +126,7 @@ test("provider flag on: temporaryChat false, persistent version, observed ids re
     const badFrame = mm(1003, mm(1, Buffer.concat([
       mm(1, mm(2, mm(1, Buffer.from("x")))),
       mm(2, mm(1, Buffer.from("conv-fail-1"))),
-      vv(9, 1), mm(30, Buffer.from("Used 4 Hydrogen High model")), vv(41, 1), vv(42, 2),
+      vv(9, 1), mm(30, Buffer.from("Used 4 Helium High model")), vv(41, 1), vv(42, 2),
     ])));
     const provider = new NativeDirectProvider({ getValidAccessToken: async () => "tok" }, {
       persistentChat: true,
@@ -138,7 +138,7 @@ test("provider flag on: temporaryChat false, persistent version, observed ids re
   }
 });
 
-test("attribution: Helium High accepted for hydrogen; Auto/Legacy/Flash/conflicts rejected", async (t) => {
+test("attribution: Helium High accepted for helium; Auto/Legacy/Flash/conflicts rejected", async (t) => {
   const { lengthDelimited: mm, varintField: vv } = await import("../native-wire/protobuf.mjs");
   const mk = (attribution, mode) => {
     const frame = mm(1003, mm(1, Buffer.concat([mm(1, mm(2, mm(1, Buffer.from("ok")))), vv(9, 1), ...(attribution ? [mm(30, Buffer.from(attribution))] : []), vv(41, mode), vv(42, 2)])));
@@ -146,21 +146,20 @@ test("attribution: Helium High accepted for hydrogen; Auto/Legacy/Flash/conflict
       openTurn: () => ({ events: { async *[Symbol.asyncIterator]() { yield { type: "frame", bytes: frame }; yield { type: "end", httpStatus: 200, grpcStatus: 0 }; } }, cancel() {} }),
     });
   };
-  const hydrogen = normalizeChatRequest({ model: "gemini-hydrogen", messages: [{ role: "user", content: "hi" }] });
-  assert.equal((await mk("Used Helium High model", 1).runTurn("a", hydrogen, () => {})).content, "ok");
-  assert.equal((await mk("Used 4 Helium High model", 1).runTurn("a", hydrogen, () => {})).content, "ok");
-  assert.equal((await mk("Used 4 Hydrogen High model", 1).runTurn("a", hydrogen, () => {})).content, "ok");
-  for (const bad of ["Used Auto model", "Used Legacy model", "Used 4 Flash model", "Used 4 Neon High model", null]) {
-    await assert.rejects(mk(bad, 1).runTurn("a", hydrogen, () => {}), (e) => e.code === "MODEL_DOWNGRADE_REJECTED");
+  const helium = normalizeChatRequest({ model: "gemini-helium", messages: [{ role: "user", content: "hi" }] });
+  assert.equal((await mk("Used Helium High model", 1).runTurn("a", helium, () => {})).content, "ok");
+  assert.equal((await mk("Used 4 Helium High model", 1).runTurn("a", helium, () => {})).content, "ok");
+  for (const bad of ["Used Auto model", "Used Legacy model", "Used 4 Flash model", "Used 4 Neon High model", "Used 4 Hydrogen High model", null]) {
+    await assert.rejects(mk(bad, 1).runTurn("a", helium, () => {}), (e) => e.code === "MODEL_DOWNGRADE_REJECTED");
   }
   // Neon request must not accept Helium
   const neon = normalizeChatRequest({ model: "gemini-neon", messages: [{ role: "user", content: "hi" }] });
   await assert.rejects(mk("Used Helium High model", 3).runTurn("a", neon, () => {}), (e) => e.code === "MODEL_DOWNGRADE_REJECTED");
-  // Anchoring: lookalike words are not hydrogen evidence
-  await assert.rejects(mk("Used HeliumHigh model", 1).runTurn("a", hydrogen, () => {}), (e) => e.code === "MODEL_DOWNGRADE_REJECTED");
+  // Anchoring: lookalike words are not helium evidence
+  await assert.rejects(mk("Used HeliumHigh model", 1).runTurn("a", helium, () => {}), (e) => e.code === "MODEL_DOWNGRADE_REJECTED");
 });
 
-test("ledger: record-on-observe, persistence, startup sweep, retention ordering, backoff/drop, touch", async (t) => {
+test("ledger: record-on-observe, persistence, startup sweep, retention ordering, backoff retention, touch", async (t) => {
   const dir = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || "/tmp", "ledger-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let now = 1_700_000_000_000;
@@ -206,7 +205,7 @@ test("ledger: record-on-observe, persistence, startup sweep, retention ordering,
   assert.ok(deletions.includes("conv-b"), "startup-loaded entry deleted on first sweep");
   assert.equal(ledger2.snapshot().size, 0);
   await ledger2.stop();
-  // delete failure: backoff then drop after max attempts
+  // Delete failures remain queued through repeated backoff.
   deleteResult = { ok: false, code: "CLEANUP_TIMEOUT" };
   const ledger3 = make();
   ledger3.start();
@@ -221,19 +220,19 @@ test("ledger: record-on-observe, persistence, startup sweep, retention ordering,
   await ledger3.sweep();
   await tick();
   assert.equal(deletions.filter((c) => c === "conv-c").length, 1, "still within retention+backoff window accounting");
-  // advance well past backoff and retention repeatedly until dropped
+  // Advance past backoff and retention repeatedly without dropping the ID.
   for (let i = 0; i < 8; i++) {
     now += 16 * 60 * 1000;
     await ledger3.sweep();
     await tick(); await tick();
   }
-  assert.equal(ledger3.snapshot().size, 0, "dropped after bounded attempts");
-  assert.ok(ledger3.snapshot().dropped >= 1);
+  assert.equal(ledger3.snapshot().size, 1, "cleanup ID retained after repeated failures");
+  assert.equal(ledger3.snapshot().dropped, 0);
   await ledger3.stop();
   await ledger.stop();
 });
 
-test("ledger: missing account drops without delete attempt", async () => {
+test("ledger: missing account retains pending cleanup without deletion", async () => {
   const dir = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || "/tmp", "ledger-test2-"));
   const deletions = [];
   const ledger = new PersistentConversationLedger({
@@ -248,8 +247,9 @@ test("ledger: missing account drops without delete attempt", async () => {
     ledger.settleTurn(["conv-gone"]);
     await tick(); await tick();
     assert.equal(deletions.length, 0);
-    assert.equal(ledger.snapshot().size, 0);
-    assert.equal(ledger.snapshot().dropped, 1);
+    assert.equal(ledger.snapshot().size, 1);
+    assert.equal(ledger.snapshot().failed, 1);
+    assert.equal(ledger.snapshot().dropped, 0);
   } finally {
     await ledger.stop();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -358,7 +358,7 @@ test("custom provider: persistent mismatch rejected; injected observer wrapped i
     onConversationObserved: (acc, cid) => observed.push([acc, cid]),
     runTurn: async (accountId, body, onDelta, context) => {
       provider2.onConversationObserved(accountId, "conv-custom-1");
-      throw Object.assign(new Error("synthetic failure"), { code: "NATIVE_TURN_FAILED", status: 502, persistentConversationIds: ["conv-custom-1"] });
+      throw Object.assign(new Error("synthetic failure"), { code: "NATIVE_TURN_FAILED", status: 502 });
     },
   };
   const store2 = new StateStore({ directory: dir, adminPassword: PASSWORD_FIXTURE });
@@ -400,4 +400,99 @@ test("gateway flag off: byte-identical wire options (temporaryChat true, no clie
   assert.equal(f.persistentLedger, null);
   const overview = await (await f.admin("overview")).json();
   assert.equal(overview.persistentChat.enabled, false);
+});
+
+
+test("ledger rejects corrupt state, storage failure and admission beyond capacity without losing IDs", async (t) => {
+  const directory = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || "/tmp", "ledger-safety-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "persistent-conversations.json");
+  const make = (extra = {}) => new PersistentConversationLedger({directory, retentionTtlMs: 1000, getAccessToken: async () => "tok", accountExists: () => true, deleteConversation: async () => ({ok: true}), ...extra});
+  fs.writeFileSync(file, "broken-json");
+  assert.throws(() => make().start(), e => e.code === "PERSISTENT_LEDGER_CORRUPT");
+  assert.equal(fs.readFileSync(file, "utf8"), "broken-json");
+  fs.unlinkSync(file);
+  const ledger = make({maxEntries: 1});
+  ledger.start();
+  const release = ledger.beginTurn();
+  assert.throws(() => ledger.beginTurn(), e => e.code === "PERSISTENT_LEDGER_FULL");
+  ledger.record("a", "tracked"); release();
+  assert.throws(() => ledger.beginTurn(), e => e.code === "PERSISTENT_LEDGER_FULL");
+  assert.equal(ledger.snapshot().size, 1);
+  const again = ledger.beginTurn("tracked"); again();
+  ledger.settleTurn(["tracked"]); await tick(); await tick();
+  await ledger.stop();
+  const missing = make({directory: path.join(directory, "missing")});
+  assert.throws(() => missing.beginTurn(), e => e.code === "PERSISTENT_LEDGER_WRITE_FAILED");
+  assert.equal(missing.snapshot().storageFailed, true);
+});
+
+test("ledger rechecks active work after token refresh and balances repeated records", async (t) => {
+  const directory = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || "/tmp", "ledger-race-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  let resume, calls = 0;
+  const token = new Promise(resolve => { resume = resolve; });
+  const ledger = new PersistentConversationLedger({directory, retentionTtlMs: 1000, getAccessToken: () => token, accountExists: () => true, deleteConversation: async () => { calls++; return {ok: true}; }});
+  ledger.record("a", "same"); ledger.settleTurn(["same"]);
+  ledger.record("a", "same"); ledger.record("a", "same");
+  resume("tok"); await tick(); await tick();
+  assert.equal(calls, 0, "delete must not race a newly active turn");
+  ledger.settleTurn(["same", "same"]); await tick(); await tick();
+  assert.equal(calls, 1); assert.equal(ledger.snapshot().inFlight, 0);
+  await ledger.stop();
+});
+
+
+test("ledger expires idle reusable conversations only after retention and evicts the cursor before deletion", async (t) => {
+  const directory = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || "/tmp", "ledger-expiry-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  let now = 10000, live = true;
+  const events = [];
+  const ledger = new PersistentConversationLedger({directory, retentionTtlMs: 1000, now: () => now,
+    getAccessToken: async () => "tok", accountExists: () => true,
+    isLiveConversation: () => live,
+    evictConversation: () => { live = false; events.push("evict"); },
+    deleteConversation: async () => { events.push("delete"); return {ok: true}; },
+  });
+  ledger.record("a", "retained"); ledger.settleTurn(["retained"]);
+  now += 999; await ledger.sweep(); assert.deepEqual(events, []);
+  now += 1; await ledger.sweep(); assert.deepEqual(events, ["evict", "delete"]);
+  assert.equal(ledger.snapshot().size, 0); await ledger.stop();
+});
+
+
+test("ledger shutdown drains an existing sweep and stops starting work at the flush deadline", async (t) => {
+  const directory = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || "/tmp", "ledger-drain-"));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  let now = 1000, releaseToken, calls = 0;
+  const token = new Promise(resolve => { releaseToken = resolve; });
+  const ledger = new PersistentConversationLedger({directory, retentionTtlMs: 1, now: () => now,
+    getAccessToken: () => token, accountExists: () => true,
+    deleteConversation: async () => {calls++; return {ok: true};}, isLiveConversation: () => true,
+  });
+  ledger.record("a", "one");ledger.record("a", "two");ledger.settleTurn(["one", "two"]);
+  now += 10;const sweep = ledger.sweep();const closing = ledger.stop({flushTimeoutMs: 15});
+  now += 20;releaseToken("tok");await closing;await sweep;await tick();
+  assert.equal(calls, 0);assert.equal(ledger.snapshot().size, 2);
+});
+
+
+test("gateway startup cleanup has initialized accounts and shutdown closes accounts after a storage error", async (t) => {
+  const directory = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || "/tmp", "ledger-startup-"));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const file = path.join(directory, "persistent-conversations.json");
+  fs.writeFileSync(file, JSON.stringify({version: 1, entries: [{accountId: "acc-0", conversationId: "startup", lastUsedAt: 1}]}));
+  const store = new StateStore({directory, adminPassword: PASSWORD_FIXTURE});
+  store.data.accounts.push({id: "acc-0", enabled: true, status: "ready", refreshToken: "synthetic", createdAt: Date.now()});store.save();
+  let deleted = 0;
+  const accounts = {list: () => [{id: "acc-0", enabled: true, status: "ready"}], getValidAccessToken: async () => "tok", close() {}};
+  const app = createGateway({store, accounts, allowPersistentChat: true, deleteConversation: async () => {deleted++; return {ok: true};}});
+  await app.listen({host: "127.0.0.1", port: 0});
+  for (let i = 0; i < 20 && app.persistentLedger.snapshot().size; i++) await tick();
+  assert.equal(deleted, 1);assert.equal(app.persistentLedger.snapshot().failed, 0);
+  let closed = false;
+  const closeAccounts = app.accounts.close.bind(app.accounts);
+  app.accounts.close = async () => {closed = true; await closeAccounts();};
+  fs.rmSync(file, {force: true});fs.mkdirSync(file);
+  await assert.rejects(app.close(), e => e.code === "PERSISTENT_LEDGER_WRITE_FAILED");assert.equal(closed, true);
 });

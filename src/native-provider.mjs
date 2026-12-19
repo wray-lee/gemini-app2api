@@ -38,7 +38,7 @@ const failWithEvidence = (code, evidence) => {
   throw Object.assign(protocolError(code, 502), { nativeEvidence: evidence });
 };
 const utf8 = new TextDecoder('utf-8', { fatal: true });
-const HYDROGEN_ATTRIBUTION = /\b(?:hydrogen|helium)\b/i;
+const HELIUM_ATTRIBUTION = /\bhelium\b/i;
 const NEON_ATTRIBUTION = /\bneon\b/i;
 const CARBON_ATTRIBUTION = /\bcarbon\b/i;
 const ASYNC_DEEP_THINK_PLACEHOLDER_RE = /^\s*I'm on it\.\s*Responses with Deep Think can take some time, so check back in a bit\.\s*https?:\/\/googleusercontent\.com\/agentic_processing_chip\/\d+\s*$/i;
@@ -373,17 +373,14 @@ export class NativeDirectProvider {
     // Never seed/capture continuation when a retry appended toolRecoveryInstruction,
     // because the upstream prompt diverges from the client's canonical history.
     const captureContinuation = Boolean((context.captureContinuation === true && !recoveryInstruction) || continuationRequest);
-    // Persistent chat (opt-in): ordinary turns omit isTemporaryChat and use the current
-    // client version so upstream honors the requested mode. Native-search/YouTube turns
-    // are dispatched before EXECUTE_NATIVE_TURN and never reach this path; media, MCP
-    // media tools and account tests keep temporaryChat. Account tests pass accountTest.
-    const persistentTurn = this.persistentChat === true && context.accountTest !== true;
+    // Native tools and account tests retain their existing conversation lifecycle.
+    const persistentTurn = this.persistentChat === true && context.accountTest !== true && !body.native_search && !body.native_youtube;
     const observedConversations = new Set();
     const observeConversation = (conversationId) => {
       if (!persistentTurn || !conversationId || typeof conversationId !== 'string') return;
       if (observedConversations.has(conversationId)) return;
       observedConversations.add(conversationId);
-      try { this.onConversationObserved?.(accountId, conversationId); } catch {}
+      this.onConversationObserved?.(accountId, conversationId);
     };
     if (
       continuationRequest &&
@@ -417,7 +414,7 @@ export class NativeDirectProvider {
     context.signal?.addEventListener('abort', abort, { once: true });
     timer = setTimeout(() => stop(protocolError('NATIVE_TURN_TIMEOUT', 504)), timeoutMs);
     const bounded = promise => Promise.race([promise, deadline]);
-    const requiresHydrogen = body.model === 'gemini-hydrogen';
+    const requiresHelium = body.model === 'gemini-helium';
     const requiresNeon = body.model === 'gemini-neon';
     const requiresCarbon = body.model === 'gemini-carbon';
     let rawText = '', frames = 0, received = 0, observedMode = null, observedThinking = null;
@@ -426,7 +423,7 @@ export class NativeDirectProvider {
     const includeThoughts = context.includeThoughts === true && !body.native_search && !body.native_youtube;
     let reasoningContent = '', thoughtSnapshot = '', reasoningBytes = 0, sentReasoningLength = 0, thoughtEmissionDisabled = false, thoughtWrapped12_1_1 = false;
     let observedFallback = null, downgradeReason = null, observedAttribution = null;
-    const attributionMatches = value => (!requiresHydrogen || HYDROGEN_ATTRIBUTION.test(value ?? '')) && (!requiresNeon || NEON_ATTRIBUTION.test(value ?? '')) && (!requiresCarbon || CARBON_ATTRIBUTION.test(value ?? ''));
+    const attributionMatches = value => (!requiresHelium || HELIUM_ATTRIBUTION.test(value ?? '')) && (!requiresNeon || NEON_ATTRIBUTION.test(value ?? '')) && (!requiresCarbon || CARBON_ATTRIBUTION.test(value ?? ''));
     const attributionVerified = () => attributionMatches(observedAttribution);
     let snapshotId = null, revisionCount = 0, quotaObservation = null, quotaFrames = 0;
     let capturedContinuation = null, observed1003ConvId = null, observed1014ConvId = null, convIdConflict = false, continuationHandleRejection = null;
@@ -582,6 +579,7 @@ export class NativeDirectProvider {
       }
     };
     try {
+      if (persistentTurn && continuationRequest) observeConversation(continuationRequest.expectedConvId);
       if (images.some(image => image.url)) {
         phase = 'upload';
         const downloadStart = performance.now();

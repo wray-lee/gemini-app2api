@@ -36,7 +36,7 @@ export const textFrame = (
   mode = 3,
   thinking = 2,
   attribution = mode === 1
-    ? "Used 4 Hydrogen High model"
+    ? "Used 4 Helium High model"
     : mode === 3
       ? "Used 4 Neon High model"
       : mode === 8
@@ -183,7 +183,7 @@ export async function fixture({
                   Object.hasOwn(next, "attribution")
                   ? next.attribution
                   : frameMode === 1
-                    ? "Used 4 Hydrogen High model"
+                    ? "Used 4 Helium High model"
                     : frameMode === 3
                       ? "Used 4 Neon High model"
                       : frameMode === 8

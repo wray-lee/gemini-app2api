@@ -148,7 +148,7 @@ export function createOpenClawAuthHandlers({
           subscriptionTier === 'free'
             ? `${PROVIDER_ID}/gemini-auto`
             : isNeonExcludedTier(subscriptionTier)
-              ? `${PROVIDER_ID}/gemini-hydrogen`
+              ? `${PROVIDER_ID}/gemini-helium`
               : `${PROVIDER_ID}/gemini-neon`;
         const tierLabel = SUBSCRIPTION_LABELS[subscriptionTier] || subscriptionTier;
         const notes = [
@@ -156,10 +156,10 @@ export function createOpenClawAuthHandlers({
           subscriptionTier === 'free'
             ? 'Free tier detected: configured gemini-auto.'
             : isNeonExcludedTier(subscriptionTier)
-              ? 'Configured gemini-hydrogen (256k), gemini-flash-lite (128k), and gemini-auto.'
+              ? 'Configured gemini-helium (256k), gemini-flash-lite (128k), and gemini-auto.'
               : isCarbonExcludedTier(subscriptionTier)
-                ? 'Configured gemini-neon (256k), gemini-hydrogen (256k), gemini-flash-lite (128k), and gemini-auto.'
-                : 'Configured gemini-neon (256k), gemini-carbon (256k, Google AI Pro / Ultra), gemini-hydrogen (256k), gemini-flash-lite (128k), and gemini-auto.',
+                ? 'Configured gemini-neon (256k), gemini-helium (256k), gemini-flash-lite (128k), and gemini-auto.'
+                : 'Configured gemini-neon (256k), gemini-carbon (256k, Google AI Pro / Ultra), gemini-helium (256k), gemini-flash-lite (128k), and gemini-auto.',
         ];
 
         progress?.stop?.('Google Gemini sign-in complete.');

@@ -1,6 +1,5 @@
 /** Durable ledger of non-temporary Robin conversations created by persistent-chat turns.
- * Every id the gateway creates is recorded on first observation so a later failure,
- * abort or failover cannot leak it into the account history. A background sweeper
+ * Observed IDs remain queued through turn failure, abort and failover. A background sweeper
  * deletes entries once idle past retention; startup-loaded entries are eligible
  * immediately because RAM continuation cursors did not survive the restart.
  * Only ids recorded here are ever deleted. No ids or tokens are exposed in snapshots.
@@ -13,7 +12,6 @@ import { deleteNativeConversation, isValidConversationId } from "./native-conver
 
 export const PERSISTENT_LEDGER_FILE = "persistent-conversations.json";
 export const PERSISTENT_LEDGER_MAX_ENTRIES = 4096;
-export const PERSISTENT_LEDGER_MAX_ATTEMPTS = 5;
 export const PERSISTENT_LEDGER_SWEEP_INTERVAL_MS = 60_000;
 export const PERSISTENT_LEDGER_DELETE_TIMEOUT_MS = 5000;
 export const PERSISTENT_LEDGER_RETENTION_MARGIN_MS = 5 * 60 * 1000;
@@ -34,10 +32,15 @@ export class PersistentConversationLedger {
   #startupEligible = new Set();
   #timer = null;
   #sweeping = false;
+  #sweepTask = null;
+  #stopDeadline = Infinity;
+  #flushExpired = false;
   #stopped = false;
   #deleted = 0;
   #failed = 0;
   #dropped = 0;
+  #storageFailed = false;
+  #reservations = 0;
 
   constructor({
     directory,
@@ -49,7 +52,6 @@ export class PersistentConversationLedger {
     evictConversation = () => {},
     deleteConversation = deleteNativeConversation,
     sweepIntervalMs = PERSISTENT_LEDGER_SWEEP_INTERVAL_MS,
-    maxAttempts = PERSISTENT_LEDGER_MAX_ATTEMPTS,
     maxEntries = PERSISTENT_LEDGER_MAX_ENTRIES,
     deleteTimeoutMs = PERSISTENT_LEDGER_DELETE_TIMEOUT_MS,
   } = {}) {
@@ -66,7 +68,6 @@ export class PersistentConversationLedger {
     this.evictConversation = evictConversation;
     this.deleteConversation = deleteConversation;
     this.sweepIntervalMs = sweepIntervalMs;
-    this.maxAttempts = maxAttempts;
     this.maxEntries = maxEntries;
     this.deleteTimeoutMs = deleteTimeoutMs;
     this.#file = path.join(directory, PERSISTENT_LEDGER_FILE);
@@ -76,8 +77,9 @@ export class PersistentConversationLedger {
     let raw;
     try {
       raw = fs.readFileSync(this.#file, "utf8");
-    } catch {
-      return;
+    } catch (error) {
+      if (error.code === "ENOENT") return;
+      throw fault("PERSISTENT_LEDGER_READ_FAILED", 503);
     }
     let parsed = null;
     try {
@@ -86,12 +88,7 @@ export class PersistentConversationLedger {
       parsed = null;
     }
     const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.entries) ? parsed.entries : null;
-    if (!list) {
-      try {
-        fs.renameSync(this.#file, `${this.#file}.corrupt-${this.now()}`);
-      } catch {}
-      return;
-    }
+    if (!list) throw fault("PERSISTENT_LEDGER_CORRUPT", 503);
     const now = this.now();
     for (const item of list) {
       if (!item || !isValidConversationId(item.conversationId) || !validAccountId(item.accountId)) continue;
@@ -105,20 +102,12 @@ export class PersistentConversationLedger {
       });
       this.#startupEligible.add(item.conversationId);
     }
-    while (this.#entries.size > this.maxEntries) {
-      let oldest = null;
-      for (const entry of this.#entries.values()) {
-        if (!oldest || entry.lastUsedAt < oldest.lastUsedAt) oldest = entry;
-      }
-      this.#entries.delete(oldest.conversationId);
-      this.#startupEligible.delete(oldest.conversationId);
-      this.#dropped++;
-    }
+    // Loaded cleanup IDs remain recoverable even if the configured capacity shrinks.
   }
 
   #save() {
+    const temp = path.join(this.directory, '.persistent-conversations-' + crypto.randomBytes(12).toString('hex') + '.tmp');
     try {
-      const temp = path.join(this.directory, '.persistent-conversations-' + crypto.randomBytes(12).toString('hex') + '.tmp');
       const payload = JSON.stringify({
         version: 1,
         entries: [...this.#entries.values()].map((e) => ({
@@ -145,21 +134,25 @@ export class PersistentConversationLedger {
         }
       }
     } catch {
-      // Persistence is retried on the next mutation; recording must never break a turn.
+      this.#storageFailed = true;
+      throw fault("PERSISTENT_LEDGER_WRITE_FAILED", 503);
+    } finally {
+      try { fs.unlinkSync(temp); } catch {}
     }
   }
 
-  #evictForCap() {
-    let oldest = null;
-    for (const entry of this.#entries.values()) {
-      if (this.#inFlight.has(entry.conversationId) || this.isLiveConversation(entry.conversationId)) continue;
-      if (!oldest || entry.lastUsedAt < oldest.lastUsedAt) oldest = entry;
-    }
-    if (!oldest) return false;
-    this.#entries.delete(oldest.conversationId);
-    this.#startupEligible.delete(oldest.conversationId);
-    this.#dropped++;
-    return true;
+  beginTurn(conversationId = null) {
+    if (this.#stopped || this.#storageFailed) throw fault("PERSISTENT_LEDGER_UNAVAILABLE", 503);
+    if (conversationId && this.#deleting.has(conversationId)) throw fault("CONTINUATION_STALE_HANDLE", 502);
+    const reserve = !conversationId || !this.#entries.has(conversationId);
+    if (reserve && this.#entries.size + this.#reservations >= this.maxEntries) throw fault("PERSISTENT_LEDGER_FULL", 503);
+    this.#save();
+    if (reserve) this.#reservations++;
+    let released = false;
+    return () => {
+      if (!released && reserve) this.#reservations--;
+      released = true;
+    };
   }
 
   record(accountId, conversationId) {
@@ -167,20 +160,19 @@ export class PersistentConversationLedger {
     const now = this.now();
     const existing = this.#entries.get(conversationId);
     if (existing) {
+      if (existing.accountId !== accountId) throw fault("PERSISTENT_LEDGER_ACCOUNT_MISMATCH", 503);
       existing.lastUsedAt = now;
       this.#startupEligible.delete(conversationId);
     } else {
-      while (this.#entries.size >= this.maxEntries) {
-        if (!this.#evictForCap()) {
-          this.#dropped++;
-          return false;
-        }
-      }
       this.#entries.set(conversationId, { conversationId, accountId, lastUsedAt: now, attempts: 0, nextAttemptAt: 0 });
     }
     this.#inFlight.set(conversationId, (this.#inFlight.get(conversationId) ?? 0) + 1);
     this.#save();
     return true;
+  }
+
+  hasActiveConversation(accountId, conversationId) {
+    return this.#entries.get(conversationId)?.accountId === accountId && this.#inFlight.has(conversationId);
   }
 
   touch(accountId, conversationId) {
@@ -218,14 +210,7 @@ export class PersistentConversationLedger {
   #fail(entry) {
     entry.attempts++;
     this.#failed++;
-    if (entry.attempts >= this.maxAttempts) {
-      this.#entries.delete(entry.conversationId);
-      this.#startupEligible.delete(entry.conversationId);
-      this.#dropped++;
-      this.#save();
-      return "dropped";
-    }
-    const backoff = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (entry.attempts - 1));
+    const backoff = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.min(10, entry.attempts - 1));
     entry.nextAttemptAt = this.now() + backoff;
     this.#save();
     return "failed";
@@ -237,11 +222,7 @@ export class PersistentConversationLedger {
     this.#deleting.add(conversationId);
     try {
       if (!this.accountExists(entry.accountId)) {
-        this.#entries.delete(conversationId);
-        this.#startupEligible.delete(conversationId);
-        this.#dropped++;
-        this.#save();
-        return "dropped";
+        return this.#fail(entry);
       }
       let token;
       try {
@@ -249,6 +230,7 @@ export class PersistentConversationLedger {
       } catch {
         return this.#fail(entry);
       }
+      if (this.#flushExpired || this.now() >= this.#stopDeadline || this.#inFlight.has(conversationId) || (!this.#stopped && this.isLiveConversation(conversationId))) return "skipped";
       let result;
       try {
         result = await this.deleteConversation(token, conversationId, { timeoutMs: this.deleteTimeoutMs });
@@ -270,13 +252,19 @@ export class PersistentConversationLedger {
     }
   }
 
-  async sweep() {
-    if (this.#sweeping || this.#stopped) return 0;
+  sweep() {
+    if (this.#sweeping || this.#stopped) return this.#sweepTask ?? Promise.resolve(0);
+    this.#sweepTask = this.#runSweep();
+    return this.#sweepTask;
+  }
+
+  async #runSweep() {
     this.#sweeping = true;
     let attempted = 0;
     try {
       const now = this.now();
       for (const entry of [...this.#entries.values()]) {
+        if (this.#stopped) break;
         if (this.#inFlight.has(entry.conversationId) || this.#deleting.has(entry.conversationId)) continue;
         if (now < entry.nextAttemptAt) continue;
         const eligible = this.#startupEligible.has(entry.conversationId) || now - entry.lastUsedAt >= this.retentionTtlMs;
@@ -297,10 +285,10 @@ export class PersistentConversationLedger {
     if (this.#timer) return;
     this.#load();
     this.#timer = setInterval(() => {
-      void this.sweep();
+      void this.sweep().catch(() => { this.#failed++; });
     }, this.sweepIntervalMs);
     this.#timer.unref?.();
-    void this.sweep();
+    void this.sweep().catch(() => { this.#failed++; });
   }
 
   async stop({ flushTimeoutMs = FLUSH_TIMEOUT_MS } = {}) {
@@ -309,22 +297,31 @@ export class PersistentConversationLedger {
       clearInterval(this.#timer);
       this.#timer = null;
     }
+    const deadline = this.now() + flushTimeoutMs;
+    this.#stopDeadline = deadline;
     const flush = (async () => {
+      await Promise.allSettled([this.#sweepTask, ...this.#pending]);
       const now = this.now();
       for (const entry of [...this.#entries.values()]) {
+        if (this.#flushExpired || this.now() >= deadline) break;
         if (this.#inFlight.has(entry.conversationId)) continue;
         if (now < entry.nextAttemptAt) continue;
         await this.#attemptDelete(entry);
       }
       await Promise.allSettled([...this.#pending]);
     })();
-    await Promise.race([
-      flush.catch(() => {}),
-      new Promise((resolve) => {
-        const timer = setTimeout(resolve, flushTimeoutMs);
-        timer.unref?.();
-      }),
-    ]);
+    let timer;
+    try {
+      await Promise.race([
+        flush.catch(() => {}),
+        new Promise((resolve) => {
+          timer = setTimeout(() => { this.#flushExpired = true; resolve(); }, flushTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
     this.#save();
   }
 
@@ -336,6 +333,7 @@ export class PersistentConversationLedger {
       failed: this.#failed,
       dropped: this.#dropped,
       inFlight: this.#inFlight.size,
+      storageFailed: this.#storageFailed,
     };
   }
 }

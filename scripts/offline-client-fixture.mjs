@@ -60,7 +60,7 @@ export async function gatewayFixture({ scratch, guard, respond, onBody, maxReque
     getValidAccessToken: async () => 'synthetic-never-network', recordProviderSuccess() {}, recordUpstreamError() {}, close() {} };
   const str = (n, s) => m(n, Buffer.from(s));
   const frame = (text, complete, mode = 3) => m(1003, m(1, Buffer.concat([
-    m(1, Buffer.concat([str(1, 'synthetic-response'), m(2, str(1, text))])), v(9, complete ? 1 : 0), ...(mode === 1 ? [str(30, 'Used 4 Hydrogen High model')] : mode === 3 ? [str(30, 'Used 4 Neon High model')] : mode === 8 ? [str(30, 'Used 4 Carbon High model')] : []), v(41, mode), v(42, 2) ])));
+    m(1, Buffer.concat([str(1, 'synthetic-response'), m(2, str(1, text))])), v(9, complete ? 1 : 0), ...(mode === 1 ? [str(30, 'Used 4 Helium High model')] : mode === 3 ? [str(30, 'Used 4 Neon High model')] : mode === 8 ? [str(30, 'Used 4 Carbon High model')] : []), v(41, mode), v(42, 2) ])));
   const requests = [], wires = [];
   let attempts = 0;
   const app = createGateway({ store, accounts, allowFailover: false, allowQuotaFailover: recovery, allowEmptyResponseFailover: recovery, allowAutomaticRecovery: recovery,

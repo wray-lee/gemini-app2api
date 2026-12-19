@@ -407,7 +407,7 @@ export async function runNativeSearchDiagnostic({
         );
     const expectedMode = Object.hasOwn(MODEL_MODES, model) ? MODEL_MODES[model] : null;
     // Upstream may promote thinking_level 0 to 1 on allowed native tool modes
-    // (Hydrogen for Google/YouTube; Neon for Google Search).
+    // (Helium for Google/YouTube; Neon for Google Search).
     const thinkingOk =
       allowNativeTools && isNativeToolThinkingPromotionAllowed(toolMode, model, thinkingLevel)
         ? (result.thinkingLevel === 0 || result.thinkingLevel === 1)

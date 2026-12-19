@@ -294,7 +294,7 @@ export async function verifyPiPackageStaging({
         );
         assert.match(cliResult.stdout, /gemini-neon/);
         assert.match(cliResult.stdout, /gemini-carbon/);
-        assert.match(cliResult.stdout, /gemini-hydrogen/);
+        assert.match(cliResult.stdout, /gemini-helium/);
         assert.match(cliResult.stdout, /gemini-flash-lite/);
         assert.match(cliResult.stdout, /gemini-auto/);
         cliSmoke = 'passed';

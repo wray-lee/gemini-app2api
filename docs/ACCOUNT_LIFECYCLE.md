@@ -47,7 +47,7 @@ Automated consent tests (`test/gateway-onboarding.test.mjs` and `test/browser/te
 | `rejected` | A model-scoped upstream precondition rejection was observed. | Diagnostic only; no local admission block. |
 | `blocked`, `scope: account` | Legacy unscoped rejection metadata. | Diagnostic only; not an eligibility veto. |
 
-登入、模型證據及本地路由資格分開顯示。`verified` 僅表示曾經成功，具有時間及模式證據，不保證將來永遠可用。舊錯誤缺少模型欄位時會明確標示，而不會捏造 Hydrogen／Neon／Carbon 分別測試過。
+登入、模型證據及本地路由資格分開顯示。`verified` 僅表示曾經成功，具有時間及模式證據，不保證將來永遠可用。舊錯誤缺少模型欄位時會明確標示，而不會捏造 Helium／Neon／Carbon 分別測試過。
 
 Neither an API caller nor an admin `PATCH` can mark a model verified: the request normalizer rejects caller state fields, and account `PATCH` rejects provider-state fields. Only the backend records a validated model outcome. Re-signing into Google does not silently clear an observed upstream rejection.
 
@@ -57,13 +57,13 @@ API caller 或 admin `PATCH` 均不可自行填入「已驗證」。只有後端
 
 Routing uses a **confirmed** subscription snapshot only. A snapshot counts as confirmed when its `source` is `official`, its `rpc` is `GetUserStatus`, and its `status` is `ok`; anything else (missing, failed, un-provenanced, or never fetched) is treated as unknown and never excludes an account.
 
-- **`gemini-neon` and `gemini-carbon`:** Both Gemini 4 Neon and Gemini 4 Carbon require eligible Google AI Pro or Ultra plans (actual entitlement is still verified upstream per turn). An account with a confirmed `free` or `plus` tier stays out of `gemini-neon` and `gemini-carbon` routing unless that model's state is `verified`, and any verification older than the subscription snapshot is invalidated back to `unverified`. Accounts with a confirmed `pro`, `ultra`, or `ultra_neon` tier, with an unknown tier, or whose subscription was never queried are not excluded. `gemini-hydrogen` and `gemini-flash-lite` are never excluded by plan tier.
-- Verification is recorded per model, so a Neon or Hydrogen success never manufactures `gemini-carbon` verification (and Hydrogen never manufactures `gemini-neon` verification). A Carbon turn is verified only when the resolved mode is `8` and the upstream attribution matches `/\bcarbon\b/i`.
+- **`gemini-neon` and `gemini-carbon`:** Both Gemini 4 Neon and Gemini 4 Carbon require eligible Google AI Pro or Ultra plans (actual entitlement is still verified upstream per turn). An account with a confirmed `free` or `plus` tier stays out of `gemini-neon` and `gemini-carbon` routing unless that model's state is `verified`, and any verification older than the subscription snapshot is invalidated back to `unverified`. Accounts with a confirmed `pro`, `ultra`, or `ultra_neon` tier, with an unknown tier, or whose subscription was never queried are not excluded. `gemini-helium` and `gemini-flash-lite` are never excluded by plan tier.
+- Verification is recorded per model, so a Neon or Helium success never manufactures `gemini-carbon` verification (and Helium never manufactures `gemini-neon` verification). A Carbon turn is verified only when the resolved mode is `8` and the upstream attribution matches `/\bcarbon\b/i`.
 - The subscription snapshot is updated only by the **Check subscription** action in the admin screen (`src/admin-v2/app.js`; zh-Hant label 查詢訂閱), which calls `refreshSubscription` in `src/gateway/accounts.mjs`. An account that was never checked has no confirmed snapshot and is not excluded.
 - A `gemini-neon` or `gemini-carbon` request with no eligible account is refused with `503 NO_AVAILABLE_ACCOUNTS` before any upstream call (`src/gateway/pool.mjs`).
 - The per-account **Test** in the admin screen (`runTest` in `src/gateway/pool.mjs`) does not apply the plan rule: it only checks the deployment account allowlist, sign-in state, and capacity. It can therefore be used to verify Neon or Carbon on a specific account.
 
-兩條規則皆僅依據已確認的官方 `GetUserStatus` 快照。已確認的 free、plus 帳戶不會進入 `gemini-neon` 或 `gemini-carbon` 路由（除非該模型在最新訂閱快照之後已驗證）；pro、ultra、ultra_neon、未知或未查詢的帳戶不會被排除，`gemini-hydrogen` 與 `gemini-flash-lite` 亦不受方案限制。模型驗證按模型分開記錄。
+兩條規則皆僅依據已確認的官方 `GetUserStatus` 快照。已確認的 free、plus 帳戶不會進入 `gemini-neon` 或 `gemini-carbon` 路由（除非該模型在最新訂閱快照之後已驗證）；pro、ultra、ultra_neon、未知或未查詢的帳戶不會被排除，`gemini-helium` 與 `gemini-flash-lite` 亦不受方案限制。模型驗證按模型分開記錄。
 
 ## Readiness is not an upstream probe / Readiness 並非模型探測
 
@@ -72,7 +72,7 @@ Routing uses a **confirmed** subscription snapshot only. A snapshot counts as co
 - `defaultModel`, `eligibleAccounts`, `verifiedAccounts`, `upstreamVerified`
 - `automaticModelProbes: false`
 
-A newly signed-in account can produce `ready: true` with `upstreamVerified: false`. Readiness `503` means no eligible default-model account exists under local auth, enablement, routing, and capacity constraints—not that a historical rejection must be manually cleared. Counts reflect local observations rather than background billable probes, and a `gemini-hydrogen` success never manufactures `gemini-neon` verification.
+A newly signed-in account can produce `ready: true` with `upstreamVerified: false`. Readiness `503` means no eligible default-model account exists under local auth, enablement, routing, and capacity constraints—not that a historical rejection must be manually cleared. Counts reflect local observations rather than background billable probes, and a `gemini-helium` success never manufactures `gemini-neon` verification.
 
 ## No manual model unlock / 無模型人手解鎖流程
 

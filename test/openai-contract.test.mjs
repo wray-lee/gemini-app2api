@@ -38,14 +38,14 @@ test('gemini-carbon is a native model on Chat and Responses, the unsupported-mod
     assert.deepEqual(normalizeChatRequest(chat), chat, 'canonical normalization is idempotent');
     assert.equal(normalizeResponsesRequest({ model, input: 'hello' }).body.model, 'gemini-carbon');
   }
-  // Mode 8 is Carbon now; retired gemini-argon still aliases to Neon, and native_search supports Neon (level 2) and Hydrogen (levels 0, 1, 2), not Carbon.
+  // Mode 8 is Carbon now; retired gemini-argon still aliases to Neon, and native_search supports Neon (level 2) and Helium (levels 0, 1, 2), not Carbon.
   assert.equal(normalizeChatRequest({ model: 'gemini-argon', messages: [user] }).model, 'gemini-neon');
   invalid(() => normalizeChatRequest({ model: 'gemini-carbon', messages: [user], native_search: true }), 'UNSUPPORTED_NATIVE_SEARCH_MODE');
   for (const model of ['__proto__', 'constructor', 'prototype', 'models/__proto__', 'models/constructor', 'gemini-carbon ', 'GEMINI-CARBON']) {
     invalid(() => normalizeChatRequest({ model, messages: [user] }), 'UNSUPPORTED_MODEL', 'model');
     invalid(() => normalizeResponsesRequest({ model, input: 'hello' }), 'UNSUPPORTED_MODEL', 'model');
   }
-  assert.match(errorPayload({ code: 'UNSUPPORTED_MODEL', status: 400 }).error.message, /supported models are gemini-neon, gemini-carbon, gemini-hydrogen, gemini-flash-lite \(alias: gemini-argon -> gemini-neon\)/);
+  assert.match(errorPayload({ code: 'UNSUPPORTED_MODEL', status: 400 }).error.message, /supported models are gemini-neon, gemini-carbon, gemini-helium, gemini-flash-lite \(alias: gemini-argon -> gemini-neon\)/);
 });
 
 test('Chat rejects unsupported keys, invalid images/roles/types/settings and ambiguous tool results', () => {
@@ -207,7 +207,7 @@ function sdkFixture() {
     openTurn: (_token, options) => {
       const hasResult = canonical.messages.at(-1).role === 'tool';
       const output = hasResult ? 'Based on caller: ' + canonical.messages.at(-1).content : canonical.tools.length ? '```tool_call\n{"name":"lookup","arguments":{"key":"fixture"}}\n```' : 'Hello 世界';
-      const bytes = m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from(output)))), ...(options.modeCategory === 1 ? [m(30, Buffer.from('Used 4 Hydrogen High model'))] : options.modeCategory === 3 ? [m(30, Buffer.from('Used 4 Neon High model'))] : options.modeCategory === 8 ? [m(30, Buffer.from('Used 4 Carbon High model'))] : []), v(41, options.modeCategory), v(42, options.thinkingLevel), v(9, 1)])));
+      const bytes = m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from(output)))), ...(options.modeCategory === 1 ? [m(30, Buffer.from('Used 4 Helium High model'))] : options.modeCategory === 3 ? [m(30, Buffer.from('Used 4 Neon High model'))] : options.modeCategory === 8 ? [m(30, Buffer.from('Used 4 Carbon High model'))] : []), v(41, options.modeCategory), v(42, options.thinkingLevel), v(9, 1)])));
       return { events: { async *[Symbol.asyncIterator]() { yield { type: 'frame', bytes }; yield { type: 'end', httpStatus: 200, grpcStatus: 0 }; } }, cancel() {} };
     },
   });
@@ -530,7 +530,7 @@ test('canonical prompt places gateway tool protocol after caller system prompt a
 
 test('assistant replay reasoning_content and reasoning metadata are accepted and stripped cleanly while non-assistant roles stay rejected', () => {
   const replayed = normalizeChatRequest({
-    model: 'gemini-hydrogen',
+    model: 'gemini-helium',
     messages: [
       user,
       { role: 'assistant', content: 'Checking now.', reasoning_content: 'Internal reasoning text that must be stripped', reasoning: null },
@@ -745,7 +745,7 @@ test('Chat Completions validates and strips replayed assistant tool_calls[].extr
   // native_search and native_youtube continue rejecting tool_calls history even with extra_content
   invalid(
     () => normalizeChatRequest({
-      model: 'gemini-hydrogen',
+      model: 'gemini-helium',
       thinking_level: 1,
       native_search: true,
       messages: makeReq({ google: { thought_signature: 'skip_thought_signature_validator' } }).messages,
@@ -754,7 +754,7 @@ test('Chat Completions validates and strips replayed assistant tool_calls[].extr
   );
   invalid(
     () => normalizeChatRequest({
-      model: 'gemini-hydrogen',
+      model: 'gemini-helium',
       thinking_level: 1,
       native_youtube: true,
       messages: makeReq({ google: { thought_signature: 'skip_thought_signature_validator' } }).messages,

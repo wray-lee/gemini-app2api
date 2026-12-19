@@ -83,7 +83,7 @@ test('real-world OpenAI ecosystem clients (OpenClaw, Cursor/Cline, LiteLLM/LangC
     method: 'POST',
     headers,
     body: JSON.stringify({
-      model: 'gemini-hydrogen',
+      model: 'gemini-helium',
       user: 'cline-user',
       n: 1,
       stop: ['</tool_call>'],

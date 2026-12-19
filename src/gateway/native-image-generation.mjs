@@ -105,21 +105,21 @@ export function resolveImageQualityRouting(quality = 'auto') {
 export const IMAGE_GEN_MODEL_SPECS = Object.freeze({
   'nano-banana': Object.freeze({
     id: 'nano-banana',
-    routingModel: 'gemini-hydrogen',
+    routingModel: 'gemini-helium',
     modeCategory: 1,
     thinkingLevel: 0,
     smartModelSelection: false,
   }),
   'nano-banana-3': Object.freeze({
     id: 'nano-banana-3',
-    routingModel: 'gemini-hydrogen',
+    routingModel: 'gemini-helium',
     modeCategory: 1,
     thinkingLevel: 0,
     smartModelSelection: false,
   }),
-  'gemini-hydrogen': Object.freeze({
-    id: 'gemini-hydrogen',
-    routingModel: 'gemini-hydrogen',
+  'gemini-helium': Object.freeze({
+    id: 'gemini-helium',
+    routingModel: 'gemini-helium',
     modeCategory: 1,
     thinkingLevel: 0,
     smartModelSelection: false,

@@ -43,7 +43,7 @@ const ytFrame = ({
       : mode === 3
         ? "Used 4 Neon High model"
         : mode === 1
-          ? "Used 4 Hydrogen model"
+          ? "Used 4 Helium model"
           : null;
   const toolFields = tools.map((t) =>
     m(t.channel, m(2, Buffer.concat([str(1, t.id), v(3, t.state ?? 4)]))),
@@ -159,7 +159,7 @@ test("YouTube URL validation and native_youtube contract guards reject invalid U
     () =>
       buildCanonicalPrompt(
         normalizeChatRequest({
-          model: "gemini-hydrogen",
+          model: "gemini-helium",
           thinking_level: 1,
           native_youtube: true,
           messages: [{ role: "user", content: `${YT_URL} ${".".repeat(17 * 1024)}x` }],
@@ -182,10 +182,10 @@ test("YouTube URL validation and native_youtube contract guards reject invalid U
     assert.throws(() => normalizePublicYouTubeUrl(bad), { code: "INVALID_YOUTUBE_URL", status: 400 });
   }
 
-  assert.throws(() => normalizeChatRequest({ model: "gemini-hydrogen", native_youtube: "true", messages: [{ role: "user", content: YT_URL }] }), { code: "INVALID_NATIVE_YOUTUBE" });
-  assert.throws(() => normalizeChatRequest({ model: "gemini-hydrogen", native_search: true, native_youtube: true, messages: [{ role: "user", content: YT_URL }] }), { code: "NATIVE_TOOL_CONFLICT" });
+  assert.throws(() => normalizeChatRequest({ model: "gemini-helium", native_youtube: "true", messages: [{ role: "user", content: YT_URL }] }), { code: "INVALID_NATIVE_YOUTUBE" });
+  assert.throws(() => normalizeChatRequest({ model: "gemini-helium", native_search: true, native_youtube: true, messages: [{ role: "user", content: YT_URL }] }), { code: "NATIVE_TOOL_CONFLICT" });
   assert.throws(() => normalizeChatRequest({ model: "gemini-carbon", native_youtube: true, messages: [{ role: "user", content: YT_URL }] }), { code: "UNSUPPORTED_NATIVE_YOUTUBE_MODE" });
-  assert.throws(() => normalizeChatRequest({ model: "gemini-hydrogen", thinking_level: 4, native_youtube: true, messages: [{ role: "user", content: YT_URL }] }), { code: "UNSUPPORTED_NATIVE_YOUTUBE_MODE" });
+  assert.throws(() => normalizeChatRequest({ model: "gemini-helium", thinking_level: 4, native_youtube: true, messages: [{ role: "user", content: YT_URL }] }), { code: "UNSUPPORTED_NATIVE_YOUTUBE_MODE" });
   assert.throws(() => normalizeChatRequest({ model: "gemini-neon", thinking_level: 0, native_youtube: true, messages: [{ role: "user", content: YT_URL }] }), { code: "UNSUPPORTED_NATIVE_YOUTUBE_MODE" });
   assert.throws(() => normalizeChatRequest({ model: "gemini-neon", thinking_level: 1, native_youtube: true, messages: [{ role: "user", content: YT_URL }] }), { code: "UNSUPPORTED_NATIVE_YOUTUBE_MODE" });
   assert.throws(() => normalizeChatRequest({ model: "gemini-neon", thinking_level: 4, native_youtube: true, messages: [{ role: "user", content: YT_URL }] }), { code: "UNSUPPORTED_NATIVE_YOUTUBE_MODE" });
@@ -195,12 +195,12 @@ test("YouTube URL validation and native_youtube contract guards reject invalid U
   assert.throws(() => normalizeGeminiYoutubeArgs({ url: YT_URL, model: "gemini-neon", thinking_level: 1 }), { code: "UNSUPPORTED_NATIVE_YOUTUBE_MODE" });
   assert.throws(() => normalizeGeminiYoutubeArgs({ url: YT_URL, model: "gemini-argon", thinking_level: 1 }), { code: "UNSUPPORTED_NATIVE_YOUTUBE_MODE" });
   assert.equal(normalizeGeminiYoutubeArgs({ url: YT_URL, model: "gemini-neon", thinking_level: 2 }).thinking_level, 2);
-  assert.throws(() => normalizeChatRequest({ model: "gemini-hydrogen", native_youtube: true, response_format: { type: "json_object" }, messages: [{ role: "user", content: YT_URL }] }), { code: "NATIVE_YOUTUBE_RESPONSE_FORMAT_CONFLICT" });
-  assert.throws(() => normalizeChatRequest({ model: "gemini-hydrogen", native_youtube: true, tools: [{ type: "function", function: { name: "x" } }], messages: [{ role: "user", content: YT_URL }] }), { code: "NATIVE_YOUTUBE_TOOL_CONFLICT" });
-  assert.throws(() => normalizeChatRequest({ model: "gemini-hydrogen", native_youtube: true, messages: [{ role: "user", content: "Check my Gmail inbox" }] }), { code: "NATIVE_YOUTUBE_URL_REQUIRED" });
-  assert.throws(() => normalizeResponsesRequest({ model: "gemini-hydrogen", native_youtube: true, input: "No video link here" }), { code: "NATIVE_YOUTUBE_URL_REQUIRED" });
+  assert.throws(() => normalizeChatRequest({ model: "gemini-helium", native_youtube: true, response_format: { type: "json_object" }, messages: [{ role: "user", content: YT_URL }] }), { code: "NATIVE_YOUTUBE_RESPONSE_FORMAT_CONFLICT" });
+  assert.throws(() => normalizeChatRequest({ model: "gemini-helium", native_youtube: true, tools: [{ type: "function", function: { name: "x" } }], messages: [{ role: "user", content: YT_URL }] }), { code: "NATIVE_YOUTUBE_TOOL_CONFLICT" });
+  assert.throws(() => normalizeChatRequest({ model: "gemini-helium", native_youtube: true, messages: [{ role: "user", content: "Check my Gmail inbox" }] }), { code: "NATIVE_YOUTUBE_URL_REQUIRED" });
+  assert.throws(() => normalizeResponsesRequest({ model: "gemini-helium", native_youtube: true, input: "No video link here" }), { code: "NATIVE_YOUTUBE_URL_REQUIRED" });
 
-  const okChat = normalizeChatRequest({ model: "gemini-hydrogen", thinking_level: 1, native_youtube: true, messages: [{ role: "user", content: `Summarize ${YT_URL}` }] });
+  const okChat = normalizeChatRequest({ model: "gemini-helium", thinking_level: 1, native_youtube: true, messages: [{ role: "user", content: `Summarize ${YT_URL}` }] });
   assert.equal(okChat.native_youtube, true);
   assert.match(buildCanonicalPrompt(okChat).messages[0].content, /built-in YouTube tool/);
 });
@@ -212,8 +212,8 @@ test("nativeYoutubeEnabled defaults false, blocks /v1/* and /mcp with 403 NATIVE
 
   // 1. When OFF: /v1/chat/completions (including explicit-session header), /v1/responses, /admin/api/playground, and /mcp reject BEFORE touching upstream.
   for (const [route, body] of [
-    ["chat", { model: "gemini-hydrogen", thinking_level: 1, native_youtube: true, messages: [{ role: "user", content: `Watch ${YT_URL}` }] }],
-    ["responses", { model: "gemini-hydrogen", thinking_level: 1, native_youtube: true, input: `Watch ${YT_URL}` }],
+    ["chat", { model: "gemini-helium", thinking_level: 1, native_youtube: true, messages: [{ role: "user", content: `Watch ${YT_URL}` }] }],
+    ["responses", { model: "gemini-helium", thinking_level: 1, native_youtube: true, input: `Watch ${YT_URL}` }],
   ]) {
     const res = await f.api(route, body);
     assert.equal(res.status, 403);
@@ -228,7 +228,7 @@ test("nativeYoutubeEnabled defaults false, blocks /v1/* and /mcp with 403 NATIVE
       "X-Gemini-Session-Key": "session-yt-off-check",
     },
     body: JSON.stringify({
-      model: "gemini-hydrogen",
+      model: "gemini-helium",
       thinking_level: 1,
       native_youtube: true,
       messages: [{ role: "user", content: `Watch ${YT_URL}` }],
@@ -242,7 +242,7 @@ test("nativeYoutubeEnabled defaults false, blocks /v1/* and /mcp with 403 NATIVE
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: cookie, Origin: f.base, "X-CSRF-Token": csrf },
     body: JSON.stringify({
-      model: "gemini-hydrogen",
+      model: "gemini-helium",
       thinking_level: 1,
       native_youtube: true,
       messages: [{ role: "user", content: `Watch ${YT_URL}` }],
@@ -276,13 +276,13 @@ test("nativeYoutubeEnabled defaults false, blocks /v1/* and /mcp with 403 NATIVE
   for (const route of ["chat", "responses"]) {
     for (const stream of [false, true]) {
       const payload = route === "chat"
-        ? { model: "gemini-hydrogen", thinking_level: 1, native_youtube: true, stream, messages: [{ role: "user", content: `Summarize ${YT_URL}` }] }
-        : { model: "gemini-hydrogen", thinking_level: 1, native_youtube: true, stream, input: `Summarize ${YT_URL}` };
+        ? { model: "gemini-helium", thinking_level: 1, native_youtube: true, stream, messages: [{ role: "user", content: `Summarize ${YT_URL}` }] }
+        : { model: "gemini-helium", thinking_level: 1, native_youtube: true, stream, input: `Summarize ${YT_URL}` };
       const res = await f.api(route, payload);
       assert.equal(res.status, 200, `${route} stream=${stream}`);
       const raw = await res.text();
       assert.match(raw, /Video summary with timestamp/);
-      assert.doesNotMatch(raw, /conv_yt_synthetic_123|Used 4 Hydrogen model|"attribution"/);
+      assert.doesNotMatch(raw, /conv_yt_synthetic_123|Used 4 Helium model|"attribution"/);
       assert.equal(f.seen.at(-1).temporaryChat, false);
       assert.equal(f.seen.at(-1).allowNativeTools, true);
       assert.deepEqual(f.deleted.at(-1), { token: "synthetic-yt-token", conversationId: "conv_yt_synthetic_123" });
@@ -324,7 +324,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
     ],
   });
   const rGmail = await fGmail.api("chat", {
-    model: "gemini-hydrogen", thinking_level: 1, native_youtube: true,
+    model: "gemini-helium", thinking_level: 1, native_youtube: true,
     messages: [{ role: "user", content: `Watch ${YT_URL}` }],
   });
   assert.equal(rGmail.status, 502);
@@ -342,7 +342,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
     ],
   });
   const rMissing = await fMissing.api("chat", {
-    model: "gemini-hydrogen", thinking_level: 1, native_youtube: true,
+    model: "gemini-helium", thinking_level: 1, native_youtube: true,
     messages: [{ role: "user", content: `Watch ${YT_URL}` }],
   });
   assert.equal(rMissing.status, 502);
@@ -357,7 +357,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
     deleteResult: new Error("network error"),
   });
   const rOk = await fCleanupFail.api("chat", {
-    model: "gemini-hydrogen", thinking_level: 1, native_youtube: true,
+    model: "gemini-helium", thinking_level: 1, native_youtube: true,
     messages: [{ role: "user", content: `Watch ${YT_URL}` }],
   });
   assert.equal(rOk.status, 200);
@@ -374,7 +374,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
     ],
   });
   const rConflict = await fConflict.api("chat", {
-    model: "gemini-hydrogen", thinking_level: 1, native_youtube: true,
+    model: "gemini-helium", thinking_level: 1, native_youtube: true,
     messages: [{ role: "user", content: `Watch ${YT_URL}` }],
   });
   assert.equal(rConflict.status, 502);
@@ -389,7 +389,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
     ],
   });
   const rBom = await fBom.api("chat", {
-    model: "gemini-hydrogen", thinking_level: 1, native_youtube: true,
+    model: "gemini-helium", thinking_level: 1, native_youtube: true,
     messages: [{ role: "user", content: `Watch ${YT_URL}` }],
   });
   assert.equal(rBom.status, 502);
@@ -442,7 +442,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
       ],
     });
     const rCorrupt = await fCorrupt.api("chat", {
-      model: "gemini-hydrogen", thinking_level: 1, native_youtube: true,
+      model: "gemini-helium", thinking_level: 1, native_youtube: true,
       messages: [{ role: "user", content: `Watch ${YT_URL}` }],
     });
     assert.equal(rCorrupt.status, 502);
@@ -460,7 +460,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
         Buffer.concat([
           m(1, Buffer.concat([str(1, "resp_yt_f14"), m(2, str(1, "Video summary with card")), m(14, Buffer.from([0xff, 0xff]))])),
           m(2, Buffer.concat([str(1, "conv_yt_f14"), str(2, "req_1")])),
-          str(30, "Used 4 Hydrogen model"),
+          str(30, "Used 4 Helium model"),
           v(9, 1),
           v(41, 1),
           v(42, 1),
@@ -471,7 +471,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
   };
   const fCard = await setupGateway(t, { enableYoutube: true, events: [ytWithModelField14, end] });
   const rCard = await fCard.api("chat", {
-    model: "gemini-hydrogen", thinking_level: 1, native_youtube: true,
+    model: "gemini-helium", thinking_level: 1, native_youtube: true,
     messages: [{ role: "user", content: `Watch ${YT_URL}` }],
   });
   assert.equal(rCard.status, 200);
@@ -488,7 +488,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
         Buffer.concat([
           m(1, Buffer.concat([str(1, "resp_unclass"), m(2, str(1, "Unclassified secret"))])),
           m(2, Buffer.concat([str(1, "conv_yt_unclass"), str(2, "req_1")])),
-          str(30, "Used 4 Hydrogen model"),
+          str(30, "Used 4 Helium model"),
           v(9, 1),
           v(41, 1),
           v(42, 1),
@@ -508,7 +508,7 @@ test("native_youtube fails closed on non-youtube native tools (e.g. gmail) or mi
       events: [unclassifiedRaw(rawField8), end],
     });
     const rUnclass = await fUnclass.api("chat", {
-      model: "gemini-hydrogen", thinking_level: 1, native_youtube: true,
+      model: "gemini-helium", thinking_level: 1, native_youtube: true,
       messages: [{ role: "user", content: `Watch ${YT_URL}` }],
     });
     assert.equal(rUnclass.status, 502);

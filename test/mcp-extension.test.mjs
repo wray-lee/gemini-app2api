@@ -266,12 +266,12 @@ test('ask_gemini, gemini_search, and gemini_quota work in direct mode and free-t
       }
       const isSearch = Boolean(opts.allowNativeTools);
       const isAuto = Boolean(opts.smartModelSelection);
-      const isHydrogen = opts.modeCategory === 1;
-      const text = isSearch ? 'Grounded answer.' : isAuto ? 'reply:gemini-auto' : isHydrogen ? 'reply:gemini-hydrogen' : 'reply:gemini-neon';
+      const isHelium = opts.modeCategory === 1;
+      const text = isSearch ? 'Grounded answer.' : isAuto ? 'reply:gemini-auto' : isHelium ? 'reply:gemini-helium' : 'reply:gemini-neon';
       const frame = makeFrame(text, {
-        mode: isAuto || isHydrogen ? 1 : 3,
+        mode: isAuto || isHelium ? 1 : 3,
         thinking: opts.thinkingLevel ?? 2,
-        attribution: isAuto || isHydrogen ? 'Used 4 Hydrogen model' : 'Used 4 Neon High model',
+        attribution: isAuto || isHelium ? 'Used 4 Helium model' : 'Used 4 Neon High model',
         search: isSearch,
       });
       return {
@@ -331,13 +331,13 @@ test('ask_gemini, gemini_search, and gemini_quota work in direct mode and free-t
   assert.equal(freeRes.content[0].text, 'reply:gemini-auto');
   assert.equal(seenTurns.at(-1).opts.smartModelSelection, true);
 
-  // 3b. Confirmed Plus defaults omitted ask_gemini model to gemini-hydrogen, keeps explicit gemini-neon untouched,
+  // 3b. Confirmed Plus defaults omitted ask_gemini model to gemini-helium, keeps explicit gemini-neon untouched,
   //     and unconfirmed Plus (no subscriptionRpc) keeps default gemini-neon.
   tier = 'plus';
   subscriptionRpc = 'GetUserStatus';
   const plusDefaultRes = await handlers.callTool('ask_gemini', { prompt: 'hello plus default' });
   assert.equal(plusDefaultRes.isError, undefined, plusDefaultRes.content?.[0]?.text);
-  assert.equal(plusDefaultRes.content[0].text, 'reply:gemini-hydrogen');
+  assert.equal(plusDefaultRes.content[0].text, 'reply:gemini-helium');
   assert.equal(seenTurns.at(-1).opts.modeCategory, 1);
 
   const plusExplicitRes = await handlers.callTool('ask_gemini', { prompt: 'hello plus explicit', model: 'gemini-neon' });
@@ -352,7 +352,7 @@ test('ask_gemini, gemini_search, and gemini_quota work in direct mode and free-t
   assert.equal(seenTurns.at(-1).opts.modeCategory, 3);
   subscriptionRpc = 'GetUserStatus';
 
-  // 4. gemini_search routes native_search=true through gemini-hydrogen (level 1) with allowNativeTools=true and renders verified Markdown sources
+  // 4. gemini_search routes native_search=true through gemini-helium (level 1) with allowNativeTools=true and renders verified Markdown sources
   tier = 'plus';
   const searchRes = await handlers.callTool('gemini_search', { query: 'latest node lts' });
   assert.equal(searchRes.isError, undefined, searchRes.content?.[0]?.text);
@@ -387,7 +387,7 @@ test('ask_gemini, gemini_search, and gemini_quota work in direct mode and free-t
 
 test('MCP ask_gemini offers gemini-carbon in the direct schema, sends native mode 8 on Ultra, and still routes Free to gemini-auto', async () => {
   const direct = MCP_TOOL_DEFINITIONS.find((x) => x.name === 'ask_gemini').inputSchema.properties.model.enum;
-  assert.deepEqual(direct, ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto']);
+  assert.deepEqual(direct, ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto']);
   // The handlers expose the same direct enum (the standalone extension is direct native HTTP/2 only).
   const handlerEnum = createMcpToolHandlers({ authManager: {} }).tools.find((x) => x.name === 'ask_gemini').inputSchema.properties.model.enum;
   assert.deepEqual(handlerEnum, direct);
@@ -411,7 +411,7 @@ test('MCP ask_gemini offers gemini-carbon in the direct schema, sends native mod
       openTurn: (_token, opts) => {
         seen.push(opts);
         const bytes = tier === 'free'
-          ? frame('reply:gemini-auto', { mode: 1, thinking: 0, attribution: 'Used 4 Hydrogen model' })
+          ? frame('reply:gemini-auto', { mode: 1, thinking: 0, attribution: 'Used 4 Helium model' })
           : frame('reply:gemini-carbon', { mode: 8, thinking: 2, attribution: 'Used 4 Carbon High model' });
         return {
           cancel() {},
@@ -863,7 +863,7 @@ test('MCP/CLI surfaces sanitized nativeEvidence.upstreamMessage on NATIVE_PRECON
     }),
   });
 
-  const out = await handlers.callTool('ask_gemini', { prompt: 'Reply only with OK.', model: 'gemini-hydrogen' });
+  const out = await handlers.callTool('ask_gemini', { prompt: 'Reply only with OK.', model: 'gemini-helium' });
   assert.equal(out.isError, true);
   const msg = out.content[0].text;
   assert.match(msg, /NATIVE_PRECONDITION_REQUIRED/);
@@ -1031,7 +1031,7 @@ test('MCP App account UI resource, non-blocking OAuth login/callback/cancel/logo
   assert.equal(completed.result.structuredContent.subscriptionTier, 'pro');
   assert.equal(completed.result.structuredContent.tierLabel, 'AI Pro');
   assert.match(completed.result.content[0].text, /alice\.test@example\.com/);
-  assert.deepEqual(completed.result.structuredContent.eligibleModels, ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto']);
+  assert.deepEqual(completed.result.structuredContent.eligibleModels, ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto']);
   assert.equal(completed.result.structuredContent.quotaRows.length, 1);
   assert.equal(completed.result.structuredContent.quotaRows[0].remainingPercent, 70);
   assert.equal(termsAccepted, 1);
@@ -1167,7 +1167,7 @@ test('MCP profile-scoped feature settings store, dynamic tools/list, notificatio
 
   agyStore.setFeature('image', false);
   agyStore.setFeature('youtube', true);
-  agyStore.setDefaultModel('gemini-hydrogen');
+  agyStore.setDefaultModel('gemini-helium');
   assert.equal(fs.statSync(settingsPath).mode & 0o777, 0o600);
   // Separate profile stays at defaults
   assert.deepEqual(defaultStore.readState().features, {
@@ -1187,7 +1187,7 @@ test('MCP profile-scoped feature settings store, dynamic tools/list, notificatio
     search: true,
     youtube: true,
   });
-  assert.equal(agyReloaded.readState().defaultModel, 'gemini-hydrogen');
+  assert.equal(agyReloaded.readState().defaultModel, 'gemini-helium');
   // Invalid defaultModel rejects cleanly
   assert.throws(() => agyStore.setDefaultModel('not-a-model'), { code: 'INVALID_MODEL' });
 
@@ -1457,18 +1457,18 @@ test('MCP profile-scoped feature settings store, dynamic tools/list, notificatio
   });
   t.after(() => dmHandlers.dispose());
 
-  // Set defaultModel = gemini-hydrogen on Pro -> omitted model routes to Hydrogen (mode 1)
+  // Set defaultModel = gemini-helium on Pro -> omitted model routes to Helium (mode 1)
   const setDmRes = await dmHandlers.callTool(
     'gemini_account_ui_action',
-    { action: 'set_default_model', model: 'gemini-hydrogen' },
+    { action: 'set_default_model', model: 'gemini-helium' },
     { clientSupportsMcpApps: true },
   );
   assert.equal(setDmRes.isError, undefined);
-  assert.equal(setDmRes.structuredContent.features.defaultModel, 'gemini-hydrogen');
+  assert.equal(setDmRes.structuredContent.features.defaultModel, 'gemini-helium');
   await dmHandlers.callTool('ask_gemini', { prompt: 'hello' });
   assert.equal(seenModes.at(-1).modeCategory, 1);
 
-  // Set defaultModel = gemini-neon, then switch tier to Plus -> safely falls back to Hydrogen (mode 1)
+  // Set defaultModel = gemini-neon, then switch tier to Plus -> safely falls back to Helium (mode 1)
   await dmHandlers.callTool(
     'gemini_account_ui_action',
     { action: 'set_default_model', model: 'gemini-neon' },
@@ -1627,7 +1627,7 @@ test('MCP App post-login accept_terms requires explicit UI confirmation, persist
   assert.equal(st0.structuredContent.subscriptionTier, 'plus');
   assert.equal(st0.structuredContent.tierConfirmed, true);
   assert.equal(st0.structuredContent.termsAccepted, false);
-  assert.deepEqual(st0.structuredContent.eligibleModels, ['gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto']);
+  assert.deepEqual(st0.structuredContent.eligibleModels, ['gemini-helium', 'gemini-flash-lite', 'gemini-auto']);
   assert.equal(st0.structuredContent.eligibleModels.includes('gemini-neon'), false);
   assert.equal(st0.structuredContent.eligibleModels.includes('gemini-carbon'), false);
 
@@ -1890,7 +1890,7 @@ test('Review regressions: quota preservation, verified tier sync, logout/login C
   assert.equal(s1.quotaIncluded, true);
   assert.equal(s1.quotaRows.length, 1);
   assert.equal(s1.subscriptionTier, 'plus');
-  assert.equal(s1.autoResolvedModel, 'gemini-hydrogen');
+  assert.equal(s1.autoResolvedModel, 'gemini-helium');
   assert.ok(Array.isArray(s1.availableModels) && s1.availableModels.includes('gemini-neon'));
   assert.equal(typeof s1.stateSeq, 'number');
   assert.equal(typeof s1.serverInstanceId, 'string');
@@ -1907,9 +1907,9 @@ test('Review regressions: quota preservation, verified tier sync, logout/login C
   assert.equal(s2.quotaIncluded, false);
   assert.ok(s2.stateSeq > s1.stateSeq);
   assert.equal(s2.subscriptionTier, 'plus');
-  assert.equal(s2.autoResolvedModel, 'gemini-hydrogen');
+  assert.equal(s2.autoResolvedModel, 'gemini-helium');
 
-  // Calling ask_gemini without explicit model now routes to gemini-hydrogen (modeCategory 1), not Neon (modeCategory 3)
+  // Calling ask_gemini without explicit model now routes to gemini-helium (modeCategory 1), not Neon (modeCategory 3)
   await handlers.callTool('ask_gemini', { prompt: 'hello' }).catch(() => {});
   assert.equal(capturedOpenTurnCount, 1);
   assert.equal(capturedModeCategory, 1);
@@ -2618,7 +2618,7 @@ test('MCP App UI (#34 trilingual i18n: EN / zh-HK / zh-CN, hostContext.locale, m
       subscriptionTier: 'plus',
       tierLabel: 'Google AI Plus',
       termsAccepted: false,
-      eligibleModels: ['gemini-hydrogen'],
+      eligibleModels: ['gemini-helium'],
       errorMessage: 'Upstream HTTP 503 raw server error',
     },
   });
