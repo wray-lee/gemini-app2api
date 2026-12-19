@@ -235,6 +235,84 @@ test('buildStructuredOutputInstruction injects constraints and native_search con
   );
 });
 
+test('Anthropic output_config effort maps to reasoning controls and format enforces structured output on both APIs', () => {
+  const schema = { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'], additionalProperties: false };
+  // null / {} / explicit nulls are inert (default effort, no format).
+  for (const oc of [null, {}, { effort: null }, { format: null }, { task_budget: null }]) {
+    assert.equal(normalizeChatRequest({ messages: [user], output_config: oc }).thinking_level, 2);
+    assert.equal(normalizeChatRequest({ messages: [user], output_config: oc }).response_format, undefined);
+    assert.equal(normalizeResponsesRequest({ input: 'hi', output_config: oc }).body.thinking_level, 2);
+  }
+  // effort enum maps through the existing reasoning levels; 'max' clamps to 'xhigh' (level 2).
+  for (const [effort, level, echoed] of [['low', 1, 'low'], ['medium', 2, 'medium'], ['high', 2, 'high'], ['xhigh', 2, 'xhigh'], ['max', 2, 'xhigh']]) {
+    const chat = normalizeChatRequest({ messages: [user], output_config: { effort } });
+    assert.equal(chat.thinking_level, level);
+    assert.equal(chat.reasoning_effort, echoed);
+    assert.equal(Object.hasOwn(chat, 'output_config'), false);
+    const resp = normalizeResponsesRequest({ input: 'hi', output_config: { effort } }).body;
+    assert.equal(resp.thinking_level, level);
+    assert.equal(resp.reasoning_effort, echoed);
+    assert.equal(Object.hasOwn(resp, 'output_config'), false);
+  }
+  // format is canonicalized to the enforced response_format on both APIs.
+  const chatFmt = normalizeChatRequest({ messages: [user], output_config: { format: { type: 'json_schema', schema } } });
+  assert.equal(chatFmt.response_format.type, 'json_schema');
+  assert.deepEqual(chatFmt.response_format.json_schema.schema, schema);
+  assert.match(buildCanonicalPrompt(chatFmt).messages[0].content, /Output Format Constraint/);
+  assert.equal(validateStructuredOutputText('{"id":1}', chatFmt.response_format), '{"id":1}');
+  assert.throws(() => validateStructuredOutputText('{"id":"x"}', chatFmt.response_format), (e) => e.code === 'STRUCTURED_OUTPUT_SCHEMA_MISMATCH');
+  const respFmt = normalizeResponsesRequest({ input: 'hi', output_config: { format: { type: 'json_schema', schema } } }).body;
+  assert.deepEqual(respFmt.response_format, chatFmt.response_format);
+  // Invalid shapes fail closed; a non-null task_budget is never silently dropped.
+  for (const bad of [
+    { effort: 'auto' }, { effort: 'HIGH' }, { effort: 1 }, { future_option: true },
+    { task_budget: { type: 'tokens', total: 2048 } }, { format: { type: 'text' } },
+    { format: { type: 'json_schema' } }, { format: { type: 'json_schema', schema, extra: 1 } },
+  ]) {
+    assert.throws(() => normalizeChatRequest({ messages: [user], output_config: bad }), (e) => e.status === 400);
+    assert.throws(() => normalizeResponsesRequest({ input: 'hi', output_config: bad }), (e) => e.status === 400);
+  }
+  assert.throws(
+    () => normalizeChatRequest({ messages: [user], output_config: { task_budget: { type: 'tokens', total: 2048 } } }),
+    (e) => e.code === 'UNSUPPORTED_PARAMETER' && e.param === 'output_config.task_budget',
+  );
+  // Conflicts with native controls are explicit failures, never silent wins.
+  for (const body of [
+    { messages: [user], output_config: { effort: 'low' }, reasoning_effort: 'high' },
+    { messages: [user], output_config: { effort: 'low' }, thinking_level: 2 },
+    { messages: [user], output_config: { format: { type: 'json_schema', schema } }, response_format: { type: 'json_object' } },
+  ]) {
+    assert.throws(() => normalizeChatRequest(body), (e) => e.status === 400);
+  }
+  assert.throws(
+    () => normalizeResponsesRequest({ input: 'hi', output_config: { format: { type: 'json_schema', schema } }, text: { format: { type: 'json_object' } } }),
+    (e) => e.code === 'CONFLICTING_RESPONSE_FORMAT',
+  );
+  // Native-search structured-output conflict applies to output_config.format too.
+  assert.throws(
+    () => normalizeChatRequest({ model: 'gemini-argon', thinking_level: 2, native_search: true, messages: [user], output_config: { format: { type: 'json_schema', schema } } }),
+    (e) => e.code === 'NATIVE_SEARCH_RESPONSE_FORMAT_CONFLICT',
+  );
+  // The observed OmniRoute request repeats the same effort in all three forms.
+  const repeated = normalizeChatRequest({
+    messages: [user], reasoning_effort: 'high', reasoning: { effort: 'high' }, output_config: { effort: 'high' },
+  });
+  assert.equal(repeated.thinking_level, 2);
+  assert.equal(repeated.reasoning_effort, 'high');
+  assert.equal(normalizeChatRequest(repeated).thinking_level, 2);
+  // Message-level configuration remains unsupported and must never drop history.
+  for (const message of [
+    { role: 'system', content: [], output_config: { effort: 'low' } },
+    { role: 'user', content: 123, output_config: {} },
+    { role: 'assistant', content: null, tool_calls: [], output_config: {} },
+    { role: 'tool', content: '', tool_call_id: 'call_x', output_config: {} },
+  ]) {
+    assert.throws(() => normalizeChatRequest({ messages: [message, user] }),
+      error => error.code === 'UNSUPPORTED_PARAMETER' && error.param === 'messages.output_config');
+  }
+
+});
+
 test('validateStructuredOutputText handles sole markdown fence stripping, rejects surrounding prose, duplicates and schema mismatches', () => {
   const objFmt = { type: 'json_object' };
   const schemaFmt = normalizeChatResponseFormat({ type: 'json_schema', json_schema: { name: 'item', schema: itemSchema } });
@@ -314,6 +392,38 @@ for (const api of ['chat', 'responses']) {
         assert.ok(completed);
         assert.deepEqual(JSON.parse(completed.response.output[0].content[0].text), { id: 7, status: 'ok' });
       }
+    });
+  }
+}
+
+for (const api of ['chat', 'responses']) {
+  for (const stream of [false, true]) {
+    test(`HTTP ${api} ${stream ? 'SSE' : 'JSON'} accepts repeated effort and enforces output_config schema`, async t => {
+      const f = await fixture({ allowFailover: false, turns: ['{"id":7,"status":"ok"}'] });
+      t.after(f.close);
+      const request = {
+        model: 'gemini-neon', stream, reasoning_effort: 'high', reasoning: { effort: 'high' },
+        output_config: { effort: 'high', format: { type: 'json_schema', schema: itemSchema } },
+        ...(api === 'chat' ? { messages: [user] } : { input: 'Return structured data.' }),
+      };
+      const response = await f.api(api === 'chat' ? '/v1/chat/completions' : '/v1/responses', { method: 'POST', body: request });
+      assert.equal(response.status, 200);
+      assert.match(f.seen[0].messages[0].content, /Output Format Constraint/);
+      const raw = await response.text();
+      if (!stream) {
+        const body = JSON.parse(raw);
+        const content = api === 'chat' ? body.choices[0].message.content : body.output[0].content[0].text;
+        assert.deepEqual(JSON.parse(content), { id: 7, status: 'ok' });
+      } else if (api === 'chat') {
+        assert.match(raw, /data: \[DONE\]/);
+      } else {
+        assert.match(raw, /response.completed/);
+      }
+      const bad = await fixture({ allowFailover: false, turns: ['{"id":0,"status":"wrong"}'] });
+      t.after(bad.close);
+      const rejected = await bad.api(api === 'chat' ? '/v1/chat/completions' : '/v1/responses', { method: 'POST', body: request });
+      assert.equal(rejected.status, 502);
+      assert.equal((await rejected.json()).error.code, 'STRUCTURED_OUTPUT_SCHEMA_MISMATCH');
     });
   }
 }

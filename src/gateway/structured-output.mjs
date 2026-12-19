@@ -15,6 +15,11 @@ function assertOnlyKeys(obj, allowed, code = 'INVALID_RESPONSE_FORMAT') {
   }
 }
 
+function failParam(param) {
+  throw protocolError('UNSUPPORTED_PARAMETER', 400, param);
+}
+const ocParam = key => /^[A-Za-z0-9_.-]{1,64}$/.test(key) ? key : null;
+
 function validUtf8String(value) {
   return typeof value === 'string' && value.isWellFormed();
 }
@@ -90,6 +95,41 @@ export function normalizeResponsesText(text) {
     return parseJsonSchemaSpec(format);
   }
   failFormat();
+}
+
+// Anthropic output_config: effort raw for caller mapping; format onto the
+// enforced json_schema contract; non-null task_budget rejected, never dropped.
+export function normalizeOutputConfig(oc) {
+  if (oc === undefined || oc === null) return {};
+  if (!plainObject(oc)) failFormat('INVALID_OUTPUT_CONFIG');
+  for (const key of Object.keys(oc)) {
+    if (!['effort', 'format', 'task_budget'].includes(key)) {
+      const safe = ocParam(key);
+      failParam(safe ? `output_config.${safe}` : 'output_config');
+    }
+  }
+  let effort;
+  if (oc.effort !== undefined && oc.effort !== null) {
+    if (typeof oc.effort !== 'string' || !['low', 'medium', 'high', 'xhigh', 'max'].includes(oc.effort)) {
+      failFormat('INVALID_OUTPUT_CONFIG');
+    }
+    effort = oc.effort;
+  }
+  if (oc.task_budget !== undefined && oc.task_budget !== null) failParam('output_config.task_budget');
+  let responseFormat;
+  if (oc.format !== undefined && oc.format !== null) {
+    const format = oc.format;
+    if (!plainObject(format)) failFormat('INVALID_OUTPUT_CONFIG');
+    for (const key of Object.keys(format)) {
+      if (!['type', 'schema'].includes(key)) {
+        const safe = ocParam(key);
+        failParam(safe ? `output_config.format.${safe}` : 'output_config.format');
+      }
+    }
+    if (format.type !== 'json_schema' || !plainObject(format.schema)) failFormat('INVALID_OUTPUT_CONFIG');
+    responseFormat = parseJsonSchemaSpec({ name: 'oc', schema: format.schema, strict: true });
+  }
+  return { ...(effort === undefined ? {} : { effort }), ...(responseFormat === undefined ? {} : { responseFormat }) };
 }
 
 /** Build canonical prompt instructions enforcing structured JSON outputs. */
