@@ -1,4 +1,4 @@
-import { MODEL_SPECS } from '../../src/openai-contract.mjs';
+import { FREE_TIER_MODELS, MODEL_SPECS } from '../../src/openai-contract.mjs';
 import { isCarbonExcludedTier, isNeonExcludedTier, isModelExcludedForTier } from '../../src/gateway/subscription.mjs';
 export { isCarbonExcludedTier, isNeonExcludedTier, isModelExcludedForTier };
 
@@ -6,11 +6,22 @@ export const PROVIDER_ID = 'gemini-app';
 export const BASE_URL = 'https://robinfrontend-pa.googleapis.com';
 export const PROVIDER_API = 'openai-completions';
 
+// Single source of truth for the Gemini History privacy disclosure. User-facing only:
+// never sent to the upstream model, never a tool the model can call, and never triggers
+// an account/history lookup. Google's own Activity page is the only place History is managed.
+export const GEMINI_HISTORY_PRIVACY_URL = 'https://myactivity.google.com/product/gemini';
+export const GEMINI_HISTORY_PRIVACY_NOTICE =
+  'Privacy notice: explicit Gemini models (Neon, Helium, Carbon) require Gemini History ON and run as ordinary Google Gemini chats, so prompts, source code, file contents, and tool results may be saved in your Google account. Use a dedicated Google account for coding agents. Turning Gemini History off at https://myactivity.google.com/product/gemini causes Google to force Auto model selection for explicit models. Only Auto / mode-6 requests use temporary chat. This plugin never changes your Google account settings.';
+export const GEMINI_HISTORY_PRIVACY_HINT =
+  'Privacy: Neon/Carbon/Helium require Gemini History ON and run as ordinary Gemini chats — use a dedicated Google account (turning History off forces Auto).';
+
 export const MODEL_ALIASES = Object.freeze({
   'gemini-argon': 'gemini-neon',
   neon: 'gemini-neon',
   carbon: 'gemini-carbon',
-  hydrogen: 'gemini-hydrogen',
+  'gemini-hydrogen': 'gemini-helium',
+  hydrogen: 'gemini-helium',
+  helium: 'gemini-helium',
   'flash-lite': 'gemini-flash-lite',
   auto: 'gemini-auto',
 });
@@ -54,7 +65,7 @@ export function normalizeGeminiAppModelId(modelId) {
 export function filterOpenClawModels(models = OPENCLAW_MODELS, subscriptionTier) {
   if (!Array.isArray(models)) return [];
   if (subscriptionTier === 'free') {
-    return models.filter((m) => m.id === 'gemini-auto');
+    return models.filter((m) => FREE_TIER_MODELS.includes(m.id));
   }
   return models.filter((m) => !isModelExcludedForTier(m.id, subscriptionTier));
 }

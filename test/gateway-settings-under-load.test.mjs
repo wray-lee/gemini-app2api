@@ -84,7 +84,7 @@ test('PATCH settings during generation is durable and concurrent requests retain
   assert.ok(f.app.overview().requests.every(r => r.cancellationSource === undefined));
 });
 
-test('legacy compaction keys stay inert during settings saves and explicit Hydrogen generation still works', async t => {
+test('legacy compaction keys stay inert during settings saves and explicit Helium generation still works', async t => {
   const f = await fixture({ allowFailover: false });
   const gate = gated(); t.after(async () => { gate.release(); await f.close(); });
   Object.assign(f.store.data.settings, { contextCompaction: true, compactionThresholdBytes: 16384 }); f.store.save();
@@ -93,7 +93,7 @@ test('legacy compaction keys stay inert during settings saves and explicit Hydro
   assert.equal(Object.hasOwn(restored.settings(), 'contextCompaction'), false);
   assert.deepEqual(fs.readFileSync(f.store.file), bytes, 'loading legacy state must not rewrite it');
   stub(f, gate);
-  const pending = send(f, 'explicit_hydrogen_settings', 'gemini-hydrogen');
+  const pending = send(f, 'explicit_hydrogen_settings', 'gemini-helium');
   await until(() => f.seen.length === 1, 'explicit Hydrogen turn');
   assert.equal(f.seen[0].modeCategory, 1);
   // Authentication legitimately updates key lastUsedAt before the settings save.

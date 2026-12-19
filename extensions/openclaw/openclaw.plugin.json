@@ -1,7 +1,7 @@
 {
   "id": "gemini-app",
   "name": "Gemini App",
-  "description": "Zero-dependency native Gemini HTTP/2 provider for OpenClaw (Gemini Neon, Carbon, Hydrogen, Flash Lite, Auto) using your Google Gemini subscription via OAuth.",
+  "description": "Zero-dependency native Gemini HTTP/2 provider for OpenClaw (Gemini Neon, Carbon, Helium, Flash Lite, Auto) using your Google Gemini subscription via OAuth.",
   "categories": ["models"],
   "providers": ["gemini-app"],
   "autoEnableWhenConfiguredProviders": ["gemini-app"],
@@ -11,8 +11,8 @@
     "properties": {
       "prefixCache": {
         "type": "boolean",
-        "default": false,
-        "description": "Opt-in stateless prefix caching using ephemeral temporaryChat Robin continuation handles (saves prompt payload bytes on long multi-turn text/tool sessions; off by default)."
+        "default": true,
+        "description": "Stateless prefix caching using in-memory Robin continuation handles (on by default; set to false or GEMINI_OPENCLAW_PREFIX_CACHE=0 to opt out; saves prompt payload bytes and avoids creating a new Gemini history chat on every turn; explicit Neon/Carbon/Helium turns persist in Gemini history, only Auto/mode 6 stay temporaryChat)."
       }
     }
   },
@@ -23,7 +23,9 @@
           "gemini-argon": "gemini-neon",
           "neon": "gemini-neon",
           "carbon": "gemini-carbon",
-          "hydrogen": "gemini-hydrogen",
+          "gemini-hydrogen": "gemini-helium",
+          "hydrogen": "gemini-helium",
+          "helium": "gemini-helium",
           "flash-lite": "gemini-flash-lite",
           "auto": "gemini-auto"
         }
@@ -56,8 +58,8 @@
             "maxTokens": 16384
           },
           {
-            "id": "gemini-hydrogen",
-            "name": "Gemini Hydrogen",
+            "id": "gemini-helium",
+            "name": "Gemini Helium",
             "reasoning": true,
             "input": ["text", "image"],
             "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
@@ -65,8 +67,17 @@
             "maxTokens": 16384
           },
           {
+            "id": "gemini-helium-low",
+            "name": "Gemini Helium Low",
+            "reasoning": false,
+            "input": ["text", "image"],
+            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+            "contextWindow": 128000,
+            "maxTokens": 16384
+          },
+          {
             "id": "gemini-flash-lite",
-            "name": "Gemini Flash Lite",
+            "name": "Gemini Mode 6 (Auto-compatible)",
             "reasoning": true,
             "input": ["text", "image"],
             "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },

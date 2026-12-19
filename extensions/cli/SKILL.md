@@ -1,6 +1,6 @@
 ---
 name: gemini-app-cli
-description: Use the non-interactive `gemini-app` CLI (`gemini-app-cli`) to ask Google Gemini (256k context Gemini Neon / Carbon (Pro/Ultra) / Hydrogen / Flash Lite / Auto), run read-only codebase reviews (`--tools readonly`), enforce JSON Schema structured outputs (`--schema`), inspect local images (`-i`), generate or edit images (`image`), generate music tracks (`music`), generate videos (`video`), run Google Search-grounded queries (`search`), or check Gemini quota without running an MCP server.
+description: Use the non-interactive `gemini-app` CLI (`gemini-app-cli`) to ask Google Gemini (256k context Gemini Neon / Carbon (Pro/Ultra) / Helium / Flash Lite / Auto), run read-only codebase reviews (`--tools readonly`), enforce JSON Schema structured outputs (`--schema`), inspect local images (`-i`), generate or edit images (`image`), generate music tracks (`music`), generate videos (`video`), run Google Search-grounded queries (`search`), or check Gemini quota without running an MCP server.
 ---
 
 # gemini-app CLI Skill
@@ -47,6 +47,7 @@ Use `gemini-app` (installed via `npm i -g gemini-app-cli` or run with `npx -y ge
   gemini-app video -r frame.png -a 16:9 -o animated.mp4 "Gentle camera push-in with drifting mist"
   gemini-app video -a 9:16 -o vertical.mp4 --thumbnail thumb.jpg "Neon rain falling on a cyberpunk alley"
   ```
+- **Check the Gemini History setting** (read-only, only when requested): `gemini-app history status --json`. Reads only the account's `bard_activity_enabled` flag (not past conversations). When History is `OFF`, Google forces Auto and explicit models fail. The CLI never modifies Google account settings.
 - **Check models, auth status, or remaining quota**:
   ```bash
   gemini-app models --json

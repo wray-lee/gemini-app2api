@@ -1,4 +1,4 @@
-import { MODEL_SPECS, REASONING_EFFORT_LEVELS, canonicalModel } from '../../src/openai-contract.mjs';
+import { FREE_TIER_MODELS, MODEL_SPECS, REASONING_EFFORT_LEVELS, canonicalModel } from '../../src/openai-contract.mjs';
 import { isCarbonExcludedTier, isNeonExcludedTier, isModelExcludedForTier } from '../../src/gateway/subscription.mjs';
 export { isCarbonExcludedTier, isNeonExcludedTier, isModelExcludedForTier };
 
@@ -124,8 +124,10 @@ export function buildOpenCodeV2Models({ providerID = PROVIDER_ID } = {}) {
 export function filterOpenCodeModels(models, subscriptionTier) {
   if (!models || typeof models !== 'object') return {};
   if (subscriptionTier === 'free') {
-    const auto = models['gemini-auto'];
-    return auto ? { 'gemini-auto': auto } : {};
+    // Free accounts see only the free-tier IDs, in catalog order (same order rule as other tiers).
+    return Object.fromEntries(
+      Object.entries(models).filter(([id]) => FREE_TIER_MODELS.includes(id)),
+    );
   }
   const all = { ...models };
   for (const id of Object.keys(all)) {

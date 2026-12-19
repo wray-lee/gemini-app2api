@@ -5,11 +5,12 @@ import {
 import { acceptGoogleMainTerms as defaultAcceptGoogleMainTerms } from '../../src/gateway/terms.mjs';
 import { fetchGoogleSubscription as defaultFetchGoogleSubscription } from '../../src/gateway/subscription-transport.mjs';
 import { decodeSubscription as defaultDecodeSubscription, isNeonExcludedTier, isCarbonExcludedTier } from '../../src/gateway/subscription.mjs';
+import { FREE_TIER_MODELS } from '../../src/openai-contract.mjs';
 import { identifyGoogleAccount as defaultIdentifyGoogleAccount } from '../../src/gateway/oauth-identity.mjs';
 import { DEFAULT_OAUTH_PROFILE } from '../../src/gateway/oauth-client-defaults.mjs';
 import { createGeminiOAuthAuth, resolveOAuthConfig, computeExpiresAtMs } from '../pi/auth.js';
 import { SUBSCRIPTION_LABELS } from '../pi/provider.js';
-import { PROVIDER_ID, buildOpenClawProviderConfig } from './models.js';
+import { PROVIDER_ID, buildOpenClawProviderConfig, GEMINI_HISTORY_PRIVACY_NOTICE } from './models.js';
 
 export function buildProfileId(email) {
   if (typeof email === 'string' && email.trim() && !/\s/.test(email.trim())) {
@@ -83,7 +84,7 @@ export function createOpenClawAuthHandlers({
       try {
         if (ctx?.isRemote) {
           await ctx?.prompter?.note?.(
-            `Open this URL in your browser to sign in with Google:\n\n${authUrl}\n\nCompleting sign-in also accepts native Gemini Terms of Service on your behalf.\nAfter sign-in, copy the full localhost redirect URL from your browser address bar and paste it below.`,
+            `Open this URL in your browser to sign in with Google:\n\n${authUrl}\n\nCompleting sign-in also accepts native Gemini Terms of Service on your behalf.\nAfter sign-in, copy the full localhost redirect URL from your browser address bar and paste it below.\n\n${GEMINI_HISTORY_PRIVACY_NOTICE}`,
             'Google Gemini OAuth (Remote)',
           );
           if (typeof ctx?.prompter?.text === 'function') {
@@ -98,7 +99,7 @@ export function createOpenClawAuthHandlers({
           }
         } else {
           await ctx?.prompter?.note?.(
-            `Opening Google sign-in in your browser…\nIf it does not open automatically, visit:\n${authUrl}\n\nCompleting sign-in also accepts native Gemini Terms of Service on your behalf.`,
+            `Opening Google sign-in in your browser…\nIf it does not open automatically, visit:\n${authUrl}\n\nCompleting sign-in also accepts native Gemini Terms of Service on your behalf.\n\n${GEMINI_HISTORY_PRIVACY_NOTICE}`,
             'Google Gemini OAuth',
           );
           try {
@@ -146,20 +147,21 @@ export function createOpenClawAuthHandlers({
         };
         const defaultModel =
           subscriptionTier === 'free'
-            ? `${PROVIDER_ID}/gemini-auto`
+            ? `${PROVIDER_ID}/${FREE_TIER_MODELS[0]}`
             : isNeonExcludedTier(subscriptionTier)
-              ? `${PROVIDER_ID}/gemini-hydrogen`
+              ? `${PROVIDER_ID}/gemini-helium`
               : `${PROVIDER_ID}/gemini-neon`;
         const tierLabel = SUBSCRIPTION_LABELS[subscriptionTier] || subscriptionTier;
         const notes = [
           `Signed in to Google Gemini (${tierLabel}${email ? ` · ${email}` : ''}).`,
+          GEMINI_HISTORY_PRIVACY_NOTICE,
           subscriptionTier === 'free'
-            ? 'Free tier detected: configured gemini-auto.'
+            ? `Free tier detected: configured ${FREE_TIER_MODELS[0]} (available: ${FREE_TIER_MODELS.join(', ')}).`
             : isNeonExcludedTier(subscriptionTier)
-              ? 'Configured gemini-hydrogen (256k), gemini-flash-lite (128k), and gemini-auto.'
+              ? 'Configured gemini-helium (256k), gemini-helium-low (128k, fixed low thinking), gemini-flash-lite (128k), and gemini-auto.'
               : isCarbonExcludedTier(subscriptionTier)
-                ? 'Configured gemini-neon (256k), gemini-hydrogen (256k), gemini-flash-lite (128k), and gemini-auto.'
-                : 'Configured gemini-neon (256k), gemini-carbon (256k, Google AI Pro / Ultra), gemini-hydrogen (256k), gemini-flash-lite (128k), and gemini-auto.',
+                ? 'Configured gemini-neon (256k), gemini-helium (256k), gemini-helium-low (128k, fixed low thinking), gemini-flash-lite (128k), and gemini-auto.'
+                : 'Configured gemini-neon (256k), gemini-carbon (256k, Google AI Pro / Ultra), gemini-helium (256k), gemini-helium-low (128k, fixed low thinking), gemini-flash-lite (128k), and gemini-auto.',
         ];
 
         progress?.stop?.('Google Gemini sign-in complete.');

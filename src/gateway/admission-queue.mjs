@@ -36,6 +36,7 @@ export class AdmissionQueue {
     decActive,
     getMaxConcurrent,
     hasEligibleAccount,
+    noEligibleFault = null,
     tryReserveAccount,
     now = Date.now,
   }) {
@@ -62,6 +63,7 @@ export class AdmissionQueue {
     this.decActive = decActive;
     this.getMaxConcurrent = getMaxConcurrent;
     this.hasEligibleAccount = hasEligibleAccount;
+    this.noEligibleFault = typeof noEligibleFault === "function" ? noEligibleFault : null;
     this.tryReserveAccount = tryReserveAccount;
     this.now = now;
   }
@@ -170,7 +172,7 @@ export class AdmissionQueue {
       return Promise.resolve({ attachedFollower: true, reservation: null, queueWaitMs: 0, release: () => {} });
     }
     if (!this.hasEligibleAccount(model)) {
-      return Promise.reject(fault("NO_AVAILABLE_ACCOUNTS", 503));
+      return Promise.reject(this.noEligibleFault?.(model) ?? fault("NO_AVAILABLE_ACCOUNTS", 503));
     }
     // Drain any already-dispatchable waiters first so newcomers cannot jump ahead
     // of an earlier waiter competing for the exact same freed slot.
@@ -277,7 +279,7 @@ export class AdmissionQueue {
         continue;
       }
       if (!this.hasEligibleAccount(waiter.model)) {
-        waiter.settleReject(fault("NO_AVAILABLE_ACCOUNTS", 503), false, false);
+        waiter.settleReject(this.noEligibleFault?.(waiter.model) ?? fault("NO_AVAILABLE_ACCOUNTS", 503), false, false);
         continue;
       }
       if (this.getActive() >= this.getMaxConcurrent()) break;

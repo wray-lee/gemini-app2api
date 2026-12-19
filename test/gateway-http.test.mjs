@@ -67,7 +67,7 @@ test("HTTP health and readiness separate, models require API key and admin cooki
   const models = await f.api("/v1/models").then((r) => r.json());
   assert.deepEqual(
     models.data.map((m) => m.id),
-    ["gemini-neon", "gemini-carbon", "gemini-hydrogen", "gemini-flash-lite"],
+    ["gemini-neon", "gemini-carbon", "gemini-helium", "gemini-helium-low", "gemini-flash-lite"],
   );
   // Carbon is advertised with the same advisory window as Neon (not measured for Carbon).
   assert.equal(

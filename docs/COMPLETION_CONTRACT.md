@@ -131,6 +131,7 @@ The Status column lists internal failure status and, where applicable, the publi
 | Unproven completion | `INCOMPLETE_NATIVE_RESPONSE` | Internal `502` → zero-output Chat `422` / Responses `400` | gateway | **D** via `GENERATION_FAILED`; partial output per §0 |
 | Empty / soft error | `EMPTY_NATIVE_RESPONSE` / `NATIVE_SOFT_ERROR_RESPONSE` | Empty zero-output → Chat `422` / Responses `400`; soft-error `502` / partial | gateway | **D** |
 | Model / mode mismatch | `MODEL_DOWNGRADE_REJECTED`, `MISSING_NATIVE_MODE_EVIDENCE` | `502` | gateway | **D** — no silent model downgrade |
+| Model plan (Free tier) | `MODEL_REQUIRES_PAID_PLAN` | `400` | caller | **C** — use `gemini-auto` / `gemini-helium-low` or add a paid account; capacity stays `503 NO_AVAILABLE_ACCOUNTS` |
 | Output / wire limits | `NATIVE_RESPONSE_LIMIT`, `NATIVE_RECEIVE_LIMIT`, `RESPONSE_TOO_LARGE` | `502` | gateway | **D** — output bounds, not caller input bounds |
 | Generated tool-call defects | `MALFORMED_TOOL_CALL`, `INVALID_TOOL_JSON`, `TRUNCATED_TOOL_CALL`, `UNDECLARED_TOOL`, `TOOL_ARGUMENT_SCHEMA_MISMATCH`, `TOOL_SIZE_LIMIT` (generation side), `PARALLEL_TOOL_CALLS_DISABLED` | `502` | gateway | **D** — callers must never repair model-generated tool JSON |
 | Delivery state | `OUTPUT_ALREADY_FINISHED`, `OUTPUT_ALREADY_STARTED`, `SPLITTER_CLOSED` | `502` | gateway | **D** |

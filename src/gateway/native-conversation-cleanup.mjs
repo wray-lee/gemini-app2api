@@ -46,7 +46,7 @@ export async function deleteNativeConversation(
     let receivedBytes = 0;
     let frameCount = 0;
     const MAX_CLEANUP_RESPONSE_BYTES = 64 * 1024;
-    const reader = new GrpcMessageReader();
+    const reader = new GrpcMessageReader({ maxBytes: MAX_CLEANUP_RESPONSE_BYTES });
     const finish = (result) => {
       if (settled) return;
       settled = true;

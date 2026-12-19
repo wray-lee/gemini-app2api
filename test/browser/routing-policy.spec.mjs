@@ -15,7 +15,7 @@ test('deployment-excluded account remains visible and signed in, without any pro
     const drawer = page.locator('#account-drawer');
     await expect(drawer.locator('.definition')).toContainText('Signed in');
     await expect(drawer.locator('.definition')).toContainText('Excluded by routing policy');
-    await expect(drawer.locator('[data-provider-model="gemini-hydrogen"]')).toHaveAttribute('data-provider-state', 'unverified');
+    await expect(drawer.locator('[data-provider-model="gemini-helium"]')).toHaveAttribute('data-provider-state', 'unverified');
     await page.keyboard.press('Escape');
     await expect(b.locator('.daily-test [data-action="test-model"]')).toBeDisabled();
     await page.locator('#lang-zh-HK').click(); await expect(b.locator('[data-routing-excluded]')).toHaveText('不會用於請求');

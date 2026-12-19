@@ -9,7 +9,7 @@
 Zero-dependency **non-interactive Unix CLI & read-only analysis harness** for Google Gemini over native HTTP/2 — no MCP server process, no interactive REPL, no shell execution, no file mutation, and zero external npm dependencies.
 
 Use your Google Gemini subscription (**AI Pro**, **AI Ultra**, or **Free**) directly from your terminal, shell pipelines, CI scripts, or bash-enabled coding agents (**Claude Code**, **Pi**, **OpenClaw**, **OpenCode**, **Codex**) for:
-- **256k reasoning & streaming** (`gemini-neon`, `gemini-carbon` (eligible Google AI Pro / Ultra accounts), `gemini-hydrogen`, `gemini-flash-lite`, `gemini-auto`)
+- **reasoning & streaming** (`gemini-neon`, `gemini-carbon` (eligible Google AI Pro / Ultra accounts), `gemini-helium` — 256k; `gemini-helium-low` (fixed low thinking), `gemini-flash-lite`, `gemini-auto` — 128k)
 - **Validated JSON Schema Structured Outputs** (`--schema <file|json>`)
 - **Opt-in sandboxed read-only workspace harness** (`--tools readonly` / `--tools read,grep,find,ls`) for autonomous multi-turn codebase inspection and reviews
 - **File & multimodal image attachments** (`-f`/`--file`, `-i`/`--image`)
@@ -94,20 +94,35 @@ When `--tools` is enabled (`readonly`, `all`, or a subset of `read,grep,find,ls`
 - **Best-effort secret-file denylist**: Refuses common local secret paths case-insensitively (`.git/`, `.env*` except `.env.example`/`.sample`/`.template`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.p8`, `*.private.*`, SSH keys, `.npmrc`/`.netrc`, and `.gemini-app2api*/auth.json`). Do not rely on `--tools` as a universal credential boundary against untrusted workspaces.
 - **Deterministic bounds**: `grep` uses linear-time literal substring search (no untrusted regex backtracking), `find`/`grep` globs run in polynomial time without RegExp backtracking, `--max-turns` caps turns (`1..32`, default `10`), `--timeout` enforces an overall command deadline, per-tool output is capped at `32 KiB`, and cumulative tool output is capped at `256 KiB`.
 
+## Check for updates
+
+Use `gemini-app check-update` or `gemini-app check-update --json` to compare the installed CLI with npm. No login is required. This does not install anything. For a global npm installation, review the release notes, then run `npm install -g gemini-app-cli@latest`.
+
 ## Commands & Flags
 
 | Command | Description |
 |---|---|
 | `gemini-app ask [options] [prompt...]` | Ask Gemini with optional stdin, `-f`/`--file`, `-i`/`--image`, `--schema`, `--tools`, `--cwd`, `--max-turns`, `--verbose`, `-m`/`--model`, `-s`/`--system`, `--system-file`, `-t`/`--thinking`, `-o`/`--output`, `--stream`/`--no-stream`, `--json`, `--timeout`. |
-| `gemini-app search [options] [query...]` | Run a Google Search-grounded query via Gemini Hydrogen (`native_search`) with optional `-s`/`--system`, `--system-file`, `--no-sources`, `-o`/`--output`, `--json`, `--timeout`. |
+| `gemini-app search [options] [query...]` | Run a Google Search-grounded query via Gemini Auto (`native_search`, temporary chat) with optional `-s`/`--system`, `--system-file`, `--no-sources`, `-o`/`--output`, `--json`, `--timeout`. |
 | `gemini-app image [options] [prompt...]` | Generate or edit an image via Gemini Nano Banana with optional `-r`/`--reference` (up to 4), `-a`/`--aspect-ratio`, `-m`/`--model`, `-o`/`--output` (create-only path or `-` for raw stdout bytes), `--json`, `--timeout`. |
 | `gemini-app music [options] [prompt...]` | Generate a full original music track via Gemini Lyria 3.5 with optional `--format <mp3\|mp4>` (default `mp3`), `--cover <path>` (1024×1024 album art), `-m`/`--model`, `-o`/`--output` (create-only path or `-` for raw stdout bytes), `--json`, `--timeout`. |
-| `gemini-app video [options] [prompt...]` | Generate an original MP4 video or animated GIF via Gemini Veo (AI Plus / Pro / Ultra; `veo` / `veo-3` alias the same Auto routing policy) with optional `--format <mp4\|gif>`, `-r`/`--reference <path\|url>` (up to 3 images for I2V/R2V), `-a`/`--aspect-ratio <16:9\|9:16>`, `--thumbnail <path>`, `-m`/`--model`, `-o`/`--output` (create-only path or `-` for raw stdout bytes), `--json`, `--timeout` (default `300s`; uses non-temporary conversation for async polling with best-effort `DeleteConversation` cleanup). |
+| `gemini-app video [options] [prompt...]` | Generate an original MP4 video or animated GIF via Gemini Veo (AI Plus / Pro / Ultra; `veo` / `veo-3` alias the same Auto routing policy) with optional `--format <mp4\|gif>`, `-r`/`--reference <path\|url>` (up to 3 images for I2V/R2V), `-a`/`--aspect-ratio <16:9\|9:16>`, `--thumbnail <path>`, `-m`/`--model`, `-o`/`--output` (create-only path or `-` for raw stdout bytes), `--json`, `--timeout` (default `300s`; uses temporary chat). |
 | `gemini-app quota [--json] [--timeout <sec>]` | Print subscription tier (`Free`, `AI Plus`, `AI Pro`, `AI Ultra`) and remaining quota windows. |
+| `gemini-app history [status] [--json] [--timeout <sec>]` | Read-only check of this account's Gemini Apps Activity (History) setting (`ON`, `OFF`, or `Unknown`). |
 | `gemini-app models [--json]` | List available models, context windows, and capabilities. |
 | `gemini-app login [--remote] [--no-accept-terms]` | Sign in via localhost OAuth (accepts native Gemini Terms on completion; pass `--no-accept-terms` for sign-in only, or `--remote` to paste redirect URL). |
 | `gemini-app status` | Print auth status and token validity as JSON (exits `0` when ready, `1` when not signed in). |
 | `gemini-app logout [--json]` | Remove locally stored CLI credentials. |
+
+### Gemini History (`gemini-app history`)
+
+```bash
+gemini-app history                 # ON | OFF | Unknown (read-only)
+gemini-app history status --json
+```
+
+- **Read-only diagnostic**: `gemini-app history [status]` only reads the single `bard_activity_enabled` account preference (`Unknown` means Google did not report an explicit value — absence is never treated as `OFF`). The CLI never modifies your Google account settings; manage Gemini History at [Google Gemini Activity](https://myactivity.google.com/product/gemini).
+- **Why History ON matters**: when Gemini History is `OFF`, Google forces Auto model selection, so explicit models (`gemini-neon`, `gemini-helium`, `gemini-carbon`) and YouTube summary will fail (`gemini-auto`, `search`, `image`, `music`, and `video` use temporary chat and still work). On `gemini-app login`, the CLI runs a bounded best-effort read-only check and prints a warning to `stderr` **only** if History is explicitly `OFF` (never to `stdout`, `--json`, or model output). Prefer a dedicated Google account for coding agents.
 
 ### Exit Codes
 

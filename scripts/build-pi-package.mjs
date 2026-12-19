@@ -47,6 +47,8 @@ export const ALLOWED_PI_RUNTIME_FILES = Object.freeze([
   'src/gateway/native-evidence.mjs',
   'src/gateway/native-response-limits.mjs',
   'src/gateway/native-transport.mjs',
+  'src/gateway/native-unary.mjs',
+  'src/gateway/update-check.mjs',
   'src/gateway/outbound-proxy.mjs',
   'src/gateway/output-recovery.mjs',
   'src/gateway/quota-failover.mjs',

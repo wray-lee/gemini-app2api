@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MODEL_SPECS } from '../../src/openai-contract.mjs';
+import { MODEL_SPECS, canonicalModel, fixedThinkingLevelFor } from '../../src/openai-contract.mjs';
 import {
   formatMcpCitationsMarkdown,
   MAX_MCP_TOOL_IMAGES,
@@ -33,7 +33,9 @@ import {
   normalizeVideoAspectRatio,
   resolveVideoGenModelSpec,
 } from '../../src/gateway/native-video-generation.mjs';
-import { SUBSCRIPTION_LABELS } from '../pi/provider.js';
+import { SUBSCRIPTION_LABELS, geminiHistoryLabel } from '../pi/provider.js';
+import { createUpdateChecker } from '../../src/gateway/update-check.mjs';
+import { fetchGoogleHistory as defaultFetchGoogleHistory } from '../../src/gateway/subscription-transport.mjs';
 import {
   parseReadonlyToolsFlag,
   runReadonlyHarnessLoop,
@@ -41,6 +43,13 @@ import {
 
 export const CLI_AUTH_OWNER = 'gemini-app-cli';
 export const DEFAULT_CLI_HOME_DIRNAME = '.gemini-app2api-cli';
+// Shared unary account RPCs are bounded to <= 15s each (read-only).
+const HISTORY_RPC_TIMEOUT_MS = 10_000;
+const MAX_HISTORY_TIMEOUT_MS = 15_000;
+const HISTORY_CHECK_HINT_TIMEOUT_MS = 3_000;
+// Printed on stderr only when this account explicitly has Gemini History OFF (never stdout/JSON/model text).
+export const GEMINI_CLI_HISTORY_OFF_WARNING =
+  'Warning: Gemini Apps Activity (History) is OFF for this account. Google forces Auto model selection when History is off, so explicit models (gemini-neon, gemini-helium, gemini-carbon) and youtube summary will fail until turned on at https://myactivity.google.com/product/gemini (gemini-auto, search, image, music and video still work).';
 const DEFAULT_CLI_TIMEOUT_MS = 180_000;
 const MAX_STDIN_ASK_BYTES = 4 * 1024 * 1024;
 const MAX_STDIN_SEARCH_BYTES = 64 * 1024;
@@ -89,11 +98,13 @@ Zero-dependency one-shot Google Gemini CLI over native HTTP/2
 Usage:
   gemini-app ask [options] [prompt...]     Ask Gemini (supports piped stdin and images)
   gemini-app search [options] [query...]   Google Search-grounded query with citations
-  gemini-app image [options] [prompt...]   Generate or edit images via Nano Banana (2K Pro / 1K Plus)
+  gemini-app image [options] [prompt...]   Generate or edit images via Nano Banana (resolution varies)
   gemini-app music [options] [prompt...]   Generate full music tracks (MP3/MP4 + cover art) via Lyria 3.5
   gemini-app video [options] [prompt...]   Generate MP4 videos or animated GIFs (16:9/9:16) via Veo (AI Plus / Pro / Ultra)
   gemini-app youtube [options] <url> [prompt...]  Watch & analyze a public YouTube video
   gemini-app quota [--json]                Check subscription tier and remaining quota
+  gemini-app check-update [--json]         Check npm for a newer CLI (never installs)
+  gemini-app history [status]       Show this account's Gemini Apps Activity (History) setting (read-only)
   gemini-app models [--json]               List available Gemini models and context windows
   gemini-app login [--remote] [--no-accept-terms]  Sign in to Google Gemini via OAuth (accepts native Gemini Terms)
   gemini-app status                        Check authentication mode and token status (JSON)
@@ -102,10 +113,10 @@ Usage:
   gemini-app --help                        Show this help
 
 Options for \`ask\`:
-  -m, --model <id>         gemini-neon (default), gemini-carbon (Pro/Ultra), gemini-hydrogen, gemini-flash-lite, gemini-auto
+  -m, --model <id>         gemini-neon (default), gemini-carbon (Pro/Ultra), gemini-helium, gemini-helium-low, gemini-flash-lite, gemini-auto
   -s, --system <text>      System instructions
       --system-file <path> Read system instructions from a local file (max 512 KiB)
-  -t, --thinking <level>   0..2 or off|none|minimal|low|medium|high|xhigh (default: 2)
+  -t, --thinking <level>   0..2 or off|none|minimal|low|medium|high|xhigh (default: 2; ignored by gemini-helium-low and gemini-auto)
   -f, --file <path>        Attach local UTF-8 text file(s) to prompt (repeatable, max 16)
   -i, --image <path|url>   Attach local PNG/JPEG/WebP/GIF image or data: URL (repeatable, max 16)
       --pdf <path|url>     Attach local PDF file or data:application/pdf;base64,... URL (repeatable, max 16; alias: --document)
@@ -131,7 +142,7 @@ Options for \`search\`:
 Options for \`image\`:
   -r, --reference <path|url>  Reference PNG/JPEG/WebP/GIF image for editing (repeatable, max 4; alias: -i/--image)
   -a, --aspect-ratio <ratio>  Aspect ratio: 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 4:5, 5:4, 21:9
-  -m, --model <id>            nano-banana (default), gemini-hydrogen, gemini-neon, gemini-auto
+  -m, --model <id>            nano-banana (default), gemini-helium, gemini-neon, gemini-auto
   -o, --output <path>         Save to file (create-only; use \`-o -\` to pipe raw image bytes to stdout)
       --json                  Emit structured JSON metadata (path, mimeType, width, height, bytes)
       --timeout <seconds>     Overall timeout in seconds (1..600, default: 180)
@@ -155,13 +166,17 @@ Options for \`video\`:
       --timeout <seconds>     Overall timeout in seconds (1..600, default: 300)
 
 Options for \`youtube\`:
-  -m, --model <id>         gemini-hydrogen (default, fast) or gemini-neon (level 2)
-  -t, --thinking <level>   0..2 or off|none|minimal|low|medium|high|xhigh (default: 1 on Hydrogen, 2 on Neon)
+  -m, --model <id>         gemini-helium (default, fast) or gemini-neon (level 2)
+  -t, --thinking <level>   0..2 or off|none|minimal|low|medium|high|xhigh (default: 1 on Helium, 2 on Neon)
   -s, --system <text>      Optional formatting or conciseness instructions
       --system-file <path> Read system instructions from a local file (max 512 KiB)
   -o, --output <path>      Write final response to a file instead of stdout
       --json               Emit structured JSON output with cleanup metadata
       --timeout <seconds>  Overall timeout in seconds (1..600, default: 180)
+
+Options for \`history\`:
+      --json                   Emit structured JSON output
+      --timeout <seconds>      Overall timeout per account RPC in seconds (1..15, default: 10)
 
 Environment variables:
   GEMINI_CLI_HOME          Custom credential directory (default: ~/.gemini-app2api-cli)
@@ -532,6 +547,8 @@ function parseCommandArgs(command, rawArgs) {
     video: new Set(['help', 'json', 'model', 'format', 'reference', 'image', 'aspectRatio', 'thumbnail', 'output', 'timeout']),
     youtube: new Set(['help', 'json', 'model', 'thinking', 'system', 'systemFile', 'output', 'timeout']),
     quota: new Set(['help', 'json', 'timeout']),
+    history: new Set(['help', 'json', 'timeout']),
+    'check-update': new Set(['help', 'json']),
     models: new Set(['help', 'json']),
     login: new Set(['help', 'remote', 'acceptTerms', 'noAcceptTerms']),
     status: new Set(['help', 'json']),
@@ -596,7 +613,7 @@ function parseCommandArgs(command, rawArgs) {
       return;
     }
     if (key === 'model' && command === 'image') {
-      const normalized = value.trim();
+      const normalized = canonicalModel(value.trim());
       if (!Object.hasOwn(IMAGE_GEN_MODEL_SPECS, normalized)) {
         throw usageError(`Unsupported image model "${value}". Supported: ${Object.keys(IMAGE_GEN_MODEL_SPECS).join(', ')}`);
       }
@@ -801,6 +818,32 @@ function emitCliError(stderr, err, { json = false, formatError } = {}) {
   }
 }
 
+// Safe, code-only failure text: upstream details are never surfaced from these account RPCs.
+function historyErrorCode(error, fallback) {
+  const code = typeof error?.code === 'string' ? error.code : '';
+  return /^[A-Z0-9_]{1,64}$/.test(code) ? code : fallback;
+}
+
+async function resolveCliAccessToken(auth, signal) {
+  let cred;
+  try {
+    if (typeof auth?.getValidCredential !== 'function') {
+      throw Object.assign(new Error('missing credential store'), { code: 'ACCOUNT_LOGIN_REQUIRED' });
+    }
+    cred = await auth.getValidCredential({ signal });
+  } catch (err) {
+    const code = historyErrorCode(err, 'ACCOUNT_LOGIN_REQUIRED');
+    throw Object.assign(new Error(`No usable Google Gemini credentials (${code}). Run \`gemini-app login\` to sign in.`), { code });
+  }
+  const access = typeof cred?.access === 'string' ? cred.access : '';
+  if (!access) {
+    throw Object.assign(new Error('No usable Google Gemini credentials. Run `gemini-app login` to sign in.'), {
+      code: 'ACCOUNT_LOGIN_REQUIRED',
+    });
+  }
+  return access;
+}
+
 export function createCliAuthManager({ authPath, env = process.env, ...rest } = {}) {
   return createMcpAuthManager({
     authPath,
@@ -825,6 +868,8 @@ export async function runGeminiCli(
     signal: externalSignal,
     authManager,
     toolHandlers,
+    checkUpdates = createUpdateChecker('cli', { current: CLI_VERSION }),
+    historyFetch = defaultFetchGoogleHistory,
   } = {},
 ) {
   const args = [...argv];
@@ -839,7 +884,7 @@ export async function runGeminiCli(
 
   const command = args.shift();
   const wantsJsonEarly = args.includes('--json');
-  const knownCommands = new Set(['ask', 'search', 'image', 'music', 'video', 'youtube', 'quota', 'models', 'login', 'status', 'logout']);
+  const knownCommands = new Set(['ask', 'search', 'image', 'music', 'video', 'youtube', 'quota', 'history', 'check-update', 'models', 'login', 'status', 'logout']);
   if (!knownCommands.has(command)) {
     emitCliError(
       stderr,
@@ -862,6 +907,17 @@ export async function runGeminiCli(
     return 0;
   }
 
+  if (command === 'check-update') {
+    if (parsed.positionals.length) {
+      emitCliError(stderr, usageError('Usage: gemini-app check-update [--json]'), { json: parsed.json });
+      return 2;
+    }
+    const info = await checkUpdates({ manual: true });
+    const line = info.available == null ? 'Could not check npm.' :
+      'Installed: ' + info.current + ' | Latest: ' + info.latest + (info.available ? ' | npm install -g gemini-app-cli@latest' : '');
+    stdout.write((parsed.json ? JSON.stringify(info) : line) + '\n');
+    return info.available == null ? 1 : 0;
+  }
   const controller = new AbortController();
   const onExternalAbort = () => controller.abort(externalSignal?.reason ?? new Error('Aborted'));
   if (externalSignal?.aborted) onExternalAbort();
@@ -869,8 +925,18 @@ export async function runGeminiCli(
 
   let handlers = null;
   let lastStreamedChar = '';
+  let auth = null;
+  // Best-effort read-only check after login: warn on stderr only if History is explicitly OFF.
+  const warnIfHistoryOff = async () => {
+    try {
+      const accessToken = await resolveCliAccessToken(auth, controller.signal);
+      const enabled = await historyFetch(accessToken, { signal: controller.signal, timeoutMs: HISTORY_CHECK_HINT_TIMEOUT_MS });
+      if (enabled !== false || controller.signal.aborted) return;
+      stderr?.write?.(`${GEMINI_CLI_HISTORY_OFF_WARNING}\n`);
+    } catch {}
+  };
   try {
-    const auth = authManager ?? createCliAuthManager({ env });
+    auth = authManager ?? createCliAuthManager({ env });
     handlers =
       toolHandlers ??
       createMcpToolHandlers({
@@ -896,7 +962,7 @@ export async function runGeminiCli(
         for (const m of list) {
           const ctx = m.contextWindow ? `${Math.round(m.contextWindow / 1000)}k` : '-';
           const tag = m.default ? ' (default)' : '';
-          const think = m.thinking ? 'thinking' : 'dynamic';
+          const think = m.thinking ? 'thinking' : fixedThinkingLevelFor(m.id) !== null ? `fixed level ${fixedThinkingLevelFor(m.id)}` : 'dynamic';
           stdout.write(`${m.id.padEnd(20)} ${ctx.padStart(5)} ctx  ${think}${tag}\n`);
         }
       }
@@ -915,6 +981,7 @@ export async function runGeminiCli(
       const tierLabel = SUBSCRIPTION_LABELS[result.subscriptionTier] || result.subscriptionTier || 'Unknown';
       const who = result.accountEmail ? ` as ${result.accountEmail}` : '';
       stdout.write(`Signed in to Google Gemini${who} (tier: ${tierLabel}). Credentials saved to ${result.authPath}\n`);
+      await warnIfHistoryOff();
       return 0;
     }
 
@@ -958,6 +1025,41 @@ export async function runGeminiCli(
       return 0;
     }
 
+    if (command === 'history') {
+      if (parsed.positionals.length > 1) {
+        throw usageError('`history` accepts at most one action: status');
+      }
+      const action = (parsed.positionals[0] || 'status').trim().toLowerCase();
+      if (action !== 'status') {
+        throw usageError(`Unsupported history action "${parsed.positionals[0]}". Usage: gemini-app history [status] (read-only; manage at https://myactivity.google.com/product/gemini)`);
+      }
+      if (parsed.timeoutMs !== undefined && parsed.timeoutMs > MAX_HISTORY_TIMEOUT_MS) {
+        throw usageError(
+          `Option --timeout for \`history\` supports at most ${MAX_HISTORY_TIMEOUT_MS / 1000} seconds (bounded account RPC)`,
+        );
+      }
+      const rpcTimeoutMs = parsed.timeoutMs ?? HISTORY_RPC_TIMEOUT_MS;
+      const accessToken = await resolveCliAccessToken(auth, controller.signal);
+      let value;
+      try {
+        value = await historyFetch(accessToken, { signal: controller.signal, timeoutMs: rpcTimeoutMs });
+      } catch (err) {
+        const code = historyErrorCode(err, 'HISTORY_CHECK_FAILED');
+        throw Object.assign(new Error(`Gemini History could not be read (${code}).`), { code });
+      }
+      const enabled = typeof value === 'boolean' ? value : null;
+      if (parsed.json) {
+        stdout.write(
+          JSON.stringify({ ok: true, history: geminiHistoryLabel(enabled).toLowerCase(), enabled }, null, 2) + '\n',
+        );
+      } else if (enabled === false) {
+        stdout.write(`Gemini History: OFF (explicit models and YouTube require History ON; manage at https://myactivity.google.com/product/gemini)\n`);
+      } else {
+        stdout.write(`Gemini History: ${geminiHistoryLabel(enabled)}\n`);
+      }
+      return 0;
+    }
+
     if (command === 'ask') {
       const positionalPrompt = parsed.positionals.join(' ').trim();
       const pipedText = (await readPipedStdin(stdin, MAX_STDIN_ASK_BYTES, { signal: controller.signal })).trim();
@@ -997,7 +1099,7 @@ export async function runGeminiCli(
           (parsed.images.length && typeof handlers.loadLocalOrInlineImagePartsAsync === 'function') ||
           (parsed.documents.length && typeof handlers.loadLocalOrInlineDocumentPartsAsync === 'function');
         if (hasAsyncLoaders) {
-          normalizeAskGeminiArgs(askArgs, { allowedModels, loadImages: () => [], loadDocuments: () => [] });
+          normalizeAskGeminiArgs(askArgs, { allowedModels, loadImages: () => [], loadDocuments: () => [], deferThinking: true });
           imageCache = typeof handlers.createImageCache === 'function' ? handlers.createImageCache() : undefined;
           const byteBudget = typeof handlers.createAttachmentByteBudget === 'function' ? handlers.createAttachmentByteBudget() : undefined;
           const preloadedImages = parsed.images.length
@@ -1010,10 +1112,12 @@ export async function runGeminiCli(
             allowedModels,
             loadImages: () => preloadedImages,
             loadDocuments: () => preloadedDocuments,
+            deferThinking: true,
           });
         } else {
           normalizedAsk = normalizeAskGeminiArgs(askArgs, {
             allowedModels,
+            deferThinking: true,
             ...(typeof handlers.loadLocalOrInlineImageParts === 'function'
               ? { loadImages: handlers.loadLocalOrInlineImageParts }
               : {}),
@@ -1071,7 +1175,6 @@ export async function runGeminiCli(
           },
         );
       }
-
       if (result.incomplete) {
         const msg = `Response incomplete${result.incompleteReason ? ` (${result.incompleteReason})` : ''}`;
         if (parsed.json) {

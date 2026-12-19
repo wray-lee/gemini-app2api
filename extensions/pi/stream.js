@@ -9,8 +9,9 @@ import {
   PLUGIN_PRE_OUTPUT_CONTINUATION_FALLBACK_CODES,
   createContinuationTurn,
   parseOptInBooleanEnv,
+  parseOptOutBooleanEnv,
 } from '../../src/gateway/continuation-turn.mjs';
-import { CANONICAL_PROMPT_CHARS, normalizeChatRequest } from '../../src/openai-contract.mjs';
+import { CANONICAL_PROMPT_CHARS, FREE_TIER_MODELS, normalizeChatRequest } from '../../src/openai-contract.mjs';
 import { buildChatPayload as defaultBuildChatPayload } from './transcript.js';
 import { estimateUsage as defaultEstimateUsage, measurePromptImagePayload } from '../../src/openai-usage.mjs';
 import { extractSafeUpstreamMessage } from '../../src/gateway/native-evidence.mjs';
@@ -50,7 +51,7 @@ function formatFriendlyError(error, isAborted, modelId) {
     error?.code === 'NATIVE_QUOTA_EXHAUSTED' ||
     error?.code === 'NATIVE_QUOTA_INSUFFICIENT'
   ) {
-    return 'Google Gemini quota exhausted for this account. Please wait for your usage window to reset or try gemini-hydrogen.';
+    return 'Google Gemini quota exhausted for this account. Please wait for your usage window to reset or try gemini-helium.';
   }
   if (
     error?.status === 413 ||
@@ -77,12 +78,15 @@ function formatFriendlyError(error, isAborted, modelId) {
       return `Google Gemini Terms of Service not accepted [NATIVE_PRECONDITION_REQUIRED]: ${upstreamMessage} — Accept Terms of Service at https://gemini.google.com or run /login gemini-app again.`;
     }
     if (/requires_advanced|mismatched_bard_mode|invalid_bard_mode/i.test(upstreamMessage)) {
-      return `Selected model (${modelId || 'requested mode'}) requires a paid Google AI subscription [NATIVE_PRECONDITION_REQUIRED]: ${upstreamMessage} — Switch to gemini-auto (or run /login gemini-app to refresh available models).`;
+      return `Selected model (${modelId || 'requested mode'}) requires a paid Google AI subscription [NATIVE_PRECONDITION_REQUIRED]: ${upstreamMessage} — Switch to ${FREE_TIER_MODELS.join(' or ')} (or run /login gemini-app to refresh available models).`;
     }
-    return `Native response failed verification: [NATIVE_PRECONDITION_REQUIRED]${upstreamMessage ? ` — ${upstreamMessage}` : ''}. Free Gemini accounts only support gemini-auto (switch to gemini-auto or run /login gemini-app; if new to Gemini, ensure Terms of Service are accepted at https://gemini.google.com).`;
+    return `Native response failed verification: [NATIVE_PRECONDITION_REQUIRED]${upstreamMessage ? ` — ${upstreamMessage}` : ''}. Free Gemini accounts only support ${FREE_TIER_MODELS.join(' and ')} (switch to ${FREE_TIER_MODELS[0]} or run /login gemini-app; if new to Gemini, ensure Terms of Service are accepted at https://gemini.google.com).`;
   }
   if (code === 'MODEL_DOWNGRADE_REJECTED') {
-    return `Requested model (${modelId || 'selected model'}) was downgraded or is unavailable for this account [MODEL_DOWNGRADE_REJECTED]. Try gemini-hydrogen, or switch to gemini-auto on Free accounts.`;
+    const alt = modelId && modelId !== 'gemini-helium' && modelId !== 'gemini-helium-low'
+      ? 'try gemini-helium, or '
+      : '';
+    return `Requested model (${modelId || 'selected model'}) was downgraded or is unavailable for this account [MODEL_DOWNGRADE_REJECTED]. Ensure Gemini History is enabled at https://myactivity.google.com/product/gemini (Google forces Auto when History is off), ${alt}switch to gemini-auto (works with History off and on Free accounts).`;
   }
   const param = typeof error?.param === 'string' && error.param.length > 0 ? ` (param: ${error.param})` : '';
   const message = typeof error?.message === 'string' && error.message.length > 0 ? error.message : '';
@@ -209,7 +213,7 @@ export function resolvePiStreamThoughts(env = process.env) {
 }
 
 export function resolvePiPrefixCache(env = process.env) {
-  return parseOptInBooleanEnv(env?.GEMINI_PI_PREFIX_CACHE);
+  return parseOptOutBooleanEnv(env?.GEMINI_PI_PREFIX_CACHE);
 }
 
 export function defaultCreateAssistantMessageEventStream() {
@@ -509,17 +513,23 @@ export function createGeminiStreamHandler({
                 resolved && typeof resolved === 'object' && typeof resolved.isCurrent === 'function'
                   ? resolved.isCurrent
                   : null;
-              const accountId =
+              const derivedId =
                 explicitId ||
-                (typeof resolveCredentialIdentity === 'function' ? resolveCredentialIdentity(token) : null) ||
+                (typeof resolveCredentialIdentity === 'function' ? resolveCredentialIdentity(token) : null);
+              const tokenScopedIdentity =
+                Boolean(resolved && typeof resolved === 'object' && resolved.tokenScopedIdentity === true) || !derivedId;
+              const accountId =
+                derivedId ||
                 (requestPrefixCacheEnabled ? hmacTokenIdentity(token) : 'pi-session');
-              return { token, accountId, isCurrent };
+              return { token, accountId, isCurrent, tokenScopedIdentity };
             }
             const token = options.apiKey;
+            const derivedId =
+              typeof resolveCredentialIdentity === 'function' ? resolveCredentialIdentity(token) : null;
             const accountId =
-              (typeof resolveCredentialIdentity === 'function' ? resolveCredentialIdentity(token) : null) ||
+              derivedId ||
               (requestPrefixCacheEnabled ? hmacTokenIdentity(token) : 'pi-session');
-            return { token, accountId, isCurrent: null };
+            return { token, accountId, isCurrent: null, tokenScopedIdentity: !derivedId };
           })();
           rawPromise.catch(() => {});
 
@@ -606,6 +616,33 @@ export function createGeminiStreamHandler({
         let recoveryReason;
         let cleanTurnResult = null;
         let salvaged = false;
+        let pinnedIsCurrent = null;
+        let pinnedStableAccountId = null;
+
+        const assertPinnedIdentityBeforeResolve = () => {
+          if (pinnedIsCurrent && !pinnedIsCurrent()) {
+            throw Object.assign(
+              new Error('Credential identity changed before request retry.'),
+              { code: 'OAUTH_ACCOUNT_CHANGED', status: 401 },
+            );
+          }
+        };
+
+        const bindOrVerifyPinnedIdentity = (snap) => {
+          assertPinnedIdentityBeforeResolve();
+          if (pinnedStableAccountId && !snap.tokenScopedIdentity && snap.accountId !== pinnedStableAccountId) {
+            throw Object.assign(
+              new Error('Credential identity changed before request retry.'),
+              { code: 'OAUTH_ACCOUNT_CHANGED', status: 401 },
+            );
+          }
+          if (!pinnedIsCurrent && snap.isCurrent) {
+            pinnedIsCurrent = snap.isCurrent;
+          }
+          if (!pinnedStableAccountId && !snap.tokenScopedIdentity && snap.accountId) {
+            pinnedStableAccountId = snap.accountId;
+          }
+        };
 
         while (true) {
           try {
@@ -693,7 +730,9 @@ export function createGeminiStreamHandler({
             if (requestPrefixCacheEnabled && canonical) {
               // Resolve ONE bounded credential snapshot per physical dispatch (with OpenClaw assertCurrent)
               // and bind both lease selection and wire dispatch to that exact snapshot (no TOCTOU).
+              assertPinnedIdentityBeforeResolve();
               const snapshot = await resolveBoundedCredentialSnapshot();
+              bindOrVerifyPinnedIdentity(snapshot);
               activeSnapshotIsCurrent = snapshot.isCurrent;
               if (!continuationTurn) {
                 continuationTurn = createContinuationTurn({
@@ -723,7 +762,9 @@ export function createGeminiStreamHandler({
                   onFallback: async ({ accountId: prevAccountId }) => {
                     // Re-resolve fresh credentials before fallback replay and fail closed
                     // if the credential identity changed so prompts never replay across accounts.
+                    assertPinnedIdentityBeforeResolve();
                     const fallbackSnap = await resolveBoundedCredentialSnapshot();
+                    bindOrVerifyPinnedIdentity(fallbackSnap);
                     if (fallbackSnap.accountId !== prevAccountId) {
                       throw Object.assign(
                         new Error('Credential identity changed before continuation fallback.'),
@@ -762,16 +803,25 @@ export function createGeminiStreamHandler({
                 currentDispatchToken = null;
               }
             } else {
-              turnResult = await provider.runTurn('pi-session', body, onDelta, {
-                incrementalOutput: true,
-                includeThoughts,
-                deferToolCalls: true,
-                signal: options?.signal,
-                recoveryCode,
-                recoveryReason,
-                getOutputCommitState,
-                ...(imageCache?.size ? { imageCache } : {}),
-              });
+              assertPinnedIdentityBeforeResolve();
+              const snapshot = await resolveBoundedCredentialSnapshot();
+              bindOrVerifyPinnedIdentity(snapshot);
+              activeSnapshotIsCurrent = snapshot.isCurrent;
+              currentDispatchToken = typeof snapshot.token === 'string' && snapshot.token ? snapshot.token : null;
+              try {
+                turnResult = await provider.runTurn(snapshot.accountId || 'pi-session', body, onDelta, {
+                  incrementalOutput: true,
+                  includeThoughts,
+                  deferToolCalls: true,
+                  signal: options?.signal,
+                  recoveryCode,
+                  recoveryReason,
+                  getOutputCommitState,
+                  ...(imageCache?.size ? { imageCache } : {}),
+                });
+              } finally {
+                currentDispatchToken = null;
+              }
             }
             if (turnResult?.thinkingLevel !== undefined && turnResult.thinkingLevel !== null) {
               observedThinking = turnResult.thinkingLevel;
@@ -824,6 +874,7 @@ export function createGeminiStreamHandler({
 
         const useCanonicalPromptChars =
           continuationTurn?.active &&
+          continuationTurn.status !== 'bypass' &&
           Number.isFinite(canonical?.[CANONICAL_PROMPT_CHARS]) &&
           canonical[CANONICAL_PROMPT_CHARS] > 0;
         const effectivePromptChars = useCanonicalPromptChars

@@ -13,6 +13,8 @@ import { measurePromptImagePayload, estimateUsage } from '../../src/openai-usage
 import {
   CANONICAL_PROMPT_CHARS,
   REASONING_EFFORT_LEVELS,
+  freeTierEffectiveModel,
+  ignoresThinkingInput,
   normalizeChatRequest,
   toChatAnnotations,
 } from '../../src/openai-contract.mjs';
@@ -63,9 +65,11 @@ function jsonErrorResponse(error) {
   const upstreamMessage = extractSafeUpstreamMessage(error, { singleLine: true });
   const message = code === 'NATIVE_PRECONDITION_REQUIRED'
     ? `[${code}] Google rejected this request as a precondition failure${upstreamMessage ? ` (upstream: ${upstreamMessage})` : ''}. Try gemini-app/gemini-auto to check whether an explicit model mode is restricted, or if native Gemini Terms of Service have not been accepted, run /connect again (with GEMINI_OPENCODE_ACCEPT_TERMS unset or 1) or accept terms in the official Gemini mobile app.`
-    : upstreamMessage
-      ? `${code} (upstream: ${upstreamMessage})`
-      : error?.message || code;
+    : code === 'MODEL_DOWNGRADE_REJECTED'
+      ? `[${code}] Google downgraded the requested model to Auto${upstreamMessage ? ` (upstream: ${upstreamMessage})` : ''}. Ensure Gemini History is enabled at https://myactivity.google.com/product/gemini (Google forces Auto when History is off), check account plan eligibility, or switch to gemini-app/gemini-auto.`
+      : upstreamMessage
+        ? `${code} (upstream: ${upstreamMessage})`
+        : error?.message || code;
   const headers = { 'content-type': 'application/json' };
   if (status === 413 || NON_RETRYABLE_ERROR_CODES.has(code)) {
     headers['x-should-retry'] = 'false';
@@ -216,7 +220,7 @@ export function createOpenCodeFetch({
   sseHighWaterBytes = DEFAULT_SSE_HIGH_WATER_BYTES,
   sseMaxBufferedBytes = DEFAULT_SSE_MAX_BUFFERED_BYTES,
   streamThoughts = false,
-  prefixCache = false,
+  prefixCache = true,
   continuationCache: providedContinuationCache = null,
 } = {}) {
   if (typeof resolveAccessToken !== 'function') {
@@ -244,6 +248,7 @@ export function createOpenCodeFetch({
   async function runWithRetry({
     rawBody,
     requestedModel,
+    magpieEffort = '',
     signal,
     onDelta,
     getOutputCommitState,
@@ -337,7 +342,8 @@ export function createOpenCodeFetch({
           status,
         });
       }
-      const effectiveModel = currentTier === 'free' ? 'gemini-auto' : requestedModel;
+      // Free accounts may select only the free-tier models; anything else resolves to Auto.
+      const effectiveModel = currentTier === 'free' ? freeTierEffectiveModel(requestedModel) : requestedModel;
       const isAuto = effectiveModel === 'gemini-auto';
       return { currentToken, currentTier, currentEpoch, effectiveModel, isAuto };
     };
@@ -350,10 +356,16 @@ export function createOpenCodeFetch({
 
         // Compute effective model & gemini-auto AFTER resolving the active account's token and tier.
         const payload = { ...rawBody, model: effectiveModel };
-        if (isAuto) {
+        // Models without a caller-facing thinking control ignore caller thinking hints entirely:
+        // skip effort normalization/validation (conflicting or unknown values are ignored, not rejected)
+        // and strip every thinking field before canonicalization.
+        if (ignoresThinkingInput(effectiveModel, { nativeTool: Boolean(payload.native_search || payload.native_youtube) })) {
           delete payload.thinking_level;
           delete payload.reasoning_effort;
+          delete payload.reasoningEffort;
           delete payload.reasoning;
+        } else {
+          applyReasoningEffortInput(payload, magpieEffort);
         }
         onModelResolved?.(effectiveModel);
 
@@ -507,9 +519,9 @@ export function createOpenCodeFetch({
 
     const callerSignal = getRequestSignal(input, init);
     let rawBody;
+    const magpieEffort = getRequestHeader(input, init, 'x-magpie-effort');
     try {
       rawBody = await readRequestJson(input, init);
-      applyReasoningEffortInput(rawBody, getRequestHeader(input, init, 'x-magpie-effort'));
       normalizeMediaParts(rawBody);
     } catch (err) {
       return jsonErrorResponse(Object.assign(err, {
@@ -527,6 +539,15 @@ export function createOpenCodeFetch({
     const { imageCount } = measurePromptImagePayload(rawBody || {});
     const created = Math.floor(Date.now() / 1000);
     const completionId = `chatcmpl-${crypto.randomBytes(12).toString('hex')}`;
+
+    const resolveEffectivePromptChars = (turn, canonicalChars) => (
+      turn?.active &&
+      turn.status !== 'bypass' &&
+      Number.isFinite(canonicalChars) &&
+      canonicalChars > 0
+        ? canonicalChars
+        : promptChars
+    );
 
     if (!stream) {
       let activeTurn = null;
@@ -548,6 +569,7 @@ export function createOpenCodeFetch({
         const { result, continuationTurn, canonicalPromptChars } = await runWithRetry({
           rawBody,
           requestedModel,
+          magpieEffort,
           signal: jsonAbort.signal,
           onDelta: () => {},
           getOutputCommitState: () => ({ publishedBytes: 0, toolCallCount: 0, streamCommitted: false }),
@@ -561,10 +583,7 @@ export function createOpenCodeFetch({
             (result.calls?.length ? JSON.stringify(result.calls) : ''),
           'utf8',
         );
-        const effectivePromptChars =
-          continuationTurn?.active && Number.isFinite(canonicalPromptChars) && canonicalPromptChars > 0
-            ? canonicalPromptChars
-            : promptChars;
+        const effectivePromptChars = resolveEffectivePromptChars(continuationTurn, canonicalPromptChars);
         const usage = estimateUsage({
           promptChars: effectivePromptChars,
           imageCount,
@@ -859,14 +878,13 @@ export function createOpenCodeFetch({
         const { result, continuationTurn, canonicalPromptChars } = await runWithRetry({
           rawBody,
           requestedModel,
+          magpieEffort,
           signal: streamAbort.signal,
           getOutputCommitState: () => ({ publishedBytes, toolCallCount, streamCommitted: sentRole }),
           onModelResolved: (m) => { effectiveModel = m; },
           onContinuationTurn: (t, canonicalChars) => {
             activeStreamContinuationTurn = t;
-            if (t?.active && Number.isFinite(canonicalChars) && canonicalChars > 0) {
-              effectiveStreamPromptChars = canonicalChars;
-            }
+            effectiveStreamPromptChars = resolveEffectivePromptChars(t, canonicalChars);
           },
           onDelta: async (ev) => {
             if (!ev || typeof ev !== 'object') return;
@@ -899,9 +917,7 @@ export function createOpenCodeFetch({
           },
         });
         activeStreamContinuationTurn = continuationTurn;
-        if (continuationTurn?.active && Number.isFinite(canonicalPromptChars) && canonicalPromptChars > 0) {
-          effectiveStreamPromptChars = canonicalPromptChars;
-        }
+        effectiveStreamPromptChars = resolveEffectivePromptChars(continuationTurn, canonicalPromptChars);
 
         ensureRoleSent();
         const finishReason = toolCallCount > 0 || result.calls?.length ? 'tool_calls' : 'stop';

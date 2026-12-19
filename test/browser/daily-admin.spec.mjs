@@ -217,7 +217,7 @@ test('due automatic lookup waits for typing and dialogs, then resumes without lo
     await page.locator('[data-route="settings"]').click();
     await expect(page.locator('#advanced')).not.toHaveAttribute('open');
     await page.locator('#advanced > summary').click();
-    await expect(page.locator('#advanced [data-route]')).toHaveCount(5);
+    await expect(page.locator('#advanced [data-route]')).toHaveCount(6);
     await page.locator('#advanced [data-route="requests"]').click();
     await expect(page.locator('[data-page="requests"]')).toBeVisible();
   } finally { await f.close(); }

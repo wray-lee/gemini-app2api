@@ -86,7 +86,7 @@ test('soft-error recovery requires clean terminal requested-model evidence and e
     { outputFailureReason: 'unknown' }, { outputFailureSource: 'native_status' }, { outputToolCalls: 1 }, { phase: 'read' }]) {
     assert.equal(automaticRecoveryKind(error(extra), 'gemini-argon'), null, JSON.stringify(extra));
   }
-  assert.equal(automaticRecoveryKind(error(), 'gemini-hydrogen'), null);
+  assert.equal(automaticRecoveryKind(error(), 'gemini-helium'), null);
 });
 
 test('reset, downgrade, refusal and incomplete evidence take precedence over a failure-looking answer', async () => {
@@ -168,12 +168,12 @@ test('successful native verification retains bounded diagnostics without treatin
   for (const field of ['nativeCompletenessState','outputFailureReason','outputFailureSource','outputToolCalls']) assert.equal(Object.hasOwn(bad,field), false);
 });
 
-test('gemini-hydrogen recovers from the observed try-again soft-error across JSON and SSE without leaking boilerplate', async () => {
+test('gemini-helium recovers from the observed try-again soft-error across JSON and SSE without leaking boilerplate', async () => {
   for (const route of ['chat/completions', 'responses']) for (const stream of [false, true]) {
     const f = await fixture({ turns: [hydrogenPhrase, toolBlock], allowFailover: false, allowAutomaticRecovery: true });
     try {
-      const body = route === 'responses' ? { model: 'gemini-hydrogen', input: request.messages[0].content, tools: responseTools, stream }
-        : { ...request, model: 'gemini-hydrogen', stream };
+      const body = route === 'responses' ? { model: 'gemini-helium', input: request.messages[0].content, tools: responseTools, stream }
+        : { ...request, model: 'gemini-helium', stream };
       const r = await f.api('/v1/'+route, { method: 'POST', body, headers: { 'X-Session-ID': 'soft-error-hydrogen' } });
       assert.equal(r.status, 200);
       if (!stream) {
@@ -200,8 +200,8 @@ test('committed SSE output is never replayed or spliced with a second answer on 
   for (const route of ['chat/completions', 'responses']) {
     const f = await fixture({ turns: [paddedSoftError, 'SECOND_TURN_MUST_NOT_SPLICE'], allowFailover: true, allowAutomaticRecovery: true });
     try {
-      const body = route === 'responses' ? { model: 'gemini-hydrogen', input: 'Continue.', stream: true }
-        : { model: 'gemini-hydrogen', messages: [{ role: 'user', content: 'Continue.' }], stream: true };
+      const body = route === 'responses' ? { model: 'gemini-helium', input: 'Continue.', stream: true }
+        : { model: 'gemini-helium', messages: [{ role: 'user', content: 'Continue.' }], stream: true };
       const r = await f.api('/v1/'+route, { method: 'POST', body });
       assert.equal(r.status, 200);
       const text = await r.text();
@@ -238,8 +238,8 @@ test('committed SSE output is never replayed or spliced with a second answer on 
           cancel() {},
         };
       };
-      const body = route === 'responses' ? { model: 'gemini-hydrogen', input: 'Continue.', stream: true }
-        : { model: 'gemini-hydrogen', messages: [{ role: 'user', content: 'Continue.' }], stream: true };
+      const body = route === 'responses' ? { model: 'gemini-helium', input: 'Continue.', stream: true }
+        : { model: 'gemini-helium', messages: [{ role: 'user', content: 'Continue.' }], stream: true };
       const r = await f.api('/v1/'+route, { method: 'POST', body });
       assert.equal(r.status, 200);
       const text = await r.text();

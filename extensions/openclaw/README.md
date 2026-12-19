@@ -41,9 +41,19 @@ Once authenticated, select any `gemini-app/*` model in OpenClaw:
 |---|---:|---|
 | `gemini-app/gemini-neon` | `256,000` | High-capability Gemini 4 Neon (`PRO`, Google AI Pro / Ultra; thinking supported; `gemini-argon` aliases here; omitted at login on Free and Plus) |
 | `gemini-app/gemini-carbon` | `256,000` | Gemini 4 Carbon (eligible Google AI Pro / Ultra accounts; left out of the model list written at login for Free and Plus accounts, while the static catalog in `openclaw.plugin.json` and the dynamic catalog still list it) |
-| `gemini-app/gemini-hydrogen` | `256,000` | Fast Gemini 4 Hydrogen (`FAST`, ~2× faster and lower quota usage) |
+| `gemini-app/gemini-helium` | `256,000` | Fast Gemini 4 Helium (`FAST`, ~2× faster and lower quota usage) |
+| `gemini-app/gemini-helium-low` | `128,000` | Same FAST request pinned to thinking level `1` (no thinking control, caller hints ignored); selectable on Free-tier accounts, which also keep `gemini-auto` as the default |
 | `gemini-app/gemini-flash-lite` | `128,000` | Lightweight model for quick tasks |
-| `gemini-app/gemini-auto` | `128,000` | Dynamic routing (automatically selected for Free-tier Google accounts) |
+| `gemini-app/gemini-auto` | `128,000` | Dynamic routing (default for Free-tier Google accounts, which may also select `gemini-helium-low`) |
+
+## Privacy & Gemini History
+
+**Where your chats go:** explicit models (`gemini-app/gemini-neon`, `gemini-app/gemini-carbon`, `gemini-app/gemini-helium`, `gemini-app/gemini-helium-low`) require **Gemini History ON** and run as ordinary Google Gemini chats, so prompts, source code, file contents, and tool results may be saved in the selected Google account's **Gemini History**. Only `gemini-app/gemini-auto` and mode-6 (`gemini-app/gemini-flash-lite`) requests use temporary chat, and temporary chat is not a guarantee of zero retention.
+
+- **Use a dedicated Google account** for coding agents.
+- **Keep Gemini History ON for explicit models:** turning Gemini History off at <https://myactivity.google.com/product/gemini> causes Google to force Auto model selection, so explicit models fail until History is turned back on.
+- **Where the notice appears:** the full notice is included in the sign-in notes and in the `gemini-app` auth hint (`openclaw models auth login --provider gemini-app` / auth wizard). For an already signed-in account on first use after upgrading, the notice is logged once per host process **only** when the host exposes `api.logger` (`warn`/`info`); no host log channel means no log line is written (stdout and stream output are never touched, and the login notes already display the full notice, so it is never repeated right after sign-in). This plugin deliberately registers only its existing `/gemini-quota` host command — the privacy notice is not an extra command and is not exposed to the model as a tool.
+- **No History management from this plugin:** the plugin never changes your Google account or History settings and never exposes a History tool the model can call. Manage History yourself at Google Activity.
 
 ## Features
 
@@ -51,12 +61,16 @@ Once authenticated, select any `gemini-app/*` model in OpenClaw:
 - **Built-in Proxy Support**: Honors standard `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, and `NO_PROXY` environment variables via zero-dependency HTTP `CONNECT` tunneling.
 - **Full Tool Calling & Multimodal Images**: Up to 256 caller tool declarations (512 KiB / 16,384 nodes), strict schema validation, hallucinated tool-result suppression, and parallel HTTP/2 multimodal image uploads (static PNG/JPEG/WebP and native pass-through GIF up to 20 MiB per image with per-account in-memory Blob-ID caching; animated GIFs rely on upstream first-frame handling).
 - **Live Quota Integration**: Integrates with OpenClaw's `/usage` quota snapshot (`GetUsageInfo` + subscription tier detection) and exposes `/gemini-quota`.
-- **Opt-in Prefix Caching (`temporaryChat: true`)**: Disabled by default. Enable via plugin config `{ "prefixCache": true }` or `GEMINI_OPENCLAW_PREFIX_CACHE=1` to reuse ephemeral in-memory Robin continuation handles across exact-matching multi-turn text and tool-loop prefixes (prompt-payload savings only; no guaranteed proportional drop in weekly quota; zero Gemini history saved). Strictly scoped to each verified `requestAuth` credential snapshot with automatic pre-output fallback and accurate `input`/`cacheRead`/`totalTokens` accounting.
+- **Prefix Caching (On by Default)**: Enabled by default; opt out via plugin config `{ "prefixCache": false }` or `GEMINI_OPENCLAW_PREFIX_CACHE=0`. Reuses in-memory Robin continuation handles across exact-matching multi-turn text and tool-loop prefixes so sessions send only the new delta and avoid creating a new Gemini history chat on every turn (prompt-payload savings only; no guaranteed proportional drop in weekly quota; the cache stores no retrievable responses, but explicit `gemini-neon`/`gemini-carbon`/`gemini-helium`/`gemini-helium-low` turns are persisted in the Google account's Gemini history — only Auto-equivalent requests use `temporaryChat: true`). Strictly scoped to each verified `requestAuth` credential snapshot with automatic pre-output fallback and accurate `input`/`cacheRead`/`totalTokens` accounting.
 - **Zero Runtime Dependencies**: Pure Node.js `>=22` ESM.
+
+## Update notices
+
+Set `GEMINI_APP_CHECK_UPDATES=1` to check the public npm registry at plugin registration when a host logger is available. Disabled by default. At most one check per running process per day. Use the host plugin manager to install updates.
 
 ## Optional Configuration & Environment Variables
 
-- Plugin config `prefixCache` (`boolean`, default `false`) or `GEMINI_OPENCLAW_PREFIX_CACHE=1`: Opt in to stateless in-memory Robin prefix caching.
+- Plugin config `prefixCache` (`boolean`, default `true`) or `GEMINI_OPENCLAW_PREFIX_CACHE=0`: Toggle stateless in-memory Robin prefix caching (on by default).
 - `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`: Route outbound Google OAuth and HTTP/2 calls through an HTTP(S) proxy.
 - `GEMINI_OAUTH_CLIENT_ID` / `GEMINI_OAUTH_CLIENT_SECRET`: Optional custom OAuth client override.
 

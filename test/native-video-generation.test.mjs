@@ -209,7 +209,7 @@ test('Veo wire codec emits verified mobile MediaGenContext, Auto model ID, compa
       videoGeneration: true,
       videoAspectRatio: ratio,
       generateMessageTree: true,
-      temporaryChat: false,
+      temporaryChat: true,
       includePolicyFlags: true,
       smartModelSelection: true,
     }));
@@ -221,7 +221,7 @@ test('Veo wire codec emits verified mobile MediaGenContext, Auto model ID, compa
     assert.equal(readVarintPayload(findField(cg, 17).payload), 2);
     assert.equal(readVarintPayload(findField(cg, 18).payload), 1);
     assert.equal(readVarintPayload(findField(cg, 56).payload), 1);
-    assert.equal(findField(cg, 31), undefined, 'temporaryChat must be false for async Veo polling');
+    assert.equal(readVarintPayload(findField(cg, 31).payload), 1, 'temporaryChat must be true for Veo');
     const companion = parse(findField(cg, 35).payload);
     assert.deepEqual(readPackedVarints(findField(companion, 1).payload), [expectedCompanion]);
 
@@ -251,29 +251,32 @@ test('Veo wire codec emits verified mobile MediaGenContext, Auto model ID, compa
     modeCategory: 6,
     thinkingLevel: 1,
     smartModelSelection: true,
-    temporaryChat: false,
+    temporaryChat: true,
   });
   const req = parse(initialBuf);
   const initialMsg = parse(findField(req, 1000).payload);
   const initialCg = parse(findField(parse(findField(initialMsg, 1001).payload), 1).payload);
   assert.equal(findField(initialCg, 26), undefined);
+  assert.equal(readVarintPayload(findField(initialCg, 31).payload), 1);
   assert.equal(readVarintPayload(findField(initialCg, 47).payload), 6);
   assert.equal(readVarintPayload(findField(initialCg, 48).payload), 1);
   assert.equal(readVarintPayload(findField(initialCg, 56).payload), 1);
   assert.deepEqual(readPackedVarints(findField(parse(findField(initialCg, 35).payload), 1).payload), [17]);
 
-  // GetConversationTurn request serialization
+  // GetConversationTurn request serialization (temporaryChat field 8 = 1)
   const pollReq = parse(buildGetConversationTurnRequest({
     conversationId: 'c_123',
     requestId: 'r_456',
     responseId: 'rc_789',
     clientMetadata: { clientType: 21, videoGenerationCapabilities: true },
+    temporaryChat: true,
   }));
   assert.equal(findField(pollReq, 1).payload.toString('utf8'), 'c_123');
   assert.equal(findField(pollReq, 2).payload.toString('utf8'), 'r_456');
   assert.equal(findField(pollReq, 3).payload.toString('utf8'), 'rc_789');
   assert.equal(readVarintPayload(findField(parse(findField(pollReq, 4).payload), 1).payload), 1);
   assert.ok(findField(pollReq, 6));
+  assert.equal(readVarintPayload(findField(pollReq, 8).payload), 1);
 
   // Decoder: pending, available, error, malformed (with evidence), and GetConversationTurn
   const extractFields = (frame) => parse(findField(parse(findField(parse(frame), 1003).payload), 1).payload);
@@ -307,6 +310,17 @@ test('Veo wire codec emits verified mobile MediaGenContext, Auto model ID, compa
   assert.equal(pollDec.videos[0].url, VALID_VIDEO_URL);
   assert.equal(pollDec.videos[0].thumbnailUrl, VALID_THUMB_GG_URL);
   assert.equal(pollDec.attribution, 'Generated with Veo');
+});
+
+test('Veo polling uses saved-response status fields 5 and 6 and withholds links on foreign tools', () => {
+  const status = (n,id) => m(n,m(2,s(1,id)));
+  for(const n of [5,6]) {
+    const response = m(1,m(4,Buffer.concat([status(n,'gmail'),s(17,'private')])));
+    const parsed = decodeConversationTurnVideosDetailed(response);
+    assert.equal(parsed.unexpectedTool,true);assert.doesNotMatch(JSON.stringify(parsed),/private|gmail/);
+  }
+  const valid = m(1,m(4,Buffer.concat([status(5,'veo'),status(5,'veo'),status(6,'veo')])));
+  assert.equal(decodeConversationTurnVideosDetailed(valid).unexpectedTool,undefined);
 });
 
 test('Veo request normalization, strict URL allowlists, thumbnail /gg/ opt-in, container validation, and download error wrapping', async () => {
@@ -374,7 +388,7 @@ test('Veo request normalization, strict URL allowlists, thumbnail /gg/ opt-in, c
   );
 });
 
-test('runNativeVideoGeneration polls GetConversationTurn with transient retry + auth refresh, downloads MP4 + optional thumbnail, and ALWAYS deletes conversation', async () => {
+test('runNativeVideoGeneration polls GetConversationTurn with temporaryChat: true, transient retry + auth refresh, and downloads MP4 + optional thumbnail', async () => {
   const mp4 = makeValidMp4Bytes();
   const png = makeTinyPng();
   let processQueryCalls = 0;
@@ -400,7 +414,7 @@ test('runNativeVideoGeneration polls GetConversationTurn with transient retry + 
       assert.equal(tok, 'tok-1');
       assert.equal(opts.nativeToolMode, 'video_generation');
       assert.equal(opts.videoAspectRatio, '9:16');
-      assert.equal(opts.temporaryChat, false);
+      assert.equal(opts.temporaryChat, true);
       return {
         cancel() {},
         events: (async function* () {
@@ -453,7 +467,7 @@ test('runNativeVideoGeneration polls GetConversationTurn with transient retry + 
   assert.equal(result.videos[0].height, 720);
   assert.equal(result.videos[0].durationMs, 10033);
   assert.equal(result.videos[0].thumbnail.data.equals(png), true);
-  assert.deepEqual(deleteCalls, [{ tok: 'tok-2', convId: 'c_veo_123' }]);
+  assert.deepEqual(deleteCalls, [], 'temporaryChat Veo turns must not invoke DeleteConversation');
 
   // Download 401 refreshes token once without replaying ProcessQuery; optional thumbnail failure keeps primary MP4
   deleteCalls = [];
@@ -485,9 +499,9 @@ test('runNativeVideoGeneration polls GetConversationTurn with transient retry + 
   assert.equal(dlAttempts, 2);
   assert.equal(resNoThumb.videos[0].data.equals(mp4), true);
   assert.equal(resNoThumb.videos[0].thumbnail, undefined);
-  assert.deepEqual(deleteCalls, [{ tok: 'tok-b', convId: 'c_veo_123' }]);
+  assert.deepEqual(deleteCalls, []);
 
-  // Error mapping: OUT_OF_QUOTA (5) -> 429, UNSAFE_QUERY_FOR_VIDEO_GEN (2) -> 422, AND conversation is STILL cleaned up in finally
+  // Error mapping: OUT_OF_QUOTA (5) -> 429, UNSAFE_QUERY_FOR_VIDEO_GEN (2) -> 422
   for (const [errorType, expectedStatus, expectedCode] of [
     [5, 429, 'NATIVE_QUOTA_EXHAUSTED'],
     [2, 422, 'VIDEO_GENERATION_REJECTED'],
@@ -513,7 +527,7 @@ test('runNativeVideoGeneration polls GetConversationTurn with transient retry + 
       }),
       (err) => err.status === expectedStatus && err.code === expectedCode && err.generationCommitted === true,
     );
-    assert.equal(deleteCalls.length, 1, 'DeleteConversation must run in finally even when poll returns video_error');
+    assert.equal(deleteCalls.length, 0);
   }
 });
 
@@ -556,7 +570,7 @@ test('Gateway POST /v1/videos/generations, POST /mcp gemini_generate_video, and 
     openTurn: (_token, opts) => {
       openCount++;
       assert.equal(opts.nativeToolMode, 'video_generation');
-      assert.equal(opts.temporaryChat, false);
+      assert.equal(opts.temporaryChat, true);
       return {
         cancel() {},
         events: (async function* () {
@@ -611,7 +625,7 @@ test('Gateway POST /v1/videos/generations, POST /mcp gemini_generate_video, and 
   assert.equal(j1.data[0].duration_ms, 10033);
   assert.equal(Buffer.from(j1.data[0].b64_json, 'base64').equals(mp4), true);
   assert.equal(Buffer.from(j1.data[0].thumbnail_b64_json, 'base64').equals(png), true);
-  assert.equal(deletedConversations.length, 1);
+  assert.equal(deletedConversations.length, 0);
 
   // 2. Post-generation download failure stops failover (only 1 account tried) and emits X-Should-Retry: false
   openCount = 0;
@@ -837,9 +851,9 @@ test('Review P1 regressions: foreign tool isolation, early commit replay safety,
     }),
     (err) => err.code === 'NATIVE_VIDEO_UNEXPECTED_TOOL' && !String(err.publicMessage || '').includes('Private inbox'),
   );
-  assert.deepEqual(deletedForeign, ['c_foreign']);
+  assert.deepEqual(deletedForeign, []);
 
-  // P1-03a: Valid conversationId + requestId + video_pending alongside malformed model display STILL cleans up
+  // P1-03a: Valid conversationId + requestId + video_pending alongside malformed model display STILL polls & returns MP4
   const malformedDisplayModel = Buffer.concat([
     s(1, 'rc_mal'),
     // Field 2 (display) has corrupt truncated length-delimited payload
@@ -850,7 +864,6 @@ test('Review P1 regressions: foreign tool isolation, early commit replay safety,
     v(1, 1),
     m(1003, m(1, Buffer.concat([m(1, malformedDisplayModel), m(2, Buffer.concat([s(1, 'c_keep_cleanup'), s(2, 'r_keep')])), v(9, 1)]))),
   ]);
-  const deletedMalDisplay = [];
   const resMalDisplay = await runNativeVideoGeneration('tok-1', normalized, {
     pollIntervalMs: 1,
     openTurn: () => ({
@@ -865,14 +878,9 @@ test('Review P1 regressions: foreign tool isolation, early commit replay safety,
       return decodeConversationTurnVideosDetailed(makeGetConversationTurnPayload({ mode: 'available' }));
     },
     downloadVideo: async () => ({ data: mp4, mimeType: 'video/mp4', filename: 'video.mp4' }),
-    deleteConversation: async (_tok, cid) => {
-      deletedMalDisplay.push(cid);
-      return { ok: false, code: 'CLEANUP_REJECTED' };
-    },
   });
   assert.equal(resMalDisplay.videos[0].data.equals(mp4), true);
-  assert.equal(resMalDisplay.conversationCleanedUp, false, 'cleanup failure must be observable without discarding MP4');
-  assert.deepEqual(deletedMalDisplay, ['c_keep_cleanup']);
+  assert.equal(resMalDisplay.conversationCleanedUp, undefined);
 
   // P1-03b: Conflicting conversation IDs across frames fail closed and refuse speculative deletion
   const deletedConflict = [];
@@ -1007,7 +1015,7 @@ test('Review P1 regressions: foreign tool isolation, early commit replay safety,
   });
   assert.equal(rPaid.status, 200);
   const jPaid = await rPaid.json();
-  assert.equal(jPaid.conversation_cleaned_up, true);
+  assert.equal(jPaid.conversation_cleaned_up, undefined);
   assert.equal(openedTokens.includes('tok-acc-free'), false, 'Veo must exclude confirmed Free account');
   assert.equal(openedTokens[0], 'tok-acc-plus-1', 'Veo must prefer Plus before Pro to conserve Pro quota');
 
@@ -1040,9 +1048,13 @@ test('Review P2 regressions: bounded HTTP/2 pollNativeVideoTurn, post-deadline r
   // P2-01: Real localhost HTTP/2 server exercising pollNativeVideoTurn
   let serverMode = 'ok';
   const h2Server = http2.createServer();
+  let lastPollRequestBytes = null;
   h2Server.on('stream', (stream) => {
-    stream.on('data', () => {});
+    const reqChunks = [];
+    stream.on('data', (c) => reqChunks.push(c));
     stream.on('end', () => {
+      const fullReq = Buffer.concat(reqChunks);
+      if (fullReq.length >= 5) lastPollRequestBytes = fullReq.subarray(5);
       const validFrame = frameGrpcMessage(makeGetConversationTurnPayload({ mode: 'available' }));
       if (serverMode === 'ok') {
         stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
@@ -1072,6 +1084,7 @@ test('Review P2 regressions: bounded HTTP/2 pollNativeVideoTurn, post-deadline r
 
   const okPoll = await pollNativeVideoTurn('tok', pollIds, { origin: h2Origin, connect: connectPlain });
   assert.equal(okPoll.videos.length, 1);
+  assert.equal(readVarintPayload(findField(parse(lastPollRequestBytes), 8).payload), 1, 'pollNativeVideoTurn must send temporaryChat field 8 = 1');
 
   serverMode = 'two_frames';
   await assert.rejects(
@@ -1554,14 +1567,15 @@ test('Veo animated GIF generation: wire codec, field-21/field-38 decoding, downl
     (err) => err.code === 'UNSUPPORTED_VIDEO_FORMAT' && err.generationCommitted === true,
   );
 
-  // 4. End-to-end orchestrator: pending field-38 -> completed field-21 GIF -> 401 refresh retry -> cleanup
+  // 4. End-to-end orchestrator: pending field-38 -> completed field-21 GIF -> 401 refresh retry (temporaryChat: true)
   let dlCalls = 0;
-  let cleanedUp = false;
   let capturedVideoFormat = null;
+  let capturedTempChat = null;
   const gifRun = await runNativeVideoGeneration('tok-1', normGif, {
     pollIntervalMs: 0,
     openTurn: (_tok, opts) => {
       capturedVideoFormat = opts.videoFormat;
+      capturedTempChat = opts.temporaryChat;
       return {
         cancel() {},
         events: (async function* () {
@@ -1580,14 +1594,10 @@ test('Veo animated GIF generation: wire codec, field-21/field-38 decoding, downl
       assert.equal(token, 'tok-2');
       return { data: validGifBytes, mimeType: 'image/gif', width: 640, height: 360 };
     },
-    deleteConversation: async () => {
-      cleanedUp = true;
-      return { ok: true };
-    },
   });
   assert.equal(capturedVideoFormat, 'gif');
+  assert.equal(capturedTempChat, true);
   assert.equal(dlCalls, 2);
-  assert.equal(cleanedUp, true);
   assert.equal(gifRun.videos[0].format, 'gif');
   assert.equal(gifRun.videos[0].mimeType, 'image/gif');
   assert.equal(gifRun.videos[0].filename, 'animated_image.gif');

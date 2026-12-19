@@ -134,7 +134,7 @@ test("queueing ON: structural ineligibility fails immediately with 503 without w
   assert.ok(elapsed < 1000, `Expected immediate 503 without queueing, took ${elapsed}ms`);
 });
 
-test("queueing ON: cross-model non-HoL wakeup lets idle hydrogen account bypass blocked carbon waiter", async (t) => {
+test("queueing ON: cross-model non-HoL wakeup lets idle helium account bypass blocked carbon waiter", async (t) => {
   const f = await fixture({
     accountCount: 2,
     queueWaitMs: 5000,
@@ -142,7 +142,7 @@ test("queueing ON: cross-model non-HoL wakeup lets idle hydrogen account bypass 
   });
   t.after(f.close);
 
-  // acc-0: Ultra (Carbon + Neon + Hydrogen); acc-1: Plus (Hydrogen / Flash Lite only).
+  // acc-0: Ultra (Carbon + Neon + Helium); acc-1: Plus (Helium / Flash Lite only).
   f.store.data.accounts[0].subscription = {
     source: "official",
     provider: "google-robin",
@@ -196,9 +196,9 @@ test("queueing ON: cross-model non-HoL wakeup lets idle hydrogen account bypass 
   assert.equal(carbonGates.length, 2);
   assert.equal(f.app.overview().metrics.queued, 1);
 
-  // Now send a gemini-hydrogen request: must run IMMEDIATELY on idle acc-1 without waiting for Carbon!
+  // Now send a gemini-helium request: must run IMMEDIATELY on idle acc-1 without waiting for Carbon!
   const t0 = Date.now();
-  const hydrogenRes = await sendChat(f, { model: "gemini-hydrogen", messages: [{ role: "user", content: "hydrogen bypass" }] });
+  const hydrogenRes = await sendChat(f, { model: "gemini-helium", messages: [{ role: "user", content: "hydrogen bypass" }] });
   const hydrogenElapsed = Date.now() - t0;
   assert.equal(hydrogenRes.status, 200);
   assert.equal((await hydrogenRes.json()).choices[0].message.content, "Hydrogen fast");
@@ -462,7 +462,7 @@ test("reason-8 downgrade backoff ON: recovers on single account, paces queued re
     assert.equal(attempts, 1, `Reason ${reason} must not trigger same-account backoff`);
   }
 
-  // 4) Pacing prevents thundering herd on same (account, model) while allowing hydrogen through immediately!
+  // 4) Pacing prevents thundering herd on same (account, model) while allowing helium through immediately!
   const r1Gate = gateControl();
   const slot2Gate = gateControl();
   let neonCallTimestamps = [];
@@ -518,9 +518,9 @@ test("reason-8 downgrade backoff ON: recovers on single account, paces queued re
   // acc-0 drops to inFlight=1 (held by r1), but neon pacing MUST keep r3 waiting!
   slot2Gate.release();
   await r2;
-  // Meanwhile a hydrogen request on the same acc-0 MUST NOT be blocked by neon's pacing!
+  // Meanwhile a helium request on the same acc-0 MUST NOT be blocked by neon's pacing!
   const hydroRes = await sendChat(f, {
-    model: "gemini-hydrogen",
+    model: "gemini-helium",
     messages: [{ role: "user", content: "hydrogen bypass" }],
   });
   assert.equal(hydroRes.status, 200);

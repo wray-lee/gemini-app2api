@@ -12,7 +12,7 @@ import { createMcpAuthManager, writeStoredCredential } from '../extensions/mcp/a
 import { createMcpFeatureSettingsStore } from '../extensions/mcp/settings.js';
 import { createMcpToolHandlers, MCP_TOOL_DEFINITIONS } from '../extensions/mcp/tools.js';
 import { createMcpServer } from '../extensions/mcp/server.js';
-import { runMcpCli } from '../extensions/mcp/cli.js';
+import { runMcpCli, LOGIN_CHAT_PRIVACY_NOTICE } from '../extensions/mcp/cli.js';
 import {
   ACCOUNT_APP_I18N,
   ACCOUNT_APP_LOCALES,
@@ -50,6 +50,28 @@ const TINY_PNG = makeTinyPng();
 const TINY_PNG_URL = `data:image/png;base64,${TINY_PNG.toString('base64')}`;
 const TINY_GIF = Buffer.from('R0lGODdhAQABAIEAAP8AAAAAAAAAAAAAACwAAAAAAQABAAAIBAABBAQAOw==', 'base64');
 const TINY_GIF_URL = `data:image/gif;base64,${TINY_GIF.toString('base64')}`;
+
+test('Bridge update check is app-only, discloses package metadata only, and never queries the user account', async () => {
+  let calls=0;
+  const update = {current:'0.1.0',latest:'0.2.0',available:true,checkedAt:1};
+  const handlers=createMcpToolHandlers({authManager:{status(){throw Error('unexpected account lookup');}},checkUpdates:async ({manual})=>{calls++;assert.equal(manual,true);return update;}});
+  try {
+    const args={action:'check_updates',manual:true};
+    assert.equal((await handlers.callTool('gemini_account_ui_action',args)).isError,true);
+    assert.equal(calls,0);
+    const result=await handlers.callTool('gemini_account_ui_action',args,{clientSupportsMcpApps:true});
+    assert.deepEqual(result.structuredContent,{update});assert.equal(calls,1);
+    const trimmed=await handlers.callTool('gemini_account_ui_action',{action:' check_updates ',manual:true},{clientSupportsMcpApps:true});
+    assert.deepEqual(trimmed.structuredContent,{update});assert.equal(calls,2);
+    const badManual=await handlers.callTool('gemini_account_ui_action',{action:'check_updates',manual:'yes'},{clientSupportsMcpApps:true});
+    assert.equal(badManual.isError,true);assert.match(badManual.content[0].text,/INVALID_ARGUMENTS/);
+    const nullArgs=await handlers.callTool('gemini_account_ui_action',null,{clientSupportsMcpApps:true});
+    assert.equal(nullArgs.isError,true);assert.match(nullArgs.content[0].text,/INVALID_ARGUMENTS/);
+    assert.equal(calls,2);
+    assert.match(renderAccountAppHtml(), /runtime-update/);
+    assert.notEqual(renderAccountAppHtml(),renderAccountAppHtml({autoCheckUpdates:true}));
+  } finally { handlers.dispose(); }
+});
 
 test('MCP stdio server handles initialize, ping, tools/list, invalid JSON, unknown method, and cancellation', async () => {
   let aborted = false;
@@ -267,7 +289,7 @@ test('ask_gemini, gemini_search, and gemini_quota work in direct mode and free-t
       const isSearch = Boolean(opts.allowNativeTools);
       const isAuto = Boolean(opts.smartModelSelection);
       const isHydrogen = opts.modeCategory === 1;
-      const text = isSearch ? 'Grounded answer.' : isAuto ? 'reply:gemini-auto' : isHydrogen ? 'reply:gemini-hydrogen' : 'reply:gemini-neon';
+      const text = isSearch ? 'Grounded answer.' : isAuto ? 'reply:gemini-auto' : isHydrogen ? 'reply:gemini-helium' : 'reply:gemini-neon';
       const frame = makeFrame(text, {
         mode: isAuto || isHydrogen ? 1 : 3,
         thinking: opts.thinkingLevel ?? 2,
@@ -331,13 +353,13 @@ test('ask_gemini, gemini_search, and gemini_quota work in direct mode and free-t
   assert.equal(freeRes.content[0].text, 'reply:gemini-auto');
   assert.equal(seenTurns.at(-1).opts.smartModelSelection, true);
 
-  // 3b. Confirmed Plus defaults omitted ask_gemini model to gemini-hydrogen, keeps explicit gemini-neon untouched,
+  // 3b. Confirmed Plus defaults omitted ask_gemini model to gemini-helium, keeps explicit gemini-neon untouched,
   //     and unconfirmed Plus (no subscriptionRpc) keeps default gemini-neon.
   tier = 'plus';
   subscriptionRpc = 'GetUserStatus';
   const plusDefaultRes = await handlers.callTool('ask_gemini', { prompt: 'hello plus default' });
   assert.equal(plusDefaultRes.isError, undefined, plusDefaultRes.content?.[0]?.text);
-  assert.equal(plusDefaultRes.content[0].text, 'reply:gemini-hydrogen');
+  assert.equal(plusDefaultRes.content[0].text, 'reply:gemini-helium');
   assert.equal(seenTurns.at(-1).opts.modeCategory, 1);
 
   const plusExplicitRes = await handlers.callTool('ask_gemini', { prompt: 'hello plus explicit', model: 'gemini-neon' });
@@ -352,7 +374,7 @@ test('ask_gemini, gemini_search, and gemini_quota work in direct mode and free-t
   assert.equal(seenTurns.at(-1).opts.modeCategory, 3);
   subscriptionRpc = 'GetUserStatus';
 
-  // 4. gemini_search routes native_search=true through gemini-hydrogen (level 1) with allowNativeTools=true and renders verified Markdown sources
+  // 4. gemini_search routes native_search=true through gemini-auto with allowNativeTools=true and renders verified Markdown sources
   tier = 'plus';
   const searchRes = await handlers.callTool('gemini_search', { query: 'latest node lts' });
   assert.equal(searchRes.isError, undefined, searchRes.content?.[0]?.text);
@@ -361,8 +383,10 @@ test('ask_gemini, gemini_search, and gemini_quota work in direct mode and free-t
   assert.match(searchRes.content[0].text, /- \[Example A\]\(https:\/\/example\.com\/a\)/);
   assert.match(searchRes.content[0].text, /- \[Example B\]\(https:\/\/example\.com\/b\)/);
   assert.equal(seenTurns.at(-1).opts.allowNativeTools, true);
-  assert.equal(seenTurns.at(-1).opts.modeCategory, 1);
-  assert.equal(seenTurns.at(-1).opts.thinkingLevel, 1);
+  assert.equal(seenTurns.at(-1).opts.modeCategory, null);
+  assert.equal(seenTurns.at(-1).opts.thinkingLevel, null);
+  assert.equal(seenTurns.at(-1).opts.smartModelSelection, true);
+  assert.equal(seenTurns.at(-1).opts.temporaryChat, true);
 
   // 5. gemini_quota returns formatted subscription + usage rows
   const quotaRes = await handlers.callTool('gemini_quota', {});
@@ -387,7 +411,7 @@ test('ask_gemini, gemini_search, and gemini_quota work in direct mode and free-t
 
 test('MCP ask_gemini offers gemini-carbon in the direct schema, sends native mode 8 on Ultra, and still routes Free to gemini-auto', async () => {
   const direct = MCP_TOOL_DEFINITIONS.find((x) => x.name === 'ask_gemini').inputSchema.properties.model.enum;
-  assert.deepEqual(direct, ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto']);
+  assert.deepEqual(direct, ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto']);
   // The handlers expose the same direct enum (the standalone extension is direct native HTTP/2 only).
   const handlerEnum = createMcpToolHandlers({ authManager: {} }).tools.find((x) => x.name === 'ask_gemini').inputSchema.properties.model.enum;
   assert.deepEqual(handlerEnum, direct);
@@ -710,6 +734,53 @@ test('MCP CLI login validates flags strictly so malformed opt-out flags fail clo
   assert.equal(calls.length, 3, 'invalid or conflicting login flags must never invoke auth.login');
 });
 
+test('MCP CLI chat-privacy reminder goes to stderr only, keeping stdout machine-readable (pipeline/JSON safe)', async () => {
+  const run = async (argv, authManager, env = {}) => {
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    let out = '', err = '';
+    stdout.on('data', (c) => { out += c.toString('utf8'); });
+    stderr.on('data', (c) => { err += c.toString('utf8'); });
+    const code = await runMcpCli(argv, { stdout, stderr, env, authManager });
+    return { code, out, err };
+  };
+
+  // 1. login: reminder on stderr, stdout keeps exactly the one signed-in line.
+  const loginAuth = {
+    login: async () => ({ subscriptionTier: 'pro', accountEmail: 'dev@example.com', authPath: '/tmp/auth.json' }),
+  };
+  const login = await run(['login'], loginAuth);
+  assert.equal(login.code, 0);
+  assert.equal(login.out.split('\n').filter(Boolean).length, 1, 'stdout must stay a single machine-readable line');
+  assert.match(login.out, /^Signed in to Google Gemini.*Credentials saved to \/tmp\/auth\.json\n$/);
+  for (const needle of ['Chat privacy', '私隱提醒', '隐私提醒', 'myactivity.google.com', 'Neon / Helium / Carbon']) {
+    assert.equal(login.out.includes(needle), false, `stdout must not contain the reminder (${needle})`);
+  }
+  // Full trilingual notice is delivered on stderr, byte-identical to the exported constant.
+  assert.ok(login.err.endsWith(LOGIN_CHAT_PRIVACY_NOTICE), 'login reminder must be written to stderr');
+  assert.match(login.err, /Neon \/ Helium \/ Carbon/);
+  assert.match(login.err, /dedicated Google account/);
+  assert.match(login.err, /私隱提醒：明確指定模型（Neon \/ Helium \/ Carbon）/);
+  assert.match(login.err, /隐私提醒：明确指定模型（Neon \/ Helium \/ Carbon）/);
+  assert.match(login.err, /https:\/\/myactivity\.google\.com\/product\/gemini/);
+  assert.equal(LOGIN_CHAT_PRIVACY_NOTICE.includes('dev@example.com'), false, 'reminder must never embed the account email');
+
+  // 2. `login --remote` behaves identically.
+  const remote = await run(['login', '--remote', '--no-accept-terms'], loginAuth);
+  assert.equal(remote.code, 0);
+  assert.equal(remote.out.split('\n').filter(Boolean).length, 1);
+  assert.equal(remote.out.includes('Chat privacy'), false);
+  assert.ok(remote.err.includes(LOGIN_CHAT_PRIVACY_NOTICE));
+
+  // 3. `status` keeps stdout as pure JSON (no reminder injected).
+  const statusAuth = { status: () => ({ signedIn: true, mode: 'direct', accountEmail: 'dev@example.com' }) };
+  const status = await run(['status'], statusAuth);
+  assert.equal(status.code, 0);
+  assert.deepEqual(JSON.parse(status.out), { signedIn: true, mode: 'direct', accountEmail: 'dev@example.com' });
+  assert.equal(status.err, '', 'status must not print any reminder to stderr');
+  assert.equal(status.out.includes('Chat privacy'), false);
+});
+
 test('MCP gemini_quota retries GetUserStatus once on SUBSCRIPTION_AUTH_REJECTED and auth refresh drops un-provenanced legacy tier on outage', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-sub-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -863,7 +934,7 @@ test('MCP/CLI surfaces sanitized nativeEvidence.upstreamMessage on NATIVE_PRECON
     }),
   });
 
-  const out = await handlers.callTool('ask_gemini', { prompt: 'Reply only with OK.', model: 'gemini-hydrogen' });
+  const out = await handlers.callTool('ask_gemini', { prompt: 'Reply only with OK.', model: 'gemini-helium' });
   assert.equal(out.isError, true);
   const msg = out.content[0].text;
   assert.match(msg, /NATIVE_PRECONDITION_REQUIRED/);
@@ -1031,7 +1102,7 @@ test('MCP App account UI resource, non-blocking OAuth login/callback/cancel/logo
   assert.equal(completed.result.structuredContent.subscriptionTier, 'pro');
   assert.equal(completed.result.structuredContent.tierLabel, 'AI Pro');
   assert.match(completed.result.content[0].text, /alice\.test@example\.com/);
-  assert.deepEqual(completed.result.structuredContent.eligibleModels, ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto']);
+  assert.deepEqual(completed.result.structuredContent.eligibleModels, ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto']);
   assert.equal(completed.result.structuredContent.quotaRows.length, 1);
   assert.equal(completed.result.structuredContent.quotaRows[0].remainingPercent, 70);
   assert.equal(termsAccepted, 1);
@@ -1168,6 +1239,7 @@ test('MCP profile-scoped feature settings store, dynamic tools/list, notificatio
   agyStore.setFeature('image', false);
   agyStore.setFeature('youtube', true);
   agyStore.setDefaultModel('gemini-hydrogen');
+  assert.equal(agyStore.readState().defaultModel, 'gemini-helium');
   assert.equal(fs.statSync(settingsPath).mode & 0o777, 0o600);
   // Separate profile stays at defaults
   assert.deepEqual(defaultStore.readState().features, {
@@ -1187,7 +1259,7 @@ test('MCP profile-scoped feature settings store, dynamic tools/list, notificatio
     search: true,
     youtube: true,
   });
-  assert.equal(agyReloaded.readState().defaultModel, 'gemini-hydrogen');
+  assert.equal(agyReloaded.readState().defaultModel, 'gemini-helium');
   // Invalid defaultModel rejects cleanly
   assert.throws(() => agyStore.setDefaultModel('not-a-model'), { code: 'INVALID_MODEL' });
 
@@ -1457,18 +1529,18 @@ test('MCP profile-scoped feature settings store, dynamic tools/list, notificatio
   });
   t.after(() => dmHandlers.dispose());
 
-  // Set defaultModel = gemini-hydrogen on Pro -> omitted model routes to Hydrogen (mode 1)
+  // Set defaultModel = gemini-helium on Pro -> omitted model routes to Helium (mode 1)
   const setDmRes = await dmHandlers.callTool(
     'gemini_account_ui_action',
-    { action: 'set_default_model', model: 'gemini-hydrogen' },
+    { action: 'set_default_model', model: 'gemini-helium' },
     { clientSupportsMcpApps: true },
   );
   assert.equal(setDmRes.isError, undefined);
-  assert.equal(setDmRes.structuredContent.features.defaultModel, 'gemini-hydrogen');
+  assert.equal(setDmRes.structuredContent.features.defaultModel, 'gemini-helium');
   await dmHandlers.callTool('ask_gemini', { prompt: 'hello' });
   assert.equal(seenModes.at(-1).modeCategory, 1);
 
-  // Set defaultModel = gemini-neon, then switch tier to Plus -> safely falls back to Hydrogen (mode 1)
+  // Set defaultModel = gemini-neon, then switch tier to Plus -> safely falls back to Helium (mode 1)
   await dmHandlers.callTool(
     'gemini_account_ui_action',
     { action: 'set_default_model', model: 'gemini-neon' },
@@ -1627,7 +1699,7 @@ test('MCP App post-login accept_terms requires explicit UI confirmation, persist
   assert.equal(st0.structuredContent.subscriptionTier, 'plus');
   assert.equal(st0.structuredContent.tierConfirmed, true);
   assert.equal(st0.structuredContent.termsAccepted, false);
-  assert.deepEqual(st0.structuredContent.eligibleModels, ['gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto']);
+  assert.deepEqual(st0.structuredContent.eligibleModels, ['gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto']);
   assert.equal(st0.structuredContent.eligibleModels.includes('gemini-neon'), false);
   assert.equal(st0.structuredContent.eligibleModels.includes('gemini-carbon'), false);
 
@@ -1890,7 +1962,7 @@ test('Review regressions: quota preservation, verified tier sync, logout/login C
   assert.equal(s1.quotaIncluded, true);
   assert.equal(s1.quotaRows.length, 1);
   assert.equal(s1.subscriptionTier, 'plus');
-  assert.equal(s1.autoResolvedModel, 'gemini-hydrogen');
+  assert.equal(s1.autoResolvedModel, 'gemini-helium');
   assert.ok(Array.isArray(s1.availableModels) && s1.availableModels.includes('gemini-neon'));
   assert.equal(typeof s1.stateSeq, 'number');
   assert.equal(typeof s1.serverInstanceId, 'string');
@@ -1907,9 +1979,9 @@ test('Review regressions: quota preservation, verified tier sync, logout/login C
   assert.equal(s2.quotaIncluded, false);
   assert.ok(s2.stateSeq > s1.stateSeq);
   assert.equal(s2.subscriptionTier, 'plus');
-  assert.equal(s2.autoResolvedModel, 'gemini-hydrogen');
+  assert.equal(s2.autoResolvedModel, 'gemini-helium');
 
-  // Calling ask_gemini without explicit model now routes to gemini-hydrogen (modeCategory 1), not Neon (modeCategory 3)
+  // Calling ask_gemini without explicit model now routes to gemini-helium (modeCategory 1), not Neon (modeCategory 3)
   await handlers.callTool('ask_gemini', { prompt: 'hello' }).catch(() => {});
   assert.equal(capturedOpenTurnCount, 1);
   assert.equal(capturedModeCategory, 1);
@@ -2618,7 +2690,7 @@ test('MCP App UI (#34 trilingual i18n: EN / zh-HK / zh-CN, hostContext.locale, m
       subscriptionTier: 'plus',
       tierLabel: 'Google AI Plus',
       termsAccepted: false,
-      eligibleModels: ['gemini-hydrogen'],
+      eligibleModels: ['gemini-helium'],
       errorMessage: 'Upstream HTTP 503 raw server error',
     },
   });
@@ -2913,4 +2985,696 @@ test('Quota ordering stays deterministic (Current usage -> Weekly limit) across 
   assert.equal(refreshCalls.length, 3);
   assert.equal(docListeners.get('visibilitychange')?.size || 0, 0);
   assert.equal(winListeners.get('focus')?.size || 0, 0);
+});
+
+test('ask_gemini defers thinking validation until the effective model is known: Helium Low default and Free-tier Auto fallback ignore hints', async (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-deferred-thinking-')));
+  const settingsPath = path.join(dir, 'settings.json');
+  const store = createMcpFeatureSettingsStore({ settingsPath, profile: 'antigravity' });
+  store.resetFeatures();
+  let activeTier = 'pro';
+  const seen = [];
+  const handlers = createMcpToolHandlers({
+    authManager: {
+      getValidCredential: async () => ({ access: 'tok-defer', subscriptionTier: activeTier, subscriptionRpc: 'GetUserStatus', accountEpoch: 1 }),
+      status: () => ({ signedIn: true, subscriptionTier: activeTier, subscriptionRpc: 'GetUserStatus', accountEpoch: 1 }),
+    },
+    featureSettings: store,
+    env: {},
+    openTurn: (_tok, opts) => {
+      seen.push({ modeCategory: opts.modeCategory, thinkingLevel: opts.thinkingLevel, smartModelSelection: opts.smartModelSelection });
+      return {
+        cancel() {},
+        getSafeStatus: () => ({ httpStatus: 200, grpcStatus: 0, ended: true }),
+        events: (async function* () {
+          yield {
+            type: 'frame',
+            bytes: m(1003, m(1, Buffer.concat([
+              m(1, Buffer.concat([m(1, Buffer.from('resp_defer')), m(2, m(1, Buffer.from('ok')))])),
+              m(30, Buffer.from(opts.modeCategory === null ? 'Used auto model selection' : 'Used 4 Hydrogen High model')),
+              v(9, 1), v(41, opts.modeCategory === null ? 6 : 1), v(42, opts.thinkingLevel ?? 0),
+            ]))),
+          };
+          yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+        })(),
+      };
+    },
+  });
+  t.after(() => handlers.dispose());
+
+  // Invalid thinking_level: 3 used to be rejected against the default gemini-neon before the worker
+  // default model resolved to gemini-helium-low (fixed level 1 ignores caller hints).
+  const setRes = await handlers.callTool('gemini_account_ui_action', { action: 'set_default_model', model: 'gemini-helium-low' }, { clientSupportsMcpApps: true });
+  assert.equal(setRes.isError, undefined);
+  const low = await handlers.callTool('ask_gemini', { prompt: 'hi', thinking_level: 3 });
+  assert.equal(low.isError, undefined, low.content?.[0]?.text);
+  assert.equal(seen.at(-1).modeCategory, 1);
+  assert.equal(seen.at(-1).thinkingLevel, 1);
+
+  // Explicit gemini-neon on a Free account resolves to gemini-auto, which also ignores hints.
+  activeTier = 'free';
+  const free = await handlers.callTool('ask_gemini', { prompt: 'hi', model: 'gemini-neon', thinking_level: 3 });
+  assert.equal(free.isError, undefined, free.content?.[0]?.text);
+  assert.equal(seen.at(-1).modeCategory, null);
+  assert.equal(seen.at(-1).smartModelSelection, true);
+  assert.equal(seen.at(-1).thinkingLevel, null);
+
+  // A thinking-capable model still rejects the same invalid hint after resolution.
+  activeTier = 'pro';
+  const neon = await handlers.callTool('ask_gemini', { prompt: 'hi', model: 'gemini-neon', thinking_level: 3 });
+  assert.equal(neon.isError, true);
+  assert.match(neon.content?.[0]?.text ?? '', /Invalid `thinking_level`/);
+});
+
+test('MCP Gemini History Direct-OAuth flow: check/throttle, OFF warning, confirmed set_history, epoch/route guards, no model-visible leakage', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-history-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const settingsPath = path.join(tmpDir, 'settings.json');
+  const featureSettings = createMcpFeatureSettingsStore({ settingsPath, profile: 'antigravity' });
+
+  let epoch = 4;
+  let signedIn = true;
+  let credentialCalls = 0;
+  let fakeNow = Date.parse('2026-12-13T20:00:00Z');
+  const advance = (ms) => { fakeNow += ms; };
+  const google = {
+    checked: 0,
+    fetchTimeouts: [],
+    current: true,
+    pendingError: null,
+    writes: [],
+    ignoreWrite: false,
+  };
+
+  const authManager = {
+    status: () => ({
+      signedIn,
+      accountEpoch: epoch,
+      accountEmail: 'history-test@example.com',
+      subscriptionTier: 'pro',
+      subscriptionRpc: 'GetUserStatus',
+      termsAccepted: true,
+    }),
+    getValidCredential: async ({ expectedAccountEpoch } = {}) => {
+      credentialCalls++;
+      if (expectedAccountEpoch !== undefined && expectedAccountEpoch !== epoch) {
+        throw Object.assign(new Error('Google Gemini account changed before retry; aborting to prevent cross-account replay.'), { code: 'OAUTH_ACCOUNT_CHANGED' });
+      }
+      return { access: 'tok-history', accountEpoch: epoch };
+    },
+    ensureAccountEmail: async () => null,
+    recordVerifiedSubscription: () => true,
+  };
+
+  let memoryCurrent = true;
+  let memoryChecked = 0;
+  let memoryWrites = [];
+  const handlers = createMcpToolHandlers({
+    authManager,
+    featureSettings,
+    now: () => fakeNow,
+    fetchGoogleUsageInfo: async () => ({ payload: Buffer.from('usage') }),
+    fetchGoogleSubscription: async () => ({ payload: Buffer.from('sub') }),
+    decodeUsageInfo: () => ({ usageRows: [] }),
+    decodeSubscription: () => ({ tier: 'pro' }),
+    fetchGoogleHistory: async (accessToken, options) => {
+      assert.equal(accessToken, 'tok-history');
+      google.checked++;
+      google.fetchTimeouts.push(options?.timeoutMs);
+      if (google.pendingError) {
+        const err = google.pendingError;
+        google.pendingError = null;
+        throw err;
+      }
+      return google.current;
+    },
+    updateGoogleHistory: async (accessToken, enabled) => {
+      assert.equal(accessToken, 'tok-history');
+      google.writes.push(enabled);
+      if (!google.ignoreWrite) google.current = enabled;
+    },
+    fetchGoogleMemory: async (accessToken) => {
+      assert.equal(accessToken, 'tok-history');
+      memoryChecked++;
+      return memoryCurrent;
+    },
+    updateGoogleMemory: async (accessToken, enabled) => {
+      assert.equal(accessToken, 'tok-history');
+      memoryWrites.push(enabled);
+      memoryCurrent = enabled;
+    },
+  });
+  t.after(() => handlers.dispose());
+
+  const ui = { clientSupportsMcpApps: true };
+  const uiCall = (args) => handlers.callTool('gemini_account_ui_action', args, ui);
+  const freshCheck = async () => {
+    advance(31_000);
+    const res = await uiCall({ action: 'check_history' });
+    assert.equal(res.isError, undefined, res.content?.[0]?.text);
+    return res;
+  };
+
+  // 1. Model-visible surfaces never expose, query, or mention Gemini History / the reminder.
+  const statusRes = await handlers.callTool('gemini_account', { action: 'status' });
+  assert.equal(statusRes.isError, undefined);
+  assert.equal(Object.hasOwn(statusRes.structuredContent, 'history'), false, 'gemini_account must stay history-free');
+  assert.equal(google.checked, 0, 'status must never query Google Gemini History');
+  const modelVisible = JSON.stringify([
+    statusRes,
+    await handlers.callTool('gemini_quota', {}),
+    handlers.getTools(),
+  ]);
+  assert.doesNotMatch(modelVisible, /dedicated Google account/i, 'reminder must not leak into model text/JSON');
+  assert.doesNotMatch(modelVisible, /myactivity\.google\.com/);
+
+  // 2. Write action `set_history` is never on model-callable tools, and both check_history & set_history require MCP App UI + strict validation.
+  const modelWriteAttempt = await handlers.callTool('gemini_account', { action: 'set_history', confirmed: true, enabled: false, expected_account_epoch: 4 });
+  assert.equal(modelWriteAttempt.isError, true);
+  assert.match(modelWriteAttempt.content[0].text, /Invalid gemini_account action/);
+  const nonAppUiWrite = await handlers.callTool('gemini_account_ui_action', { action: 'set_history', enabled: false, confirmed: true, expected_account_epoch: 4 });
+  assert.equal(nonAppUiWrite.isError, true);
+  assert.match(nonAppUiWrite.content[0].text, /interactive MCP App UI/);
+  const uiWriteMissingEnabled = await uiCall({ action: 'set_history', confirmed: true, expected_account_epoch: 4 });
+  assert.equal(uiWriteMissingEnabled.isError, true);
+  assert.match(uiWriteMissingEnabled.content[0].text, /INVALID_HISTORY_SETTING/);
+  const nonAppUiCheck = await handlers.callTool('gemini_account_ui_action', { action: 'check_history' });
+  assert.equal(nonAppUiCheck.isError, true);
+  assert.match(nonAppUiCheck.content[0].text, /interactive MCP App UI/);
+  assert.equal(google.checked, 0);
+  assert.deepEqual(google.writes, []);
+
+  // 3. Explicit check reports ON/OFF/Unknown, warns when OFF, and is throttled (30s).
+  const checkOn = await uiCall({ action: 'check_history' });
+  assert.equal(checkOn.isError, undefined);
+  assert.equal(checkOn.structuredContent.history.checked, true);
+  assert.equal(checkOn.structuredContent.history.enabled, true);
+  assert.equal(checkOn.structuredContent.history.checkedAt, new Date(fakeNow).toISOString());
+  assert.equal(checkOn.structuredContent.noticeKind, 'ok');
+  assert.equal(google.checked, 1);
+
+  const throttled = await uiCall({ action: 'check_history' });
+  assert.equal(throttled.isError, undefined);
+  assert.equal(google.checked, 1, 'repeat check inside 30s must not hit Google again');
+  assert.match(throttled.structuredContent.notice, /30 seconds/);
+  assert.equal(throttled.structuredContent.history.enabled, true, 'cached status is kept while throttled');
+
+  const polled = await uiCall({ action: 'poll' });
+  assert.equal(polled.isError, undefined);
+  assert.equal(polled.structuredContent.history.enabled, true);
+  assert.equal(google.checked, 1, 'poll must never trigger a Google History query');
+
+  // 4. History OFF triggers warning noticeKind and clear Auto-downgrade warning text.
+  google.current = false;
+  const checkOff = await freshCheck();
+  assert.equal(checkOff.structuredContent.history.checked, true);
+  assert.equal(checkOff.structuredContent.history.enabled, false);
+  assert.equal(checkOff.structuredContent.noticeKind, 'err');
+  assert.match(checkOff.content[0].text, /forces Auto model selection/);
+
+  // 5. Cross-epoch snapshot is dropped without any Google query.
+  epoch = 5;
+  const otherAccount = await uiCall({ action: 'poll' });
+  assert.deepEqual(otherAccount.structuredContent.history, { checked: false, enabled: null, checkedAt: null });
+
+  // 6. Unknown upstream preference is surfaced as null (not "off") on a fresh check.
+  epoch = 6;
+  google.current = null;
+  const unknownRes = await freshCheck();
+  assert.equal(unknownRes.structuredContent.history.checked, true);
+  assert.equal(unknownRes.structuredContent.history.enabled, null);
+  assert.match(unknownRes.content[0].text, /unknown/i);
+
+  // 7. Every Google history RPC stays inside the shared 15s per-call transport cap.
+  assert.ok(google.fetchTimeouts.length > 0);
+  for (const ms of google.fetchTimeouts) {
+    assert.equal(Number.isInteger(ms), true, `history RPC timeoutMs must be an integer, got ${ms}`);
+    assert.ok(ms >= 1 && ms <= 15000, `history RPC timeoutMs ${ms} exceeds the 15s native-unary cap`);
+  }
+
+  // 8. Gateway mode: no private Google account access at all, only admin guidance.
+  const checkedBeforeGateway = google.checked;
+  const credentialsBeforeGateway = credentialCalls;
+  featureSettings.setConnectionMode('gateway');
+  const gwCheck = await uiCall({ action: 'check_history' });
+  assert.equal(gwCheck.isError, true);
+  assert.match(gwCheck.content[0].text, /GATEWAY_MODE_ACTIVE/);
+  assert.match(gwCheck.content[0].text, /Admin Panel/);
+  assert.equal(google.checked, checkedBeforeGateway, 'Gateway mode must not query a private Google account');
+  assert.equal(credentialCalls, credentialsBeforeGateway, 'Gateway mode must not even load Direct OAuth credentials');
+  assert.equal(gwCheck.structuredContent.history.checked, false);
+
+  // 9. Signed-out Direct mode refuses history actions without touching Google.
+  featureSettings.setConnectionMode('direct');
+  signedIn = false;
+  const signedOutCheck = await uiCall({ action: 'check_history' });
+  assert.equal(signedOutCheck.isError, true);
+  assert.match(signedOutCheck.content[0].text, /MCP_AUTH_REQUIRED/);
+  assert.equal(google.checked, checkedBeforeGateway);
+
+  // 10. check_privacy checks both History and Memory together; set_memory writes field 78 with confirmation & read-back.
+  signedIn = true;
+  epoch = 8;
+  google.current = true;
+  memoryCurrent = true;
+  advance(31_000);
+  const privRes = await uiCall({ action: 'check_privacy' });
+  assert.equal(privRes.isError, undefined);
+  assert.equal(privRes.structuredContent.history.enabled, true);
+  assert.equal(privRes.structuredContent.memory.enabled, true);
+  assert.equal(privRes.structuredContent.notice, undefined, 'silent check_privacy must not pop a top banner');
+  const srvId = privRes.structuredContent.serverInstanceId;
+
+  const badMemNoConfirm = await uiCall({ action: 'set_memory', enabled: false, expected_account_epoch: 8, expected_server_instance_id: srvId });
+  assert.equal(badMemNoConfirm.isError, true);
+  assert.match(badMemNoConfirm.content[0].text, /INVALID_MEMORY_CONFIRMATION/);
+
+  const badMemTurnOn = await uiCall({ action: 'set_memory', enabled: true, confirmed: true, expected_account_epoch: 8, expected_server_instance_id: srvId });
+  assert.equal(badMemTurnOn.isError, true);
+  assert.match(badMemTurnOn.content[0].text, /INVALID_MEMORY_SETTING/);
+
+  const badMemNoServerId = await uiCall({ action: 'set_memory', enabled: false, confirmed: true, expected_account_epoch: 8 });
+  assert.equal(badMemNoServerId.isError, true);
+  assert.match(badMemNoServerId.content[0].text, /INVALID_MEMORY_CONFIRMATION/);
+
+  const memOff = await uiCall({ action: 'set_memory', enabled: false, confirmed: true, expected_account_epoch: 8, expected_server_instance_id: srvId });
+  assert.equal(memOff.isError, undefined, memOff.content?.[0]?.text);
+  assert.equal(memOff.structuredContent.memory.enabled, false);
+  assert.deepEqual(memoryWrites, [false]);
+  assert.equal(memoryChecked, 2);
+
+  // 11. set_history supports confirmed ON & OFF with epoch/serverInstanceId guards and read-back verification.
+  const badHistNoConfirm = await uiCall({ action: 'set_history', enabled: false, expected_account_epoch: 8, expected_server_instance_id: srvId });
+  assert.equal(badHistNoConfirm.isError, true);
+  assert.match(badHistNoConfirm.content[0].text, /INVALID_HISTORY_CONFIRMATION/);
+
+  const badHistWrongEpoch = await uiCall({ action: 'set_history', enabled: false, confirmed: true, expected_account_epoch: 7, expected_server_instance_id: srvId });
+  assert.equal(badHistWrongEpoch.isError, true);
+  assert.match(badHistWrongEpoch.content[0].text, /OAUTH_ACCOUNT_CHANGED/);
+
+  const badHistWrongSrv = await uiCall({ action: 'set_history', enabled: false, confirmed: true, expected_account_epoch: 8, expected_server_instance_id: 'wrong-srv' });
+  assert.equal(badHistWrongSrv.isError, true);
+  assert.match(badHistWrongSrv.content[0].text, /OAUTH_ACCOUNT_CHANGED/);
+  assert.deepEqual(google.writes, []);
+
+  const histOff = await uiCall({ action: 'set_history', enabled: false, confirmed: true, expected_account_epoch: 8, expected_server_instance_id: srvId });
+  assert.equal(histOff.isError, undefined, histOff.content?.[0]?.text);
+  assert.equal(histOff.structuredContent.history.enabled, false);
+  assert.deepEqual(google.writes, [false]);
+
+  const histOn = await uiCall({ action: 'set_history', enabled: true, confirmed: true, expected_account_epoch: 8, expected_server_instance_id: srvId });
+  assert.equal(histOn.isError, undefined, histOn.content?.[0]?.text);
+  assert.equal(histOn.structuredContent.history.enabled, true);
+  assert.deepEqual(google.writes, [false, true]);
+
+  // Read-back mismatch fails closed with HISTORY_UPDATE_UNCONFIRMED.
+  google.ignoreWrite = true;
+  const histMismatch = await uiCall({ action: 'set_history', enabled: false, confirmed: true, expected_account_epoch: 8, expected_server_instance_id: srvId });
+  assert.equal(histMismatch.isError, true);
+  assert.match(histMismatch.content[0].text, /HISTORY_UPDATE_UNCONFIRMED/);
+  google.ignoreWrite = false;
+
+  // Model-callable tools never expose memory either.
+  const statusAfterMem = await handlers.callTool('gemini_account', { action: 'status' });
+  assert.equal(Object.hasOwn(statusAfterMem.structuredContent, 'memory'), false);
+});
+
+test('MCP App UI hides warning cards in Gateway mode and auto-detects History/Memory in Direct OAuth mode', async (t) => {
+  const vm = await import('node:vm');
+  const html = renderAccountAppHtml();
+
+  // 1. Trilingual copy for History OFF, Memory ON, History toggle confirmations, and incomplete-check warning cards.
+  for (const key of [
+    'historyOffTitle',
+    'historyOffWarning',
+    'historyRowLabel',
+    'historyTurnOnBtn',
+    'historyTurnOffBtn',
+    'historyConfirmTurnOn',
+    'historyConfirmTurnOff',
+    'historyConfirmOnDesc',
+    'historyConfirmOffDesc',
+    'privacyRecheckBtn',
+    'memoryOnTitle',
+    'memoryOnWarning',
+    'memoryTurnOffBtn',
+    'historyOpenActivityBtn',
+    'privacyCheckIncompleteTitle',
+    'privacyCheckIncompleteBody',
+  ]) {
+    const entry = ACCOUNT_APP_I18N[key];
+    assert.ok(entry, `missing i18n key ${key}`);
+    for (const loc of ACCOUNT_APP_LOCALES) {
+      assert.ok(entry[loc] && entry[loc].trim().length > 0, `${key}.${loc} must be present`);
+      assert.doesNotMatch(entry[loc], /\{/, `${key}.${loc} must not contain stray placeholders`);
+    }
+  }
+  for (const loc of ACCOUNT_APP_LOCALES) {
+    assert.match(ACCOUNT_APP_I18N.historyOffWarning[loc], /Auto/, `OFF warning must mention Auto (${loc})`);
+  }
+  assert.ok(html.includes('https://myactivity.google.com/product/gemini'));
+  assert.doesNotMatch(html, /localStorage/);
+  assert.doesNotMatch(html, /innerHTML/);
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'account-app HTML must contain inline script');
+
+  const createHarness = () => {
+    class FakeNode {
+      constructor(tag) {
+        this.tagName = tag.toUpperCase();
+        this.attrs = new Map();
+        this.children = [];
+        this.listeners = new Map();
+        this.parentNode = null;
+        this.style = { setProperty() {} };
+        this.value = '';
+        this.className = '';
+        this.disabled = false;
+        this.checked = false;
+        this.open = false;
+        this.selected = false;
+      }
+      set textContent(v) { this.children = v ? [{ nodeType: 3, textContent: String(v) }] : []; }
+      get textContent() { return this.children.map((c) => c.textContent || '').join(''); }
+      setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === 'open') this.open = true; }
+      getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+      addEventListener(ev, fn) {
+        const list = this.listeners.get(ev) || [];
+        list.push(fn);
+        this.listeners.set(ev, list);
+      }
+      async trigger(ev, eventObj = {}) {
+        for (const fn of this.listeners.get(ev) || []) await fn({ target: this, preventDefault() {}, ...eventObj });
+      }
+      appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+      focus() {}
+      getBoundingClientRect() { return { width: 420, height: 300 }; }
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children || []) {
+            if (!(c instanceof FakeNode)) continue;
+            const roleMatch = sel.match(/^\[data-role="([^"]+)"\]$/);
+            if (roleMatch && c.getAttribute('data-role') === roleMatch[1]) out.push(c);
+            else if (c.tagName.toLowerCase() === sel.toLowerCase()) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      }
+    }
+    const rootEl = new FakeNode('div');
+    const bodyEl = new FakeNode('body');
+    bodyEl.scrollHeight = 300;
+    bodyEl.appendChild(rootEl);
+    const doc = {
+      documentElement: new FakeNode('html'),
+      body: bodyEl,
+      activeElement: null,
+      getElementById: (id) => (id === 'root' ? rootEl : null),
+      createElement: (tag) => new FakeNode(tag),
+      createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+    };
+    const windowListeners = new Map();
+    const posted = [];
+    let toolHandler = null;
+    const dispatchMessage = (data) => {
+      for (const fn of windowListeners.get('message') || []) fn({ source: parentObj, origin: 'https://host.local', data });
+    };
+    const parentObj = {
+      postMessage(payload) {
+        posted.push(payload);
+        if (payload.method === 'ui/initialize') {
+          queueMicrotask(() => dispatchMessage({ jsonrpc: '2.0', id: payload.id, result: { hostContext: {} } }));
+        } else if (payload.method === 'ui/open-link') {
+          queueMicrotask(() => dispatchMessage({ jsonrpc: '2.0', id: payload.id, result: {} }));
+        } else if (payload.method === 'tools/call' && toolHandler) {
+          Promise.resolve(toolHandler(payload.params)).then((result) => {
+            dispatchMessage({ jsonrpc: '2.0', id: payload.id, result });
+          });
+        }
+      },
+    };
+    const ctx = {
+      document: doc,
+      window: {
+        parent: parentObj,
+        addEventListener(ev, fn) {
+          const list = windowListeners.get(ev) || [];
+          list.push(fn);
+          windowListeners.set(ev, list);
+        },
+      },
+      navigator: {},
+      URL,
+      setTimeout,
+      clearTimeout,
+      crypto: globalThis.crypto,
+    };
+    vm.runInNewContext(scriptMatch[1], ctx);
+    return {
+      rootEl,
+      posted,
+      setToolHandler: (fn) => { toolHandler = fn; },
+      sendNotification: (method, params) => dispatchMessage({ jsonrpc: '2.0', method, params }),
+      toolCalls: () => posted.filter((p) => p.method === 'tools/call').map((p) => JSON.parse(JSON.stringify(p.params))),
+      teardown: () => { for (const fn of windowListeners.get('pagehide') || []) fn(); },
+    };
+  };
+  const flush = () => new Promise((r) => setTimeout(r, 25));
+
+  const SIGNED_IN_UNCHECKED = {
+    connectionMode: 'direct',
+    signedIn: true,
+    accountEpoch: 7,
+    serverInstanceId: 'srv-1',
+    accountEmail: 'u@example.com',
+    termsAccepted: true,
+    tierLabel: 'AI Pro',
+    subscriptionTier: 'pro',
+    tierConfirmed: true,
+    eligibleModels: ['gemini-neon'],
+    quotaIncluded: false,
+    quotaRows: [],
+    history: { checked: false, enabled: null, checkedAt: null },
+    memory: { checked: false, enabled: null, checkedAt: null },
+  };
+
+  // 2. Direct OAuth auto-detects History + Memory on signed-in load; History ON + Memory OFF shows clean UI (zero warning cards).
+  const hClean = createHarness();
+  t.after(() => hClean.teardown());
+  hClean.setToolHandler((params) => {
+    if (params.arguments?.action === 'check_privacy') {
+      return {
+        structuredContent: {
+          ...SIGNED_IN_UNCHECKED,
+          history: { checked: true, enabled: true, checkedAt: '2026-12-13T20:00:00Z' },
+          memory: { checked: true, enabled: false, checkedAt: '2026-12-13T20:00:00Z' },
+        },
+      };
+    }
+    return { structuredContent: SIGNED_IN_UNCHECKED };
+  });
+  hClean.sendNotification('ui/notifications/tool-result', { structuredContent: SIGNED_IN_UNCHECKED });
+  await flush();
+  await flush();
+  assert.equal(hClean.toolCalls().filter((c) => c.arguments?.action === 'check_privacy').length, 1, 'signed-in Direct OAuth must auto-check History + Memory once');
+  assert.equal(hClean.rootEl.querySelector('[data-role="history-off-card"]'), null, 'no History warning when History is ON');
+  assert.equal(hClean.rootEl.querySelector('[data-role="memory-on-card"]'), null, 'no Memory warning when Memory is OFF');
+  assert.equal(hClean.rootEl.querySelector('[data-role="privacy-card"]'), null);
+
+  // 3. History OFF + Memory ON auto-detects and renders both warning cards; 1-click Turn off Memory + 2-step confirmed History ON/OFF work cleanly.
+  const hWarn = createHarness();
+  t.after(() => hWarn.teardown());
+  let currentMem = { checked: true, enabled: true, checkedAt: '2026-12-13T20:05:00Z' };
+  let currentHist = { checked: true, enabled: false, checkedAt: '2026-12-13T20:05:00Z' };
+  hWarn.setToolHandler((params) => {
+    if (params.arguments?.action === 'check_privacy') {
+      return { structuredContent: { ...SIGNED_IN_UNCHECKED, history: currentHist, memory: currentMem } };
+    }
+    if (params.arguments?.action === 'set_memory' && params.arguments?.enabled === false && params.arguments?.confirmed === true) {
+      currentMem = { checked: true, enabled: false, checkedAt: '2026-12-13T20:06:00Z' };
+      return { structuredContent: { ...SIGNED_IN_UNCHECKED, history: currentHist, memory: currentMem, notice: 'Memory OFF', noticeKind: 'ok' } };
+    }
+    if (params.arguments?.action === 'set_history' && typeof params.arguments?.enabled === 'boolean' && params.arguments?.confirmed === true) {
+      currentHist = { checked: true, enabled: params.arguments.enabled, checkedAt: '2026-12-13T20:07:00Z' };
+      return { structuredContent: { ...SIGNED_IN_UNCHECKED, history: currentHist, memory: currentMem, notice: 'History updated', noticeKind: 'ok' } };
+    }
+    return { structuredContent: { ...SIGNED_IN_UNCHECKED, history: currentHist, memory: currentMem } };
+  });
+  hWarn.sendNotification('ui/notifications/tool-result', { structuredContent: SIGNED_IN_UNCHECKED });
+  await flush();
+  await flush();
+  assert.ok(hWarn.rootEl.querySelector('[data-role="history-off-card"]'), 'History OFF must render warning card');
+  assert.match(hWarn.rootEl.querySelector('[data-role="history-off-warning"]')?.textContent || '', /forces Auto model selection/);
+  assert.ok(hWarn.rootEl.querySelector('[data-role="memory-on-card"]'), 'Memory ON must render warning card');
+  assert.ok(hWarn.rootEl.querySelector('[data-role="history-turn-on-btn"]'), 'History OFF card must offer confirmed Turn on button');
+  assert.ok(hWarn.rootEl.querySelector('[data-role="account-history-row"]'), 'Account card must show compact History status & toggle row');
+
+  // Official Google Activity page opens through ui/open-link with the fixed URL only.
+  await hWarn.rootEl.querySelector('[data-role="history-activity-btn"]').trigger('click');
+  await flush();
+  const openCalls = hWarn.posted.filter((p) => p.method === 'ui/open-link').map((p) => JSON.parse(JSON.stringify(p.params)));
+  assert.equal(openCalls.length, 1);
+  assert.equal(openCalls[0].url, 'https://myactivity.google.com/product/gemini');
+
+  // 1-click Turn off Memory sends confirmed set_memory with account epoch + serverInstanceId, then hides the Memory warning card.
+  await hWarn.rootEl.querySelector('[data-role="memory-turn-off-btn"]').trigger('click');
+  await flush();
+  assert.deepEqual(hWarn.toolCalls().at(-1), {
+    name: 'gemini_account_ui_action',
+    arguments: {
+      action: 'set_memory',
+      enabled: false,
+      confirmed: true,
+      expected_account_epoch: 7,
+      expected_server_instance_id: 'srv-1',
+    },
+  });
+  assert.equal(hWarn.rootEl.querySelector('[data-role="memory-on-card"]'), null, 'Memory warning card disappears once Memory is OFF');
+
+  // 2-step Turn on History from history-off-card: 1st click shows confirmation + cancel without calling RPC; Cancel clears; 2nd click sends confirmed set_history.
+  const callsBeforeHistOn = hWarn.toolCalls().length;
+  await hWarn.rootEl.querySelector('[data-role="history-turn-on-btn"]').trigger('click');
+  await flush();
+  assert.equal(hWarn.toolCalls().length, callsBeforeHistOn, 'first click on Turn on History must only arm confirmation');
+  assert.ok(hWarn.rootEl.querySelector('[data-role="history-off-confirm-note"]'));
+  await hWarn.rootEl.querySelector('[data-role="history-off-cancel-btn"]').trigger('click');
+  await flush();
+  assert.equal(hWarn.rootEl.querySelector('[data-role="history-off-confirm-note"]'), null);
+  assert.equal(hWarn.toolCalls().length, callsBeforeHistOn, 'Cancel must send zero RPCs');
+
+  await hWarn.rootEl.querySelector('[data-role="history-turn-on-btn"]').trigger('click');
+  await flush();
+  await hWarn.rootEl.querySelector('[data-role="history-turn-on-btn"]').trigger('click');
+  await flush();
+  assert.deepEqual(hWarn.toolCalls().at(-1), {
+    name: 'gemini_account_ui_action',
+    arguments: {
+      action: 'set_history',
+      enabled: true,
+      confirmed: true,
+      expected_account_epoch: 7,
+      expected_server_instance_id: 'srv-1',
+    },
+  });
+  assert.equal(hWarn.rootEl.querySelector('[data-role="history-off-card"]'), null, 'History OFF card disappears once History is ON');
+
+  // 2-step Turn off History from compact Account card row.
+  const callsBeforeHistOff = hWarn.toolCalls().length;
+  await hWarn.rootEl.querySelector('[data-role="account-history-toggle-btn"]').trigger('click');
+  await flush();
+  assert.equal(hWarn.toolCalls().length, callsBeforeHistOff, 'first click on Account card Turn off History must only arm confirmation');
+  assert.ok(hWarn.rootEl.querySelector('[data-role="account-history-confirm-note"]'));
+  await hWarn.rootEl.querySelector('[data-role="account-history-toggle-btn"]').trigger('click');
+  await flush();
+  assert.deepEqual(hWarn.toolCalls().at(-1), {
+    name: 'gemini_account_ui_action',
+    arguments: {
+      action: 'set_history',
+      enabled: false,
+      confirmed: true,
+      expected_account_epoch: 7,
+      expected_server_instance_id: 'srv-1',
+    },
+  });
+  assert.ok(hWarn.rootEl.querySelector('[data-role="history-off-card"]'), 'History OFF warning reappears after turning History OFF');
+
+  // 4. Gateway mode: ZERO privacy/history/memory warning cards and ZERO privacy RPC calls.
+  const gwHarness = createHarness();
+  t.after(() => gwHarness.teardown());
+  gwHarness.setToolHandler(() => ({
+    structuredContent: {
+      connectionMode: 'gateway',
+      signedIn: false,
+      gateway: { configured: true, url: 'http://127.0.0.1:18989', connected: true, models: ['gemini-neon'] },
+      history: { checked: false, enabled: null, checkedAt: null },
+      memory: { checked: false, enabled: null, checkedAt: null },
+    },
+  }));
+  gwHarness.sendNotification('ui/notifications/tool-result', {
+    structuredContent: {
+      connectionMode: 'gateway',
+      signedIn: false,
+      accountEpoch: 0,
+      gateway: { configured: true, url: 'http://127.0.0.1:18989', connected: true, models: ['gemini-neon'] },
+      history: { checked: false, enabled: null, checkedAt: null },
+      memory: { checked: false, enabled: null, checkedAt: null },
+    },
+  });
+  await flush();
+  assert.equal(gwHarness.rootEl.querySelector('[data-role="privacy-card"]'), null, 'Gateway mode must not show a privacy/history card');
+  assert.equal(gwHarness.rootEl.querySelector('[data-role="history-off-card"]'), null);
+  assert.equal(gwHarness.rootEl.querySelector('[data-role="memory-on-card"]'), null);
+  assert.equal(gwHarness.rootEl.querySelector('[data-role="account-history-row"]'), null);
+  assert.equal(gwHarness.rootEl.querySelector('[data-role="history-notice"]'), null);
+  assert.equal(gwHarness.toolCalls().filter((c) => ['check_history', 'check_privacy', 'set_history', 'set_memory'].includes(c.arguments?.action)).length, 0);
+
+  // 5. Signed-out Direct mode renders clean sign-in UI with no warning cards and no privacy RPC calls.
+  const outHarness = createHarness();
+  t.after(() => outHarness.teardown());
+  outHarness.setToolHandler(() => ({ structuredContent: { connectionMode: 'direct', signedIn: false, history: { checked: false, enabled: null, checkedAt: null }, memory: { checked: false, enabled: null, checkedAt: null } } }));
+  outHarness.sendNotification('ui/notifications/tool-result', {
+    structuredContent: { connectionMode: 'direct', signedIn: false, accountEpoch: 0, history: { checked: false, enabled: null, checkedAt: null }, memory: { checked: false, enabled: null, checkedAt: null } },
+  });
+  await flush();
+  assert.equal(outHarness.rootEl.querySelector('[data-role="history-off-card"]'), null);
+  assert.equal(outHarness.rootEl.querySelector('[data-role="memory-on-card"]'), null);
+  assert.equal(outHarness.rootEl.querySelector('[data-role="account-history-row"]'), null);
+  assert.equal(outHarness.toolCalls().filter((c) => ['check_history', 'check_privacy', 'set_history', 'set_memory'].includes(c.arguments?.action)).length, 0);
+
+  // 6. Partial auto check_privacy failure surfaces a compact incomplete-check card with Recheck, which clears once verified.
+  const partialHarness = createHarness();
+  t.after(() => partialHarness.teardown());
+  let partialAttempt = 0;
+  partialHarness.setToolHandler((params) => {
+    if (params.arguments?.action === 'check_privacy') {
+      partialAttempt++;
+      if (partialAttempt === 1) {
+        return {
+          structuredContent: {
+            connectionMode: 'direct',
+            signedIn: true,
+            serverInstanceId: 'srv-partial',
+            accountEpoch: 5,
+            history: { checked: true, enabled: true, checkedAt: '2026-04-18T00:00:00Z' },
+            memory: { checked: false, enabled: null, checkedAt: null },
+          },
+        };
+      }
+      return {
+        structuredContent: {
+          connectionMode: 'direct',
+          signedIn: true,
+          serverInstanceId: 'srv-partial',
+          accountEpoch: 5,
+          history: { checked: true, enabled: true, checkedAt: '2026-04-18T00:00:01Z' },
+          memory: { checked: true, enabled: false, checkedAt: '2026-04-18T00:00:01Z' },
+        },
+      };
+    }
+    return { structuredContent: { connectionMode: 'direct', signedIn: true, serverInstanceId: 'srv-partial', accountEpoch: 5 } };
+  });
+  partialHarness.sendNotification('ui/notifications/tool-result', {
+    structuredContent: {
+      connectionMode: 'direct',
+      signedIn: true,
+      serverInstanceId: 'srv-partial',
+      accountEpoch: 5,
+      history: { checked: false, enabled: null, checkedAt: null },
+      memory: { checked: false, enabled: null, checkedAt: null },
+    },
+  });
+  await flush();
+  const incompleteCard = partialHarness.rootEl.querySelector('[data-role="privacy-incomplete-card"]');
+  assert.ok(incompleteCard, 'partial check_privacy failure must surface a visible retry card');
+  const recheckBtn = incompleteCard.querySelector('[data-role="privacy-recheck-btn"]');
+  assert.ok(recheckBtn, 'incomplete-check card must offer a Recheck button');
+  await recheckBtn.trigger('click');
+  await flush();
+  assert.equal(partialAttempt, 2);
+  assert.equal(partialHarness.rootEl.querySelector('[data-role="privacy-incomplete-card"]'), null, 'successful Recheck must clear the incomplete-check card');
 });

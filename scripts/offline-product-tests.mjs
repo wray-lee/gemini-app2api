@@ -12,6 +12,7 @@ export const productTests = Object.freeze([
   'test/gateway-environment.test.mjs',
   'test/gateway-examples.test.mjs',
   'test/gateway-flash.test.mjs',
+  'test/gateway-helium-low.test.mjs',
   'test/gateway-foundation.test.mjs',
   'test/gateway-historical-tools.test.mjs',
   'test/gateway-http.test.mjs',
@@ -89,4 +90,5 @@ export const productTests = Object.freeze([
   'test/opencode-package-build.test.mjs',
   'test/cli-extension.test.mjs',
   'test/cli-package-build.test.mjs',
+  'test/probe-scripts.test.mjs',
 ]);

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { deflateSync } from 'node:zlib';
-import { fixture } from './gateway-fixture.mjs';
+import { fixture, textFrame } from './gateway-fixture.mjs';
 import { lengthDelimited as m, varintField as v } from '../native-wire/protobuf.mjs';
 
 const PACKAGE_VERSION = JSON.parse(
@@ -57,8 +57,8 @@ test('Gateway POST /mcp enforces API key auth, Streamable HTTP lifecycle, LFI bl
           ]),
         ),
         v(9, 1),
-        str(30, 'Used 4 Hydrogen model'),
-        v(41, 1),
+        str(30, 'Used auto model selection'),
+        v(41, 6),
         v(42, 1),
         m(8, m(2, Buffer.concat([str(1, 'google'), v(3, 4)]))),
       ]),
@@ -172,7 +172,7 @@ test('Gateway POST /mcp enforces API key auth, Streamable HTTP lifecycle, LFI bl
   assert.equal(lfiBody.result.isError, true);
   assert.match(lfiBody.result.content[0].text, /LOCAL_IMAGE_PATH_DISABLED/);
 
-  // 5. gemini_search routes native_search through Gateway pool using gemini-hydrogen and formats verified Markdown sources
+  // 5. gemini_search routes native_search through Gateway pool using gemini-auto and formats verified Markdown sources
   let seenSearchOpts = null;
   f.app.provider.openTurn = (_token, opts) => {
     seenSearchOpts = opts;
@@ -196,8 +196,11 @@ test('Gateway POST /mcp enforces API key auth, Streamable HTTP lifecycle, LFI bl
   });
   const searchBody = await searchRes.json();
   assert.equal(searchBody.result.isError, undefined, searchBody.result.content?.[0]?.text);
-  assert.equal(seenSearchOpts.modeCategory, 1);
-  assert.equal(seenSearchOpts.thinkingLevel, 1);
+  assert.equal(seenSearchOpts.modeCategory, null);
+  assert.equal(seenSearchOpts.thinkingLevel, null);
+  assert.equal(seenSearchOpts.smartModelSelection, true);
+  assert.equal(seenSearchOpts.temporaryChat, true);
+  assert.equal(searchBody.result._meta.model, 'gemini-auto');
   assert.equal(seenSearchOpts.allowNativeTools, true);
   assert.match(searchBody.result.content[0].text, /Grounded gateway answer\./);
   assert.match(searchBody.result.content[0].text, /### Sources/);
@@ -490,4 +493,84 @@ test('Gateway POST /mcp enforces API key auth, Streamable HTTP lifecycle, LFI bl
   const emptyObjRes = await f.api('/mcp', { method: 'POST', body: {} });
   assert.equal(emptyObjRes.status, 200);
   assert.equal((await emptyObjRes.json()).error.code, -32600);
+});
+
+test('Gateway POST /mcp is session-less: session headers are ignored and the chat session record is untouched', async (t) => {
+  const reply = (label) => () => ({
+    events: {
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'frame', bytes: textFrame(label, 3, 2) };
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      },
+    },
+    cancel() {},
+  });
+  const f = await fixture({ accountCount: 2, queueWaitMs: 5000, queueMaxPending: 16 });
+  t.after(f.close);
+  f.app.provider.openTurn = reply('Sessionless MCP reply');
+
+  const session = { 'X-Session-ID': 'mcp_sessionless_probe' };
+  const chat = (content) => f.api('/v1/chat/completions', {
+    method: 'POST',
+    headers: session,
+    body: { model: 'gemini-neon', messages: [{ role: 'user', content }] },
+  });
+  const mcp = () => f.api('/mcp', {
+    method: 'POST',
+    headers: session,
+    body: {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'ask_gemini', arguments: { prompt: 'mcp session probe', model: 'gemini-neon' } },
+    },
+  });
+
+  // 1. A chat turn establishes the session affinity and its session record.
+  const r1 = await chat('first chat turn');
+  assert.equal(r1.status, 200);
+  await r1.text();
+  const affinityAccount = f.app.overview().requests[0].accountId;
+  const sessionBefore = f.app.pool.listSessions();
+  assert.equal(sessionBefore.length, 1);
+  assert.equal(sessionBefore[0].accountId, affinityAccount);
+  const failoversBefore = f.app.pool.failovers.length;
+
+  // 2. /mcp carrying the SAME session header must neither join nor mutate that record.
+  //    With queueing on, a header-derived identity routed the admission reservation to the
+  //    round-robin account and logged a bogus account_unavailable failover against chat affinity.
+  const r2 = await mcp();
+  assert.equal(r2.status, 200);
+  assert.equal((await r2.json()).result.isError, undefined);
+  assert.equal(f.app.overview().requests[0].sessionSource, 'mcp');
+  assert.equal(f.app.pool.failovers.length, failoversBefore);
+  const sessionAfter = f.app.pool.listSessions();
+  assert.equal(sessionAfter.length, 1);
+  assert.equal(sessionAfter[0].accountId, affinityAccount);
+  assert.equal(sessionAfter[0].turns, sessionBefore[0].turns);
+  assert.equal(sessionAfter[0].lastUsedAt, sessionBefore[0].lastUsedAt);
+
+  // 3. The next chat turn still lands on the sticky account.
+  const r3 = await chat('second chat turn');
+  assert.equal(r3.status, 200);
+  await r3.text();
+  assert.equal(f.app.overview().requests[0].accountId, affinityAccount);
+
+  // 4. MCP-only traffic carrying a session header creates no session record at all.
+  const f2 = await fixture({ accountCount: 2, queueWaitMs: 5000, queueMaxPending: 16 });
+  t.after(f2.close);
+  f2.app.provider.openTurn = reply('MCP only reply');
+  const r4 = await f2.api('/mcp', {
+    method: 'POST',
+    headers: { 'X-Session-ID': 'mcp_only_session' },
+    body: {
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: { name: 'ask_gemini', arguments: { prompt: 'mcp only', model: 'gemini-neon' } },
+    },
+  });
+  assert.equal(r4.status, 200);
+  assert.equal((await r4.json()).result.isError, undefined);
+  assert.equal(f2.app.pool.listSessions().length, 0);
 });

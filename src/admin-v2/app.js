@@ -22,9 +22,12 @@ const S = {
   configCopied: false, lastInspectedRequestId: '', accountNotice: '', loginAcceptTerms: false,
   enterRoute: true, pendingRouteFocus: false, deepLink: {}, diagnosticsOpen: false, capabilitiesOpen: false, folds: {}, accountCategory: '',
   accountQuickFilter: '', selectedAccountId: '', pendingAccountLookup: '', preset: 'codex', drawerReturnFocus: null,
+  prefixCache: null, prefixCacheBusy: false, prefixCacheError: '',
   starPromptDismissed: pref('gemini_star_prompt_dismissed') === '1',
 };
 const GITHUB_REPO_URL = 'https://github.com/ShawTim/gemini-app2api';
+const GEMINI_ACTIVITY_URL = 'https://myactivity.google.com/product/gemini';
+const updates = { auto: pref('gemini_check_updates') === 'true', busy: false, result: null, next: 0 };
 const revealedKeys = new Map();
 const ZH_CN_PHRASES = [
   ['工作階段', '会话'], ['登入階段', '登录会话'], ['中繼資料', '元数据'], ['重新整理', '刷新'],
@@ -67,6 +70,7 @@ const words = {
   overview: ['Overview', '總覽', '总览'], accounts: ['Accounts', '帳戶', '账户'],
   sessions: ['Sessions & failovers', '工作階段與故障轉移', '会话与故障转移'], requests: ['Requests & errors', '請求與錯誤', '请求与错误'],
   models: ['Client setup', '客戶端設定', '客户端配置'], playground: ['Test request', '測試請求', '测试请求'], keys: ['API keys', 'API 金鑰', 'API 密钥'], settings: ['Settings', '設定', '设置'],
+  'prefix-cache': ['Prefix cache', '前綴重用', '前缀复用'],
   ready: ['Signed in', '已登入', '已登录'], signed_in: ['Signed in', '已登入', '已登录'], cooldown: ['Cooldown', '冷卻中', '冷却中'], auth_error: ['Authentication error', '驗證失敗', '认证失败'],
   login_required: ['Login required', '需要登入', '需要登录'], disabled: ['Disabled', '已停用', '已停用'], unknown: ['Unknown', '未知', '未知'],
   cancel: ['Cancel', '取消', '取消'], close: ['Close', '關閉', '关闭'], confirm: ['Confirm', '確認', '确认'], loading: ['Loading…', '讀取中…', '加载中…'],
@@ -109,6 +113,7 @@ const paths = {
   accounts: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   sessions: 'M3 12h4l3-8 4 16 3-8h4', requests: 'M5 3h14v18H5zM9 7h6M9 12h6M9 17h4',
   models: 'm12 3 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
+  'prefix-cache': 'M12 2 2 7l10 5 10-5-10-5zM2 12l10 5 10-5M2 17l10 5 10-5',
   playground: 'm8 5 11 7-11 7V5z',
   keys: 'M15 7a5 5 0 1 1-4 8L4 22H1v-3l7-7a5 5 0 0 1 7-5zM16 8h.01',
   settings: 'M4 7h16M4 17h16M8 4v6M16 14v6',
@@ -277,6 +282,8 @@ function safeError(error) {
     QUOTA_REFRESH_THROTTLED: L('Refreshed within the last 30s — please wait briefly before refreshing again.', '剛於 30 秒內更新過，請稍候再試。', '刚于 30 秒内更新过，请稍后再试。'),
     SUBSCRIPTION_RATE_LIMITED: L('Google temporarily rate-limited subscription lookups. Wait briefly and retry.', 'Google 暫時限制訂閱查詢頻率，請稍後重試。', 'Google 暂时限制订阅查询频率，请稍后重试。'),
     QUOTA_RATE_LIMITED: L('Google temporarily rate-limited usage lookups. Wait briefly and retry.', 'Google 暫時限制用量查詢頻率，請稍後重試。', 'Google 暂时限制用量查询频率，请稍后重试。'),
+    INVALID_PREFIX_CACHE_CLEAR: L('Invalid prefix-cache clear request. Please refresh and try again.', '無效的前綴重用清理請求，請重新整理後重試。', '无效的前缀复用清理请求，请刷新后重试。'),
+    ACCOUNT_NOT_FOUND: L('This account was not found. Refresh to view the latest pool.', '找不到此帳戶，請重新整理以檢視最新帳戶池。', '找不到此账户，请刷新以查看最新账户池。'),
     DEMO_ONLY: L('Demo only: this action did not contact a provider.', '僅為示範，此操作沒有連接供應商。'),
   };
   return `${messages[code] || L('The operation failed. Your current view and input have been retained. Check sanitized server diagnostics.', '操作失敗，已保留目前畫面及輸入。請檢查已清理的伺服器診斷資料。')} (${code}${error?.status ? ` · HTTP ${error.status}` : ''})`;
@@ -305,8 +312,9 @@ async function api(path, { method = 'GET', data, signal, onResponse } = {}) {
 }
 function expireSession() {
   modelTests.clear(); revealedKeys.clear();
-  quotaRefreshErrors.clear(); subscriptionRefreshErrors.clear(); accountDisclosures.clear();
-  S.epoch++; S.routeEpoch++; S.authenticated = false; S.csrf = ''; S.overview = null; S.accounts = null; S.keys = null; S.settings = null; S.draft = null; S.diagnostics = null; S.configCopied = false; S.lastInspectedRequestId = ''; S.folds = {}; S.deepLink = {}; S.accountNotice = '';
+  quotaRefreshErrors.clear(); subscriptionRefreshErrors.clear(); historyChecks.clear(); memoryChecks.clear(); historyBatch = null; memoryBatch = null; accountDisclosures.clear();
+  statusScan = null; statusChecked.clear();
+  S.epoch++; S.routeEpoch++; S.authenticated = false; S.csrf = ''; S.overview = null; S.accounts = null; S.keys = null; S.settings = null; S.draft = null; S.diagnostics = null; S.prefixCache = null; S.prefixCacheBusy = false; S.prefixCacheError = ''; S.configCopied = false; S.lastInspectedRequestId = ''; S.folds = {}; S.deepLink = {}; S.accountNotice = '';
   S.accountQuery = ''; S.accountStatus = ''; S.accountAttention = false; S.accountCategory = ''; S.accountQuickFilter = ''; S.selectedAccountId = ''; S.pendingAccountLookup = ''; closeAccountDrawer(false);
   S.loginAcceptTerms = false;
   S.lastLoaded = null; S.error = ''; S.settingsError = ''; S.settingsSaved = false; S.diagnosticsError = ''; S.testError = '';
@@ -356,18 +364,20 @@ function renderLogin() {
 }
 const descriptions = {
   overview: () => L('Status and recent activity.', '服務狀態與最近活動。'),
-  accounts: () => L('Usage, account access and a quick model check.', '用量、帳戶開關及快速模型測試。'),
+  accounts: () => L('Check plans, usage and chat history across your accounts.', '查看各帳戶的訂閱、用量和對話記錄設定。', '查看各账户的订阅、用量和对话历史记录设置。'),
   sessions: () => L('Follow sticky account assignments and recorded routing changes.', '追蹤固定帳戶分配及已記錄的路由變更。'),
   requests: () => L('Inspect recent outcomes. Request metadata only; never prompts or replies.', '檢視近期結果。僅顯示請求中繼資料，不含提示詞或回覆。'),
   models: () => L('Connect your app using the OpenAI-compatible API.', '透過 OpenAI 相容 API 連接你的應用程式。'),
   playground: () => L('Send a message and check the response.', '發送訊息，檢查模型回應。'),
   keys: () => L('Credentials for API clients, separate from your admin session.', '供 API 客戶端使用的憑證，與管理員登入階段分開。'),
+  'prefix-cache': () => L('Inspect live in-memory continuation handles per account and clear RAM entries manually.', '檢視各帳戶即時記憶體續接游標，並手動清理記憶體項目。', '查看各账户实时内存续接游标，并手动清理内存条目。'),
   settings: () => L('Bound resource usage and inspect privacy-conscious diagnostics.', '限制資源用量，檢視注重私隱的診斷資料。'),
 };
 function routeActions() {
-  if (S.route === 'accounts') return [btn([icon('refresh'), L('Refresh all', '全部更新')], () => startBulkRefresh('manual'), { id: 'refresh-all', class: 'primary', disabled: S.bulkBusy || S.loading, title: L('Read Google usage for all eligible accounts. No generation.', '查詢所有合資格帳戶的 Google 用量，不會生成回應。') }), signInControls()];
+  if (S.route === 'accounts') return [btn([icon('refresh'), L('Refresh all', '全部更新')], () => startBulkRefresh('manual'), { id: 'refresh-all', class: 'primary', disabled: S.bulkBusy || S.loading, title: L('Refresh usage, subscription and chat history settings. No model calls.', '更新帳戶用量、訂閱和對話記錄設定，不會呼叫模型。') }), signInControls()];
   if (S.route === 'keys') return btn([icon('plus'), L('Create key', '建立金鑰')], createKey, { id: 'create-key', class: 'primary' });
   if (S.route === 'requests') return btn([icon('download'), t('export')], () => exportRequests(), { id: 'export-requests', disabled: !S.overview });
+  if (S.route === 'prefix-cache') return btn([icon('refresh'), t('refresh')], () => refresh(), { id: 'refresh-prefix-cache', disabled: S.loading || S.prefixCacheBusy });
   return null;
 }
 function captureFocus() {
@@ -437,7 +447,7 @@ function fold(id, title, content, initiallyOpen = false, attrs = {}) {
 }
 function navLink(route) { return link(route, [icon(route), el('span', {}, t(route))], { 'data-route': route, 'aria-current': S.route === route ? 'page' : null }); }
 function autoRefreshControl() {
-  return el('label', { class: 'check-label auto-refresh' }, el('input', { id: 'auto-refresh', type: 'checkbox', role: 'switch', checked: S.auto, onChange: event => { S.auto = event.target.checked; savePref('gemini_quota_auto', String(S.auto)); if (S.auto) S.nextAuto = 0; scheduleRefresh(); maybeAutoRefresh(); } }), L('Auto refresh every 5 min', '每 5 分鐘自動更新'));
+  return el('label', { class: 'check-label auto-refresh' }, el('input', { id: 'auto-refresh', type: 'checkbox', role: 'switch', checked: S.auto, onChange: event => { S.auto = event.target.checked; savePref('gemini_quota_auto', String(S.auto)); if (S.auto) S.nextAuto = 0; scheduleRefresh(); maybeAutoRefresh(); } }), L('Auto refresh every 5 min', '每 5 分鐘自動更新', '每 5 分钟自动刷新'));
 }
 function desktopNavigation() {
   return el('nav', { class: 'daily-nav', 'aria-label': L('Main navigation', '主要導覽') }, ['accounts', 'keys', 'settings'].map(navLink));
@@ -518,6 +528,7 @@ function render() {
   const topbar = el('header', { class: 'topbar' }, brand(true), desktopNavigation(), el('div', { class: 'toolbar' },
     el('div', { class: 'endpoint-pill', id: 'topbar-endpoint' }, el('span', { class: 'live-dot', 'aria-hidden': true }), mono(base), btn(t('copy'), () => copy(base), { class: 'compact quiet', 'aria-label': L('Copy gateway Base URL', '複製閘道 Base URL') })),
     btn([icon('models'), L('Client setup', '客戶端設定')], () => goto('models'), { id: 'shortcut-models', class: `topbar-shortcut quiet${S.route === 'models' ? ' is-active' : ''}` }),
+    btn([icon('prefix-cache'), t('prefix-cache')], () => goto('prefix-cache'), { id: 'shortcut-prefix-cache', class: `topbar-shortcut quiet${S.route === 'prefix-cache' ? ' is-active' : ''}` }),
     btn([icon('playground'), t('playground')], () => goto('playground'), { id: 'shortcut-playground', class: `topbar-shortcut quiet${S.route === 'playground' ? ' is-active' : ''}` }),
     settingsDirty() && S.route !== 'settings' && link('settings', L('Unsaved settings draft', '有未儲存設定草稿'), { class: 'draft-indicator', id: 'settings-draft-indicator' }),
     topbarStarControl(),
@@ -527,6 +538,7 @@ function render() {
   const main = el('main', { id: 'main', class: 'main', tabindex: '-1' }, el('div', { class: 'page-heading' }, el('div', {}, el('h1', { id: 'page-title', tabindex: '-1' }, t(S.route)), el('p', {}, descriptions[S.route]())), el('div', { class: 'actions' }, routeActions())),
     el('div', { id: 'page-error', hidden: !S.error, role: 'alert', class: 'notice rose page-error' }, el('span', {}, S.error), btn(t('retry'), () => refresh())),
     starPromptBanner(),
+    updateNotice(),
     el('div', { id: 'page-content', 'data-page': S.route, 'aria-busy': String(S.loading) }, renderPage()));
   $('app').replaceChildren(el('div', { class: 'shell' }, el('div', { class: 'workspace' }, topbar, demoBanner, main)));
   renderAccountDrawer();
@@ -540,22 +552,25 @@ function select(id, options, value, action) {
 }
 function renderPage() {
   if (!S.overview) return S.loading ? el('div', { class: 'panel loading' }, brandMark(), t('loading')) : el('div', { class: 'panel' }, empty(L('No gateway snapshot', '尚無閘道資料'), L('Refresh to load the admin API. No demo data is shown in real mode.', '請重新整理以讀取管理 API。真實模式不會顯示示範資料。')));
-  const pages = { overview: overviewPage, accounts: accountsPage, sessions: sessionsPage, requests: requestsPage, models: modelsPage, playground: playgroundPage, keys: keysPage, settings: settingsPage };
+  const pages = { overview: overviewPage, accounts: accountsPage, sessions: sessionsPage, requests: requestsPage, models: modelsPage, playground: playgroundPage, keys: keysPage, 'prefix-cache': prefixCachePage, settings: settingsPage };
   const animate = S.enterRoute; S.enterRoute = false;
   return el('div', { class: `stack${animate ? ' content-enter' : ''}` }, pages[S.route]());
 }
 function updateContent() { const saved = captureFocus(); const container = $('page-content'); if (container) container.replaceChildren(renderPage()); renderAccountDrawer(); restoreFocus(saved); restoreDisplacedAccountFocus(saved); keepDrawerFocus(saved); }
 function scheduleRefresh() { clearInterval(S.timer); S.timer = S.authenticated ? setInterval(maybeAutoRefresh, 15000) : null; }
 function canAutoRefresh() {
-  return S.auto && S.authenticated && S.accounts !== null && !document.hidden && !S.bulkBusy && !S.loading && !S.actionBusy && !S.settingsBusy && !settingsDirty() && !$('action-dialog').open && !S.testBusy && ![...modelTests.values()].some(r => r.status === 'busy') && !quotaPending.size && !subscriptionPending.size && !document.activeElement?.matches('textarea,input:not([type="checkbox"]):not([type="radio"]),select:not(#account-status):not(#account-test-model)');
+  return S.auto && S.authenticated && S.accounts !== null && !document.hidden && !S.bulkBusy && !S.loading && !S.actionBusy && !S.prefixCacheBusy && !S.settingsBusy && !settingsDirty() && !$('action-dialog').open && !S.testBusy && ![...modelTests.values()].some(r => r.status === 'busy') && !quotaPending.size && !subscriptionPending.size && !document.activeElement?.matches('textarea,input:not([type="checkbox"]):not([type="radio"]),select:not(#account-status):not(#account-test-model)');
 }
-function maybeAutoRefresh() { if (canAutoRefresh() && Date.now() >= S.nextAuto) void startBulkRefresh('auto'); }
+function maybeAutoRefresh() {
+  if (canAutoRefresh() && Date.now() >= S.nextAuto) void startBulkRefresh('auto');
+  if (updates.auto && S.authenticated && !document.hidden && Date.now() >= updates.next) void checkVersion(false);
+}
 document.addEventListener('visibilitychange', () => { if (!document.hidden) maybeAutoRefresh(); });
 function bulkStatusText() {
   const j = S.bulkJob;
   if (S.bulkError) return L('Update failed. Showing previous values. Try again.', '更新失敗，顯示上次數字，請重試。');
   if (S.bulkBusy && j?.status !== 'running') return L('Starting usage check… Saved values stay visible.', '正在開始用量查詢… 會繼續顯示已儲存數值。');
-  if (!j) return L('Read-only usage check · no model generation', '唯讀用量查詢 · 不會生成模型回應');
+  if (!j) return L('Checks do not call a model', '查詢狀態不會消耗模型配額', '查询状态不消耗模型配额');
   const counts = L(`${j.updated} updated · ${j.missing} missing · ${j.failed} failed · ${j.skipped} skipped`, `${j.updated} 已更新 · ${j.missing} 未提供 · ${j.failed} 失敗 · ${j.skipped} 已略過`);
   return `${DEMO ? L('Simulated · ', '模擬 · ') : ''}${j.completed}/${j.total} · ${counts}${j.status === 'running' ? L(' · refreshing…', ' · 更新中…') : j.status === 'cancelled' ? L(' · cancelled', ' · 已取消') : L(' · finished', ' · 完成')}${j.failed ? L(' — failed accounts show previous values.', ' — 更新失敗的帳戶會顯示上次數值。') : ''}`;
 }
@@ -638,6 +653,7 @@ async function requestBulkJob(trigger, epoch) {
 async function startBulkRefresh(trigger = 'manual') {
   if (!S.authenticated || S.bulkBusy || document.hidden) return;
   S.bulkBusy = true; S.bulkError = ''; S.nextAuto = Date.now() + 300000; updateBulkUI();
+  if (S.route === 'accounts') void scanAccountStatus(trigger);
   const epoch = S.epoch;
   try {
     const result = await requestBulkJob(trigger, epoch);
@@ -681,6 +697,7 @@ async function refresh() {
     if (!S.settings) S.settings = overview.settings;
     if (route === 'accounts') { const result = await api('/accounts'); if (!Array.isArray(result.accounts)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.accounts = result.accounts; }
     if (route === 'keys') { const result = await api('/keys'); if (!Array.isArray(result.keys)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.keys = result.keys; }
+    if (route === 'prefix-cache') { const result = await api('/prefix-cache'); if (!result || typeof result !== 'object' || !Array.isArray(result.accounts)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) { S.prefixCache = result; S.prefixCacheError = ''; } }
     if (route === 'settings') { const result = await api('/settings'); if (!editableSettings.every(key => key in result)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.settings = result; }
   } catch (error) { if (epoch === S.epoch && S.authenticated) S.error = safeError(error); }
   finally {
@@ -691,7 +708,11 @@ async function refresh() {
       render();
       focusRouteTarget();
       scheduleRefresh();
-      if (queued) refresh(); else maybeAutoRefresh();
+      if (queued) refresh();
+      else {
+        maybeAutoRefresh();
+        if (S.route === 'accounts' && canAutoRefresh()) void scanAccountStatus('auto');
+      }
     }
   }
 }
@@ -872,8 +893,368 @@ async function refreshAccountQuota(account) {
     }
   }
 }
+const historyChecks = new Map();
+const memoryChecks = new Map();
+function accountPrivacyView(a) {
+  const blocked = quotaRefreshBlockReason(a), check = historyChecks.get(a.id);
+  const enabled = blocked ? null : check?.enabled;
+  const label = check?.pending ? L('Checking…', '查詢中…', '查询中…')
+    : !check || blocked ? L('Not checked', '尚未查詢', '尚未查询')
+    : check?.unconfirmed ? L('Not verified', '未能確認', '未能确认')
+    : enabled == null ? t('unknown') : enabled ? L('On', '已開啟', '已开启') : L('Off', '已關閉', '已关闭');
+  const badgeTone = enabled === false || check?.unconfirmed ? 'amber' : enabled === true ? 'teal' : '';
+  const hint = check?.throttled ? L('Wait 30 seconds between checks.', '每隔 30 秒可查詢一次。', '每隔 30 秒可查询一次。')
+    : check?.unconfirmed ? L('History change could not be verified — check again before relying on it.', '對話記錄變更未能確認，請重新查詢核實。', '历史记录变更未能确认，请重新查询核实。')
+    : check?.failed ? L('Could not check this setting.', '暫時無法取得設定。', '暂时无法获取设置。')
+    : check?.checkedAt && enabled == null ? L('Google did not report this setting.', 'Google 沒有提供這項設定的狀態。', 'Google 未提供这项设置的状态。')
+    : enabled === false ? L('Gemini History is off. Google forces Auto model selection for this account, so explicit models (Neon, Helium, Carbon) and YouTube summary will fail until turned on.', '此帳戶的 Gemini 對話記錄已關閉。Google 會強制改用 Auto 模型，明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要將失敗，需先開啟記錄。', '此账户的 Gemini 对话历史记录已关闭。Google 会强制使用 Auto 模型，明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要将失败，需先开启记录。')
+    : L('Explicit models (Neon, Helium, Carbon) and YouTube require Gemini History on and run as normal Gemini chats — use a dedicated Google account. Auto, Search, Image, Music and Video use temporary chat.', '明確指定模型（Neon、Helium、Carbon）與 YouTube 需開啟 Gemini 對話記錄並以一般對話執行，建議使用專用 Google 帳戶；Auto、搜尋、圖片、音樂與影片使用臨時對話。', '明确指定模型（Neon、Helium、Carbon）与 YouTube 需开启 Gemini 对话历史记录并以普通对话运行，建议使用专用 Google 账户；Auto、搜索、图片、音乐与视频使用临时对话。');
+
+  const mCheck = memoryChecks.get(a.id);
+  const mEnabled = blocked ? null : mCheck?.enabled;
+  const mLabel = mCheck?.pending ? L('Checking…', '查詢中…', '查询中…')
+    : !mCheck || blocked ? L('Not checked', '尚未查詢', '尚未查询')
+    : mCheck?.unconfirmed ? L('Not verified', '未能確認', '未能确认')
+    : mEnabled == null ? t('unknown') : mEnabled ? L('On', '已開啟', '已开启') : L('Off', '已關閉', '已关闭');
+  const mTone = mEnabled === true || mCheck?.unconfirmed ? 'amber' : mEnabled === false ? 'teal' : '';
+  const mHint = mCheck?.throttled ? L('Wait 30 seconds between checks.', '每隔 30 秒可查詢一次。', '每隔 30 秒可查询一次。')
+    : mCheck?.unconfirmed ? L('Memory change could not be verified — check again before relying on it.', '記憶設定變更未能確認，請重新查詢核實。', '记忆设置变更未能确认，请重新查询核实。')
+    : mCheck?.failed ? L('Could not check this setting.', '暫時無法取得設定。', '暂时无法获取设置。')
+    : mCheck?.checkedAt && mEnabled == null ? L('Google did not report this setting.', 'Google 沒有提供這項設定的狀態。', 'Google 未提供这项设置的状态。')
+    : mEnabled === true ? L('Strongly recommended to turn off: leaving Gemini Memory (Personal Intelligence) on lets API prompts and coding chats contaminate all conversations on this Google account.', '強烈建議關閉：開啟 Gemini 記憶（個人化智能）會讓 API 與程式開發對話滲入帳戶記憶，污染此 Google 帳戶上的所有對話。', '强烈建议关闭：开启 Gemini 记忆（个性化智能）会让 API 与编程对话渗入账号记忆，污染此 Google 账号上的所有对话。')
+    : L('Controls Gemini App Settings → Personal Intelligence → Memory (enable_personal_context_gemini). Turning off keeps API chats from contaminating other conversations without deleting existing chats.', '對應 Gemini App「設定 → 個人化智能 → 記憶」（enable_personal_context_gemini）。關閉可防止 API 對話污染其他對話，且不會刪除現有對話記錄。', '对应 Gemini App「设置 → 个性化智能 → 记忆」（enable_personal_context_gemini）。关闭可防止 API 对话污染其他对话，且不会删除现有对话记录。');
+
+  return el('div', { class: 'privacy-stack' },
+    el('section', { class: 'account-subscription', 'data-history': a.id },
+      el('div', { class: 'subscription-summary' }, el('strong', {}, L('Gemini chat history', 'Gemini 對話記錄', 'Gemini 对话历史记录')), badge(label, badgeTone, false, { 'data-history-status': '' }),
+        btn(L('Check history setting', '查看記錄設定', '查看历史记录设置'), () => requestHistory(a.id), { class: 'compact quiet', 'data-action': 'check-history', 'data-id': a.id, disabled: Boolean(blocked || check?.pending || accountBusy()) }),
+        !blocked && typeof enabled === 'boolean' && btn(enabled ? L('Turn off History', '關閉記錄', '关闭记录') : L('Turn on History', '開啟記錄', '开启记录'), () => confirmHistoryChange(a, !enabled), { class: enabled ? 'compact quiet' : 'compact primary', 'data-action': 'toggle-history', 'data-id': a.id, disabled: Boolean(check?.pending || accountBusy() || DEMO) })),
+      el('div', { class: 'subscription-meta help', role: 'status' }, blocked || hint,
+        el('a', { href: 'https://myactivity.google.com/product/gemini', target: '_blank', rel: 'noopener noreferrer' }, L('Manage on Google', '到 Google 管理對話記錄', '前往 Google 管理历史记录')),
+        !blocked && check?.checkedAt && el('time', { datetime: check.checkedAt }, L('Last checked ', '上次查詢：', '上次查询：') + date(check.checkedAt)))),
+    el('section', { class: 'account-subscription', 'data-memory': a.id },
+      el('div', { class: 'subscription-summary' }, el('strong', {}, L('Gemini Memory (Personal Intelligence)', 'Gemini 記憶（個人化智能）', 'Gemini 记忆（个性化智能）')), badge(mLabel, mTone, false, { 'data-memory-status': '' }),
+        btn(L('Check memory', '查看記憶設定', '查看记忆设置'), () => requestMemory(a.id), { class: 'compact quiet', 'data-action': 'check-memory', 'data-id': a.id, disabled: Boolean(blocked || mCheck?.pending || accountBusy()) }),
+        !blocked && typeof mEnabled === 'boolean' && btn(mEnabled ? L('Turn off Memory', '關閉記憶', '关闭记忆') : L('Turn on Memory', '開啟記憶', '开启记忆'), () => confirmMemoryChange(a, !mEnabled), { class: mEnabled ? 'compact primary' : 'compact quiet', 'data-action': 'toggle-memory', 'data-id': a.id, disabled: Boolean(mCheck?.pending || accountBusy() || DEMO) })),
+      el('div', { class: 'subscription-meta help', role: 'status' }, blocked || mHint,
+        !blocked && mCheck?.checkedAt && el('time', { datetime: mCheck.checkedAt }, L('Last checked ', '上次查詢：', '上次查询：') + date(mCheck.checkedAt)))));
+}
+function confirmHistoryChange(a, enabled) {
+  const title = enabled ? L('Turn on Gemini History?', '開啟 Gemini 對話記錄？', '开启 Gemini 对话历史记录？') : L('Turn off Gemini History?', '關閉 Gemini 對話記錄？', '关闭 Gemini 对话历史记录？');
+  const description = enabled
+    ? L('Required for explicit models (Neon, Helium, Carbon) and YouTube summary. Google will save non-temporary Gemini chats in this Google account’s History (you can configure auto-delete expiry in Google Gemini Activity). Verified by reading back.', '開啟後明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要將恢復可用；Google 會於此帳戶的 Gemini 歷史紀錄中保存非臨時對話（您可到 Google Gemini 活動設定自動刪除期限）。變更後會讀回驗證。', '开启后明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要将恢复可用；Google 会在此账户的 Gemini 历史记录中保存非临时对话（您可前往 Google Gemini 活动设置自动删除期限）。变更后会读回验证。')
+    : L('Warning: turning Gemini History off makes Google force Auto model selection, so explicit models (Neon, Helium, Carbon) and YouTube summary will fail on this account until turned back on. Auto, Search, Image, Music and Video still work. Verified by reading back.', '警告：關閉 Gemini 對話記錄後，Google 會強制改用 Auto 模型，此帳戶的明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要將無法使用（Auto、搜尋、生圖、音樂與影片仍可正常運作）。變更後會讀回驗證。', '警告：关闭 Gemini 对话历史记录后，Google 会强制使用 Auto 模型，此账户的明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要将无法使用（Auto、搜索、生图、音乐与视频仍可正常工作）。变更后会读回验证。');
+  confirmDialog(title, description, accountDisplayName(a) + ' · ' + a.id, async () => { await requestHistory(a.id, enabled); }, enabled ? L('Turn on History', '開啟記錄', '开启记录') : L('Turn off History', '關閉記錄', '关闭记录'), true);
+}
+function confirmMemoryChange(a, enabled) {
+  const title = enabled ? L('Turn on Gemini Memory?', '開啟 Gemini 記憶？', '开启 Gemini 记忆？') : L('Turn off Gemini Memory?', '關閉 Gemini 記憶？', '关闭 Gemini 记忆？');
+  const description = enabled
+    ? L('Turning on Gemini Memory (Personal Intelligence) lets Gemini learn from API and coding conversations on this Google account, which can contaminate all other chats.', '開啟 Gemini 記憶（個人化智能）會讓 Gemini 從此 Google 帳戶上的 API 與程式對話學習，可能污染所有其他對話。', '开启 Gemini 记忆（个性化智能）会让 Gemini 从此 Google 账号上的 API 与编程对话学习，可能污染所有其他对话。')
+    : L('Recommended for API accounts: turns off Settings → Personal Intelligence → Memory (enable_personal_context_gemini) for this Google account and verifies the change by reading back. Existing chats are not deleted.', 'API 帳戶強烈建議關閉：將停用此 Google 帳戶的「設定 → 個人化智能 → 記憶」（enable_personal_context_gemini）並讀回確認，不會刪除現有對話。', 'API 账号强烈建议关闭：将停用此 Google 账号的「设置 → 个性化智能 → 记忆」（enable_personal_context_gemini）并读回确认，不会删除现有对话。');
+  confirmDialog(title, description, accountDisplayName(a) + ' · ' + a.id, async () => { await requestMemory(a.id, enabled); }, enabled ? L('Turn on Memory', '開啟記憶', '开启记忆') : L('Turn off Memory', '關閉記憶', '关闭记忆'), true);
+}
+// Only an authenticated, visible Accounts page schedules read-only status checks.
+let statusScan = null, historyBatch = null, memoryBatch = null;
+const statusChecked = new Map();
+const canManageStatus = a => a.enabled && a.authenticationStatus === 'signed_in' && a.routingAllowed !== false;
+const activeAccount = id => S.accounts?.find(a => a.id === id && canManageStatus(a));
+const accountBusy = () => Boolean(statusScan || historyBatch?.busy || memoryBatch?.busy);
+function historyGroups() {
+  const eligible = (S.accounts || []).filter(canManageStatus);
+  const on = eligible.filter(a => historyChecks.get(a.id)?.enabled === true);
+  const offList = eligible.filter(a => historyChecks.get(a.id)?.enabled === false);
+  return { on, off: offList.length, offList, total: eligible.length, unknown: eligible.length - offList.length - on.length };
+}
+function memoryGroups() {
+  const eligible = (S.accounts || []).filter(canManageStatus);
+  const on = eligible.filter(a => memoryChecks.get(a.id)?.enabled === true);
+  const off = eligible.filter(a => memoryChecks.get(a.id)?.enabled === false).length;
+  return { on, off, total: eligible.length, unknown: eligible.length - off - on.length };
+}
+function memoryPanel() {
+  const { on, off, total, unknown } = memoryGroups();
+  const risk = on.length > 0 ? 'on' : total > 0 && off === total ? 'clear' : 'unknown';
+  const summary = memoryBatch?.busy
+    ? L(`Turning off Memory… ${memoryBatch.done}/${memoryBatch.total}`, `正在關閉記憶… ${memoryBatch.done}/${memoryBatch.total}`, `正在关闭记忆… ${memoryBatch.done}/${memoryBatch.total}`)
+    : memoryBatch?.summary
+      ? memoryBatch.summary
+      : statusScan
+        ? L(`Checking account status… ${statusScan.total - statusScan.waiting.size}/${statusScan.total}`, `正在查詢帳戶狀態… ${statusScan.total - statusScan.waiting.size}/${statusScan.total}`, `正在查询账户状态… ${statusScan.total - statusScan.waiting.size}/${statusScan.total}`)
+        : on.length > 0
+          ? L(`${on.length} account(s) have Memory ON · ${off} off · ${unknown} unchecked`, `${on.length} 個帳戶已開啟記憶 · ${off} 個已關閉 · ${unknown} 個未確認`, `${on.length} 个账号已开启记忆 · ${off} 个已关闭 · ${unknown} 个未确认`)
+          : L(`${off} / ${total} accounts confirmed Memory OFF · ${unknown} unchecked`, `${off} / ${total} 個帳戶已確認關閉記憶 · ${unknown} 個未確認`, `${off} / ${total} 个账号已确认关闭记忆 · ${unknown} 个未确认`);
+  return el('section', { class: 'privacy-panel', id: 'memory-panel', 'data-memory-risk': risk, 'aria-label': L('Gemini Memory protection', 'Gemini 記憶防護', 'Gemini 记忆防护') },
+    el('div', { class: 'privacy-copy' },
+      el('div', { class: 'row' },
+        el('strong', {}, on.length > 0
+          ? L('Strongly recommended: turn off Gemini Memory across API accounts', '強烈建議：立即關閉 API 帳戶的 Gemini 記憶（個人化智能）', '强烈建议：立即关闭 API 账号的 Gemini 记忆（个性化智能）')
+          : L('Gemini Memory (Personal Intelligence) guard', 'Gemini 記憶（個人化智能）防護', 'Gemini 记忆（个性化智能）防护')),
+        on.length > 0
+          ? badge(L(`${on.length} on`, `${on.length} 個開啟`, `${on.length} 个开启`), 'amber', true)
+          : risk === 'clear'
+            ? badge(L('All off', '已全部關閉', '已全部关闭'), 'teal', true)
+            : badge(L('Unchecked', '待檢查', '待检查'), '', true)),
+      el('p', { class: 'help' }, L('Explicit models require History on, so leaving Memory (enable_personal_context_gemini) on lets API prompts and code pollute all other conversations on the Google account. Turning Memory off does not delete existing chats or break explicit models.', '明確指定模型必須開啟對話記錄，若同時開啟「記憶（enable_personal_context_gemini）」，API 與程式碼對話會滲入帳戶記憶並污染所有其他對話。關閉記憶不會刪除舊對話，也不影響明確模型運作。', '明确指定模型必须开启历史记录，若同时开启「记忆（enable_personal_context_gemini）」，API 与代码对话会渗入账号记忆并污染所有其他对话。关闭记忆不会删除旧对话，也不影响明确模型运行。')),
+      el('p', { class: 'privacy-progress', role: 'status', id: 'memory-progress' }, summary)),
+    el('div', { class: 'privacy-actions' },
+      btn(L('Check status', '檢查狀態', '检查状态'), () => scanAccountStatus('manual'), { id: 'refresh-account-status-panel', class: 'quiet', disabled: DEMO || accountBusy() || !total }),
+      btn(L('Turn off Memory for all', '一鍵關閉全部記憶', '一键关闭全部记忆') + ' (' + on.length + ')', () => confirmMemoryBatch(on), { id: 'disable-all-memory', class: 'primary', disabled: DEMO || accountBusy() || !on.length })));
+}
+function confirmMemoryBatch(targets) {
+  if (!targets.length) return;
+  const ids = targets.map(a => a.id);
+  const names = targets.map(a => accountDisplayName(a)).join(', ');
+  confirmDialog(
+    L(`Turn off Gemini Memory for ${ids.length} account(s)?`, `關閉這 ${ids.length} 個帳戶的 Gemini 記憶？`, `关闭这 ${ids.length} 个账号的 Gemini 记忆？`),
+    L('Disables Settings → Personal Intelligence → Memory (enable_personal_context_gemini) for each selected Google account and verifies by reading back. Existing chats are not deleted and explicit models continue working normally.', '將為所選 Google 帳戶逐一關閉「設定 → 個人化智能 → 記憶」（enable_personal_context_gemini）並讀回確認。不會刪除現有對話，明確模型亦可繼續正常使用。', '将为所选 Google 账号逐一关闭「设置 → 个性化智能 → 记忆」（enable_personal_context_gemini）并读回确认。不会删除现有对话，明确模型也可继续正常使用。'),
+    names,
+    () => runMemoryBatchOff(ids),
+    L(`Turn off Memory (${ids.length})`, `關閉記憶（${ids.length}）`, `关闭记忆（${ids.length}）`),
+    true,
+  );
+}
+async function runMemoryBatchOff(ids) {
+  if (DEMO || accountBusy() || !ids.length) return;
+  const epoch = S.epoch;
+  const job = { busy: true, done: 0, ok: 0, failed: 0, total: ids.length, summary: '' };
+  memoryBatch = job; paintStatus();
+  try {
+    for (const id of ids) {
+      if (S.epoch !== epoch || !S.authenticated || memoryBatch !== job) break;
+      const ok = await requestMemory(id, false, true);
+      job.done++;
+      if (ok) job.ok++; else job.failed++;
+      paintStatus(id);
+    }
+    job.summary = job.failed
+      ? L(`Turned off Memory for ${job.ok}/${job.total} accounts (${job.failed} failed — retry individually).`, `已關閉 ${job.ok}/${job.total} 個帳戶的記憶（${job.failed} 個失敗，請個別重試）。`, `已关闭 ${job.ok}/${job.total} 个账号的记忆（${job.failed} 个失败，请单独重试）。`)
+      : L(`Verified Memory OFF for ${job.ok}/${job.total} accounts.`, `已確認關閉 ${job.ok}/${job.total} 個帳戶的記憶。`, `已确认关闭 ${job.ok}/${job.total} 个账号的记忆。`);
+    if (S.epoch === epoch && S.authenticated) toast(job.summary);
+  } finally {
+    job.busy = false;
+    if (S.epoch === epoch && S.authenticated) paintStatus();
+  }
+}
+function confirmHistoryBatchOn(targets) {
+  if (!targets.length) return;
+  const ids = targets.map(a => a.id);
+  const names = targets.map(a => accountDisplayName(a)).join(', ');
+  confirmDialog(
+    L(`Turn on Gemini History for ${ids.length} account(s)?`, `為這 ${ids.length} 個帳戶開啟 Gemini 對話記錄？`, `为这 ${ids.length} 个账号开启 Gemini 对话历史记录？`),
+    L('Enables Gemini Apps Activity / History (bard_activity_enabled) on each selected Google account and verifies by reading back so explicit models (Neon, Helium, Carbon) and YouTube summary work again. Non-temporary chats will be saved in each account’s Gemini History.', '將為所選 Google 帳戶逐一開啟 Gemini 對話記錄（bard_activity_enabled）並讀回確認，讓明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要恢復正常運作；非臨時對話會保存在各帳戶的 Gemini 歷史紀錄中。', '将为所选 Google 账号逐一开启 Gemini 对话历史记录（bard_activity_enabled）并读回确认，让明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要恢复正常运行；非临时对话会保存在各账号的 Gemini 历史记录中。'),
+    names,
+    () => runHistoryBatchOn(ids),
+    L(`Turn on History (${ids.length})`, `開啟記錄（${ids.length}）`, `开启记录（${ids.length}）`),
+    true,
+  );
+}
+async function runHistoryBatchOn(ids) {
+  if (DEMO || accountBusy() || !ids.length) return;
+  const epoch = S.epoch;
+  const job = { busy: true, done: 0, ok: 0, failed: 0, total: ids.length, summary: '' };
+  historyBatch = job; paintStatus();
+  try {
+    for (const id of ids) {
+      if (S.epoch !== epoch || !S.authenticated || historyBatch !== job) break;
+      const ok = await requestHistory(id, true, true);
+      job.done++;
+      if (ok) job.ok++; else job.failed++;
+      paintStatus(id);
+    }
+    job.summary = job.failed
+      ? L(`Turned on History for ${job.ok}/${job.total} accounts (${job.failed} failed — retry individually).`, `已開啟 ${job.ok}/${job.total} 個帳戶的對話記錄（${job.failed} 個失敗，請個別重試）。`, `已开启 ${job.ok}/${job.total} 个账号的历史记录（${job.failed} 个失败，请单独重试）。`)
+      : L(`Verified History ON for ${job.ok}/${job.total} accounts.`, `已確認開啟 ${job.ok}/${job.total} 個帳戶的對話記錄。`, `已确认开启 ${job.ok}/${job.total} 个账号的历史记录。`);
+    if (S.epoch === epoch && S.authenticated) toast(job.summary);
+  } finally {
+    job.busy = false;
+    if (S.epoch === epoch && S.authenticated) paintStatus();
+  }
+}
+function historyPulse() {
+  const { on, off, offList, total, unknown } = historyGroups();
+  const sub = historyBatch?.busy
+    ? L(`Turning on History… ${historyBatch.done}/${historyBatch.total}`, `正在開啟記錄… ${historyBatch.done}/${historyBatch.total}`, `正在开启记录… ${historyBatch.done}/${historyBatch.total}`)
+    : historyBatch?.summary
+      ? historyBatch.summary
+      : statusScan
+        ? L('Checking status… ', '正在查詢狀態… ', '正在查询状态… ') + (statusScan.total - statusScan.waiting.size) + '/' + statusScan.total
+        : L(off + ' off (Auto only) · ' + unknown + ' unchecked', off + ' 個已關閉（僅 Auto）· ' + unknown + ' 個未確認', off + ' 个已关闭（仅 Auto）· ' + unknown + ' 个未确认');
+  return el('article', { class: 'pulse-card', id: 'history-pulse' },
+    el('div', { class: 'pulse-head' }, el('span', {}, L('CHAT HISTORY', '對話記錄', '对话历史记录')),
+      off > 0 ? badge(L(off + ' off', off + ' 已關閉', off + ' 已关闭'), 'amber', true) : (versionTag() && badge(versionTag()))),
+    el('div', { class: 'pulse-main' }, el('span', { class: 'pulse-value number' }, num(on.length), el('small', {}, ' / ' + num(total))),
+      el('span', { class: 'pulse-sub' }, L('accounts with history on', '個帳戶已開啟記錄', '个账户已开启记录'))),
+    el('div', { class: 'row' },
+      el('div', { class: 'pulse-sub', id: 'history-progress', role: 'status' }, sub),
+      off > 0 && btn(L('Turn on all', '一鍵全開', '一键全开') + ' (' + off + ')', () => confirmHistoryBatchOn(offList), { id: 'enable-all-history', class: 'compact primary', disabled: DEMO || accountBusy() }),
+      btn(L('Refresh', '更新', '刷新'), () => scanAccountStatus('manual'), { id: 'refresh-account-status', class: 'compact quiet', disabled: DEMO || accountBusy() || !total })));
+}
+function accountStatusStrip(a) {
+  const eligible = canManageStatus(a), h = eligible ? historyChecks.get(a.id) : null, m = eligible ? memoryChecks.get(a.id) : null;
+  const sub = a.subscription;
+  const plan = sub?.source === 'official' && sub.status === 'ok' ? subscriptionLabel(sub) : null;
+  const checkingH = h?.pending || statusScan?.waiting.has(a.id);
+  const checkingM = m?.pending || statusScan?.waiting.has(a.id);
+  const history = !eligible ? L('Skipped', '略過', '跳过') : checkingH ? L('Checking…', '查詢中…', '查询中…')
+    : h?.enabled === false ? L('Off', '已關閉', '已关闭') : h?.enabled === true ? L('On', '已開啟', '已开启')
+    : h?.unconfirmed ? L('Unverified', '未確認', '未确认') : h?.throttled ? L('Wait 30s', '稍後重試', '稍后重试') : h?.failed ? L('Failed', '查詢失敗', '查询失败') : h?.checkedAt ? t('unknown') : L('Check', '查詢', '查询');
+  const historyLabel = L('History: ', '記錄：', '历史：') + history;
+  const historyDetail = h?.errorCode ? ` (${h.errorCode}${h.errorStatus ? ` · HTTP ${h.errorStatus}` : ''})` : '';
+  const memory = !eligible ? L('Skipped', '略過', '跳过') : checkingM ? L('Checking…', '查詢中…', '查询中…')
+    : m?.enabled === false ? L('Off', '已關閉', '已关闭') : m?.enabled === true ? L('On', '已開啟', '已开启')
+    : m?.unconfirmed ? L('Unverified', '未確認', '未确认') : m?.throttled ? L('Wait 30s', '稍後重試', '稍后重试') : m?.failed ? L('Failed', '查詢失敗', '查询失败') : m?.checkedAt ? t('unknown') : L('Check', '查詢', '查询');
+  const memoryLabel = L('Memory: ', '記憶：', '记忆：') + memory;
+  const memoryDetail = m?.errorCode ? ` (${m.errorCode}${m.errorStatus ? ` · HTTP ${m.errorStatus}` : ''})` : '';
+  return el('span', { class: 'account-status-strip', 'data-status-strip': a.id },
+    el('span', { class: 'plan-pill' }, plan || (checkingH ? L('Checking plan…', '查詢訂閱中…', '查询订阅中…') : L('Plan unknown', '訂閱未確認', '订阅未确认'))),
+    btn(historyLabel, () => requestHistory(a.id), {
+      class: 'history-chip', 'data-history-state': h?.enabled === true ? 'on' : h?.enabled === false ? 'off' : 'unknown',
+      'data-action': 'row-history', 'data-id': a.id, disabled: !eligible || Boolean(checkingH || accountBusy() || DEMO),
+      title: (h?.checkedAt ? L('Last checked: ', '上次查詢：', '上次查询：') + date(h.checkedAt) : historyLabel) + historyDetail,
+    }),
+    (m && (typeof m.enabled === 'boolean' || m.pending || m.failed || m.throttled || m.unconfirmed || m.checkedAt)) && btn(memoryLabel, () => requestMemory(a.id), {
+      class: 'memory-chip', 'data-memory-state': m?.enabled === false ? 'off' : m?.enabled === true ? 'on' : 'unknown',
+      'data-action': 'row-memory', 'data-id': a.id, disabled: !eligible || Boolean(checkingM || accountBusy() || DEMO),
+      title: (m?.checkedAt ? L('Last checked: ', '上次查詢：', '上次查询：') + date(m.checkedAt) : memoryLabel) + memoryDetail,
+    }));
+}
+function paintStatus(id) {
+  if (S.route !== 'accounts' || !S.authenticated) return;
+  const saved = captureFocus();
+  $('memory-panel')?.replaceWith(memoryPanel());
+  $('history-pulse')?.replaceWith(historyPulse());
+  for (const a of S.accounts || []) {
+    if (id && id !== a.id) continue;
+    const row = document.querySelector('[data-status-strip="' + CSS.escape(a.id) + '"]');
+    if (row) row.replaceWith(accountStatusStrip(a));
+  }
+  if (S.selectedAccountId && (!id || S.selectedAccountId === id)) renderAccountDrawer();
+  restoreFocus(saved); keepDrawerFocus(saved);
+}
+async function requestHistory(id, enabled, batch = false) {
+  if (DEMO || !S.authenticated || (!batch && accountBusy())) return false;
+  const previous = historyChecks.get(id);
+  if (previous?.pending) return false;
+  const write = typeof enabled === 'boolean';
+  const epoch = S.epoch, check = { pending: true };
+  if (!batch) historyBatch = null;
+  historyChecks.set(id, check);
+  if (!batch) paintStatus(id);
+  try {
+    const options = write ? { method: 'PATCH', data: { enabled, confirmed: true } } : { method: 'POST', data: {} };
+    const { history: result } = await api('/accounts/' + encodeURIComponent(id) + '/history', options);
+    if (write && result?.enabled !== enabled) throw { code: 'INVALID_RESPONSE' };
+    check.enabled = result.enabled;
+    check.checkedAt = result.checkedAt;
+    if (write && !batch && S.epoch === epoch) toast(enabled ? L('Gemini History turned on and verified.', '已開啟 Gemini 對話記錄並完成驗證。', '已开启 Gemini 对话历史记录并完成验证。') : L('Gemini History turned off and verified.', '已關閉 Gemini 對話記錄並完成驗證。', '已关闭 Gemini 对话历史记录并完成验证。'));
+    return true;
+  } catch (error) {
+    check.throttled = !write && Boolean(error?.code?.endsWith('_CHECK_THROTTLED'));
+    if (check.throttled && previous) Object.assign(check, { enabled: previous.enabled, checkedAt: previous.checkedAt });
+    check.errorCode = error?.code || '';
+    check.errorStatus = error?.status || null;
+    check.unconfirmed = write;
+    check.failed = true;
+    return false;
+  } finally {
+    check.pending = false;
+    if (!batch && S.epoch === epoch && S.authenticated) paintStatus(id);
+  }
+}
+async function requestMemory(id, enabled, batch = false) {
+  if (DEMO || !S.authenticated || (!batch && accountBusy())) return false;
+  const previous = memoryChecks.get(id);
+  if (previous?.pending) return false;
+  const write = typeof enabled === 'boolean';
+  const epoch = S.epoch, check = { pending: true };
+  if (!batch) memoryBatch = null;
+  memoryChecks.set(id, check);
+  if (!batch) paintStatus(id);
+  try {
+    const options = write ? { method: 'PATCH', data: { enabled, confirmed: true } } : { method: 'POST', data: {} };
+    const { memory: result } = await api('/accounts/' + encodeURIComponent(id) + '/memory', options);
+    if (write && result?.enabled !== enabled) throw { code: 'INVALID_RESPONSE' };
+    check.enabled = result.enabled;
+    check.checkedAt = result.checkedAt;
+    if (write && !batch && S.epoch === epoch) toast(enabled ? L('Gemini Memory turned on.', '已開啟 Gemini 記憶。', '已开启 Gemini 记忆。') : L('Gemini Memory turned off and verified.', '已關閉 Gemini 記憶並完成驗證。', '已关闭 Gemini 记忆并完成验证。'));
+    return true;
+  } catch (error) {
+    check.throttled = !write && Boolean(error?.code?.endsWith('_CHECK_THROTTLED'));
+    if (check.throttled && previous) Object.assign(check, { enabled: previous.enabled, checkedAt: previous.checkedAt });
+    check.errorCode = error?.code || '';
+    check.errorStatus = error?.status || null;
+    check.unconfirmed = write;
+    check.failed = true;
+    return false;
+  } finally {
+    check.pending = false;
+    if (!batch && S.epoch === epoch && S.authenticated) paintStatus(id);
+  }
+}
+async function eachAccount(ids, work) {
+  let next = 0;
+  async function worker() { while (next < ids.length) await work(ids[next++]); }
+  await Promise.all([worker(), worker()]);
+}
+async function scanAccountStatus(trigger) {
+  if (DEMO || accountBusy() || S.route !== 'accounts' || !S.authenticated || document.hidden) return;
+  const manual = trigger === 'manual';
+  const due = (S.accounts || []).filter(a => canManageStatus(a) && !historyChecks.get(a.id)?.pending && !memoryChecks.get(a.id)?.pending &&
+    (manual || Date.now() - (statusChecked.get(a.id) ?? -Infinity) >= 300000));
+  if (!due.length) return;
+  const job = { waiting: new Set(due.map(a => a.id)), total: due.length };
+  statusScan = job; historyBatch = null; memoryBatch = null; paintStatus();
+  const current = () => statusScan === job && S.authenticated && S.route === 'accounts' && !document.hidden && (manual || S.auto);
+  try {
+    await eachAccount([...job.waiting], async id => {
+      const account = activeAccount(id);
+      if (!current() || !account) return;
+      await requestHistory(id, undefined, true);
+      if (!current()) return;
+      await requestMemory(id, undefined, true);
+      if (!current()) return;
+      const last = Date.parse(account.subscription?.lastAttemptAt || account.subscription?.updatedAt || '');
+      if (!subscriptionPending.has(id) && (manual || !Number.isFinite(last) || Date.now() - last >= 3600000)) {
+        subscriptionPending.add(id);
+        try {
+          const { subscription } = await api('/accounts/' + encodeURIComponent(id) + '/subscription', { method: 'POST', data: {} });
+          if (statusScan === job && activeAccount(id)) {
+            activeAccount(id).subscription = subscription;
+            subscriptionRefreshErrors.delete(id);
+          }
+        } catch (e) {
+          if (statusScan === job && e.code !== 'SUBSCRIPTION_REFRESH_THROTTLED') subscriptionRefreshErrors.set(id, {code:e.code, message:safeError(e)});
+        } finally { subscriptionPending.delete(id); }
+      }
+      if (statusScan !== job) return;
+      statusChecked.set(id, Date.now()); job.waiting.delete(id); paintStatus(id);
+    });
+    if (current()) {
+      // Reconcile server-computed routing eligibility, without refreshing the whole page.
+      const { accounts } = await api('/accounts');
+      if (current() && Array.isArray(accounts)) {
+        for (const row of accounts) {
+          const a = activeAccount(row.id);
+          if (!a) continue;
+          Object.assign(a, { subscription: row.subscription, planExcludedModels: row.planExcludedModels, modelStates: row.modelStates });
+          const card = $('account-card-' + row.id);
+          card?.querySelector('.model-chips')?.replaceWith(accountModelChips(a));
+        }
+        $('pool-pulse')?.replaceWith(poolPulseGrid());
+      }
+    }
+  } catch (error) { if (statusScan === job) toast(safeError(error)); }
+  finally { if (statusScan === job) { statusScan = null; paintStatus(); } }
+}
 const subscriptionPending = new Set(), subscriptionRefreshErrors = new Map();
 const subscriptionTierLabel = tier => ({ free: L('Free', '免費'), plus: 'Google AI Plus', pro: 'Google AI Pro', ultra: 'Google AI Ultra', ultra_neon: L('Google AI Ultra · Neon tier', 'Google AI Ultra · Neon 層級') }[tier] || t('unknown'));
+function subscriptionLabel(s) {
+  const tier = subscriptionTierLabel(s.tier);
+  if (s.status !== 'ok') return tier;
+  if (s.promo === 'jio') return `${tier} · Jio`;
+  if (s.promo === 'student') return `${tier} · ${L('Student', '學生優惠', '学生优惠')}`;
+  return tier;
+}
 function accountSubscriptionView(a) {
   const s = a.subscription || {}, pending = subscriptionPending.has(a.id);
   const refreshErr = subscriptionRefreshErrors.get(a.id);
@@ -883,10 +1264,11 @@ function accountSubscriptionView(a) {
   const hasPrevious = !known && s.source === 'official' && s.updatedAt && s.tier && s.tier !== 'unknown';
   const blocked = quotaRefreshBlockReason(a);
   return el('section', { class: 'account-subscription', 'data-subscription': a.id, 'aria-label': L('Subscription tier', '訂閱層級') },
-    el('div', { class: 'subscription-summary' }, el('h3', { class: 'help', style: 'font-size:inherit;font-weight:inherit' }, L('Subscription', '訂閱')), badge(known ? subscriptionTierLabel(s.tier) : t('unknown'), known ? 'teal' : failed ? 'amber' : '', false, { 'data-subscription-tier': '' }),
+    el('div', { class: 'subscription-summary' }, el('h3', { class: 'help', style: 'font-size:inherit;font-weight:inherit' }, L('Subscription', '訂閱')), badge(known ? subscriptionLabel(s) : t('unknown'), known ? 'teal' : failed ? 'amber' : '', false, { 'data-subscription-tier': '' }),
       btn(pending ? L('Checking…', '查詢中…') : L('Check subscription', '查詢訂閱'), () => refreshAccountSubscription(a), { class: 'compact quiet', 'data-action': 'refresh-subscription', 'data-id': a.id, disabled: pending || Boolean(blocked), title: blocked || L('Read-only GetUserStatus tier; no generation or quota changes', '唯讀 GetUserStatus 層級，不會生成或更改配額') })),
     el('div', { class: 'subscription-meta help', role: 'status', 'aria-live': 'polite', 'data-subscription-feedback': '' },
       pending ? L('Checking Google subscription tier…', '正在查詢 Google 訂閱層級…') : throttled ? refreshErr.message : failed ? L('Current tier unknown — ', '目前層級未知 — ') + (refreshErr?.message || s.errorCode || 'SUBSCRIPTION_FETCH_FAILED') : known ? L('Google GetUserStatus access tier, not billing-owner proof.', 'Google GetUserStatus 回報的權限層級，不代表付款人證明。') : L('Not checked or no recognized tier returned.', '未查詢或未回報可識別層級。'),
+      known && s.promo === 'jio' && el('span', {}, L('The gateway skips this account for Carbon and high-resolution images. Standard images still work.', '閘道不會用此 Jio 帳戶處理 Carbon 或高解像度圖片請求，仍可生成普通圖片。', '网关不会用此 Jio 账户处理 Carbon 或高分辨率图片请求，仍可生成普通图片。')),
       hasPrevious && el('span', {}, L('Last confirmed: ', '上次確認：') + subscriptionTierLabel(s.tier)),
       s.updatedAt && el('time', { datetime: s.updatedAt, title: s.updatedAt, 'data-subscription-observed': '' }, L('Last checked ', '上次查詢 ') + date(s.updatedAt))));
 }
@@ -965,7 +1347,7 @@ function telemetryErrorChips(stats = {}) {
 }
 function overviewModelTelemetry() {
   const o = S.overview || {};
-  const models = o.models || ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite'];
+  const models = o.models || ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite'];
   const byModel = o.modelTelemetry?.byModel || {};
   return panel(
     L('Model Traffic & Reliability', '模型流量與穩定性分佈'),
@@ -998,7 +1380,7 @@ function overviewModelTelemetry() {
   );
 }
 function accountModelTelemetryView(a) {
-  const models = S.overview?.models || Object.keys(a.modelTelemetry || {}) || ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite'];
+  const models = S.overview?.models || Object.keys(a.modelTelemetry || {}) || ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite'];
   const matrix = a.modelTelemetry || {};
   return el('section', { class: 'drawer-section drawer-model-telemetry', 'data-account-model-telemetry': a.id },
     el('h3', { class: 'drawer-section-title' },
@@ -1075,9 +1457,12 @@ async function testAccountModel(a, model) {
 }
 const modelExcludedByPlan = (a, model) =>
   Array.isArray(a.planExcludedModels) && a.planExcludedModels.includes(model);
-// Both Neon and Carbon require Pro / Ultra (excluded on confirmed Free and Plus plans).
-const planExcludedLabel = () =>
-  L('Requires Pro / Ultra · not routed', '需 Pro / Ultra 方案 · 不路由', '需 Pro / Ultra 方案 · 不路由');
+const planExcludedLabel = (a, model) =>
+  model === 'gemini-carbon' && a.subscription?.promo === 'jio'
+    ? L('Jio · not routed', 'Jio · 不使用此帳戶', 'Jio · 不使用此账户')
+    : model === 'gemini-helium' && a.subscription?.tier === 'free'
+      ? L('Free plan · not routed (use auto / helium-low)', 'Free 方案 · 不路由（改用 auto / helium-low）', 'Free 方案 · 不路由（改用 auto / helium-low）')
+      : L('Requires Pro / Ultra · not routed', '需 Pro / Ultra 方案 · 不路由', '需 Pro / Ultra 方案 · 不路由');
 function modelStateLabel(state) {
   return ({ unverified: L('Not verified', '未驗證'), verified: L('Last verified', '曾成功驗證'), rejected: L('Previous upstream rejection', '曾被上游拒絕'), blocked: L('Previous account rejection (historical)', '過往帳戶拒絕紀錄') })[state] || L('Not verified', '未驗證');
 }
@@ -1086,12 +1471,12 @@ function accountModelStates(a) {
   const models = entries.length ? entries : (S.overview?.models || []).map(m => [m, { state: 'unverified' }]);
   return el('div', { class: 'compact-models', 'data-account-model-states': a.id }, models.map(([model, state]) => {
     const currentState = state?.state || 'unverified';
-    const planExcluded = currentState !== 'verified' && modelExcludedByPlan(a, model);
+    const planExcluded = modelExcludedByPlan(a, model);
     const result = modelTests.get(`${a.id}:${model}`), blocked = a.routingAllowed === false || a.authenticationStatus !== 'signed_in';
     return el('div', { class: 'compact-model-row', 'data-provider-model': model, 'data-provider-state': currentState, ...(planExcluded ? { 'data-plan-excluded': 'true' } : {}) },
       mono(model),
       el('div', { class: 'model-row-controls' },
-        badge(planExcluded ? planExcludedLabel(model) : modelStateLabel(currentState), currentState === 'verified' ? 'teal' : ['rejected', 'blocked'].includes(currentState) ? 'rose' : ''),
+        badge(planExcluded ? planExcludedLabel(a, model) : modelStateLabel(currentState), planExcluded ? '' : currentState === 'verified' ? 'teal' : ['rejected', 'blocked'].includes(currentState) ? 'rose' : ''),
         el('span', { role: 'status', class: `model-test-result ${result?.status || ''}`, title: result?.error || (result?.at ? date(result.at) : ''), 'data-model-test-result': '' }, result?.status === 'busy' ? '…' : result?.status === 'ok' ? 'OK' : result?.status === 'fail' ? 'Fail' : '—'),
         btn('Test', () => testAccountModel(a, model), { class: 'compact', 'data-action': 'test-model', 'data-id': a.id, 'data-model': model, disabled: blocked || result?.status === 'busy', title: blocked ? L('Account unavailable or excluded by routing policy', '帳戶未登入或被路由政策排除') : L('Test this account and model', '測試此帳戶及模型') })),
       result?.status === 'fail' && el('small', { class: 'model-test-error' }, result.error),
@@ -1153,14 +1538,14 @@ function accountInitials(a) {
   return (parts.length >= 2 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2)).toUpperCase();
 }
 function accountModelChips(a) {
-  const models = S.overview?.models || ['gemini-hydrogen', 'gemini-neon', 'gemini-carbon', 'gemini-flash-lite'];
+  const models = S.overview?.models || ['gemini-helium', 'gemini-helium-low', 'gemini-neon', 'gemini-carbon', 'gemini-flash-lite'];
   const states = a.modelStates || {};
   return el('div', { class: 'model-chips', 'aria-label': L('Model verification summary', '模型驗證摘要') }, models.map(m => {
     const st = states[m]?.state || 'unverified';
-    const planExcluded = st !== 'verified' && modelExcludedByPlan(a, m);
-    const short = m === 'gemini-hydrogen' ? 'hydrogen' : m === 'gemini-neon' ? 'neon' : m === 'gemini-carbon' ? 'carbon' : m === 'gemini-flash-lite' ? 'lite' : m;
-    const cls = st === 'verified' ? 'ok' : ['rejected', 'blocked'].includes(st) ? 'rejected' : planExcluded ? 'unavailable' : '';
-    const title = planExcluded ? `${m}: ${planExcludedLabel(m)}` : `${m}: ${modelStateLabel(st)}`;
+    const planExcluded = modelExcludedByPlan(a, m);
+    const short = m === 'gemini-helium' ? 'helium' : m === 'gemini-helium-low' ? 'helium-low' : m === 'gemini-neon' ? 'neon' : m === 'gemini-carbon' ? 'carbon' : m === 'gemini-flash-lite' ? 'lite' : m;
+    const cls = planExcluded ? 'unavailable' : st === 'verified' ? 'ok' : ['rejected', 'blocked'].includes(st) ? 'rejected' : '';
+    const title = planExcluded ? `${m}: ${planExcludedLabel(a, m)}` : `${m}: ${modelStateLabel(st)}`;
     return el('span', { class: `m-chip ${cls}`.trim(), title, 'data-model-chip': m, ...(planExcluded ? { 'data-plan-excluded': 'true' } : {}) }, el('i', { 'aria-hidden': true }), short);
   }));
 }
@@ -1198,28 +1583,25 @@ function poolPulseGrid() {
   const m = S.overview?.metrics || { requests: 0, errors: 0, successRate: null, p50Ms: null, p95Ms: null };
   const sample = (S.overview?.requests || []).filter(r => finite(r.durationMs) && r.durationMs >= 0).slice(0, 26).reverse();
   const maxMs = Math.max(1, ...sample.map(r => r.durationMs));
-  return el('section', { class: 'pulse-grid', id: 'pool-pulse', 'aria-label': L('Pool pulse summary', '帳戶池狀態脈搏') },
+  return el('section', { class: 'pulse-grid', id: 'pool-pulse', 'aria-label': L('Account summary', '帳戶概覽', '账户概览') },
     el('article', { class: 'pulse-card' },
-      el('div', { class: 'pulse-head' }, el('span', {}, L('ROUTABLE ACCOUNT POOL', '可路由帳戶池')), badge(routable > 0 ? L('Ready', '就緒') : L('Unavailable', '暫不可用'), routable > 0 ? 'teal' : 'amber', true)),
+      el('div', { class: 'pulse-head' }, el('span', {}, L('AVAILABLE ACCOUNTS', '可用帳戶', '可用账户')), badge(routable > 0 ? L('Ready', '就緒') : L('Unavailable', '暫不可用'), routable > 0 ? 'teal' : 'amber', true)),
       el('div', { class: 'pulse-main' }, el('span', { class: 'pulse-value number' }, num(routable), el('small', {}, ` / ${num(all.length)}`)), el('span', { class: 'pulse-sub' }, L(`${proCount} Pro+ · ${attnCount} attention`, `${proCount} Pro+ · ${attnCount} 需關注`))),
       el('div', { class: 'segmented-bar', 'aria-hidden': true }, all.length ? all.map(a => el('span', { style: `width:${100 / all.length}%;background:${!a.enabled && !accountHasAttention(a) ? 'var(--subtle)' : accountHasAttention(a) ? 'var(--amber)' : accountRoutingEligible(a) ? 'var(--teal)' : accountAtCapacity(a) ? 'var(--accent)' : 'var(--subtle)'}` })) : el('span', { style: 'width:100%;background:var(--border)' }))),
     el('article', { class: 'pulse-card' },
-      el('div', { class: 'pulse-head' }, el('span', {}, L('CURRENT WINDOW AVG', '目前視窗平均已用')), mono('GetUsageInfo')),
-      el('div', { class: 'pulse-main' }, el('span', { class: 'pulse-value number' }, avgUsed !== null ? `${num(avgUsed)}%` : t('unknown')), el('span', { class: 'pulse-sub' }, nextRefresh ? L('Refreshes ', '視窗更新 ') + date(nextRefresh, true) : L('Raw used % only', '僅顯示原始已用 %'))),
+      el('div', { class: 'pulse-head' }, el('span', {}, L('AVERAGE USAGE', '本期平均用量', '本期平均用量')), mono('GetUsageInfo')),
+      el('div', { class: 'pulse-main' }, el('span', { class: 'pulse-value number' }, avgUsed !== null ? `${num(avgUsed)}%` : t('unknown')), el('span', { class: 'pulse-sub' }, nextRefresh ? L('Resets ', '重設時間：', '重置时间：') + date(nextRefresh, true) : L('No reset time yet', '未有重設時間', '暂无重置时间'))),
       el('div', { class: 'segmented-bar', 'aria-hidden': true }, currentUsages.length ? currentUsages.map((pct, idx) => el('span', { style: `width:${pct / Math.max(1, currentUsages.length)}%;background:${idx % 2 ? 'var(--teal)' : 'var(--accent)'}` })) : el('span', { style: 'width:100%;background:var(--border)' }))),
     el('article', { class: 'pulse-card' },
-      el('div', { class: 'pulse-head' }, el('span', {}, L('GATEWAY THROUGHPUT', '閘道吞吐與成功率')), el('span', { class: 'mono pulse-accent' }, m.requests > 0 && finite(m.successRate) ? `${num(m.successRate)}% OK` : L('No samples', '未有樣本'))),
-      el('div', { class: 'pulse-main' }, el('span', { class: 'pulse-value number' }, num(m.requests), el('small', {}, L(' reqs', ' 請求'))), el('span', { class: 'pulse-sub number' }, sample.length ? `P50 ${duration(m.p50Ms)} · P95 ${duration(m.p95Ms)}` : L('Measured durations', '已量度延遲'))),
+      el('div', { class: 'pulse-head' }, el('span', {}, L('REQUESTS', '請求統計', '请求统计')), el('span', { class: 'mono pulse-accent' }, m.requests > 0 && finite(m.successRate) ? `${num(m.successRate)}% OK` : L('No samples', '未有樣本'))),
+      el('div', { class: 'pulse-main' }, el('span', { class: 'pulse-value number' }, num(m.requests), el('small', {}, L(' reqs', ' 請求'))), el('span', { class: 'pulse-sub number' }, sample.length ? `P50 ${duration(m.p50Ms)} · P95 ${duration(m.p95Ms)}` : L('No timing data yet', '未有耗時資料', '暂无耗时数据'))),
       el('div', { class: 'spark-bars', 'aria-hidden': true }, sample.length ? sample.map(r => el('i', { class: Number(r.status) >= 400 ? 'err' : null, style: `height:${Math.max(14, Math.round((r.durationMs / maxMs) * 100))}%` })) : el('i', { style: 'height:18%;opacity:0.25' }))),
-    el('article', { class: 'pulse-card' },
-      el('div', { class: 'pulse-head' }, el('span', {}, L('QUOTA EFFICIENCY', '配額效率策略')), versionTag() && badge(versionTag())),
-      el('div', { class: 'pulse-main' }, el('span', { class: 'pulse-value mono', style: 'font-size:15px' }, 'gemini-neon / hydrogen'), el('span', { class: 'pulse-sub pulse-accent' }, L('Neon ~1.6–2× quota vs Hydrogen', 'Neon 僅約 Hydrogen 1.6–2× 配額'))),
-      el('div', { class: 'pulse-sub' }, L('Both 256k · Hydrogen ~2× faster', '兩者均為 256k · Hydrogen 快約 2×'))));
+    historyPulse());
 }
 function presetSnippetText(preset = S.preset) {
   const base = gatewayBaseUrl();
   if (preset === 'cline') {
-    return `// Plan / Daily Flagship: gemini-neon (256k Pro · ~1.6-2x quota; gemini-argon aliases here)\n// Fast / High-Volume:    gemini-hydrogen (256k · ~2x faster)\n// Google AI Pro / Ultra: gemini-carbon\n{\n  "apiProvider": "openai",\n  "openAiBaseUrl": ${JSON.stringify(base)},\n  "openAiModelId": "gemini-neon"\n}`;
+    return `// Plan / Daily Flagship: gemini-neon (256k Pro · ~1.6-2x quota; gemini-argon aliases here)\n// Fast / High-Volume:    gemini-helium (256k · ~2x faster)\n// Google AI Pro / Ultra: gemini-carbon\n{\n  "apiProvider": "openai",\n  "openAiBaseUrl": ${JSON.stringify(base)},\n  "openAiModelId": "gemini-neon"\n}`;
   }
   if (preset === 'mcp') {
     const mcpUrl = gatewayMcpUrl();
@@ -1238,7 +1620,7 @@ function presetSnippetText(preset = S.preset) {
   if (preset === 'curl') {
     return `curl ${JSON.stringify(`${base}/chat/completions`)} \\\n  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"gemini-neon","messages":[{"role":"user","content":"Hi"}]}'`;
   }
-  return `model = "gemini-neon" # 256k Pro (~1.6-2x quota vs gemini-hydrogen)\nmodel_provider = "gemini_app2api"\n[model_providers.gemini_app2api]\nbase_url = ${JSON.stringify(base)}\nenv_key = "GEMINI_GATEWAY_KEY"\nwire_api = "responses"`;
+  return `model = "gemini-neon" # 256k Pro (~1.6-2x quota vs gemini-helium)\nmodel_provider = "gemini_app2api"\n[model_providers.gemini_app2api]\nbase_url = ${JSON.stringify(base)}\nenv_key = "GEMINI_GATEWAY_KEY"\nwire_api = "responses"`;
 }
 function bottomDeck() {
   const o = S.overview || {};
@@ -1435,7 +1817,7 @@ function renderAccountDrawer() {
   drawer.setAttribute('role', 'dialog');
   drawer.setAttribute('aria-modal', 'true');
   drawer.setAttribute('tabindex', '-1');
-  const plan = a.subscription?.source === 'official' && a.subscription?.tier && a.subscription.tier !== 'unknown' ? subscriptionTierLabel(a.subscription.tier) : '';
+  const plan = a.subscription?.source === 'official' && a.subscription?.tier && a.subscription.tier !== 'unknown' ? subscriptionLabel(a.subscription) : '';
   const routingLabel = accountRoutingLabel(a);
   const drawerBody = el('div', { class: 'drawer-body', id: 'drawer-body' },
     el('section', { class: 'drawer-section' },
@@ -1451,6 +1833,7 @@ function renderAccountDrawer() {
       el('div', { id: `drawer-raw-paths-${a.id}` }, accountRawRowIdentities(a))),
     accountQuotaView(a),
     accountSubscriptionView(a),
+    accountPrivacyView(a),
     el('section', { class: 'account-models', id: `account-models-${a.id}`, tabindex: '-1' }, el('h3', {}, L('Model Access & Verification', '模型存取與驗證')), accountModelStates(a)),
     accountModelTelemetryView(a),
     el('section', { class: 'drawer-section' },
@@ -1489,9 +1872,10 @@ function quickFilterPills() {
 }
 function accountsPage() {
   const models = S.overview?.models || [];
-  if (!models.includes(S.testModel)) S.testModel = models.includes('gemini-hydrogen') ? 'gemini-hydrogen' : (models[0] || '');
+  if (!models.includes(S.testModel)) S.testModel = models.includes('gemini-helium') ? 'gemini-helium' : (models[0] || '');
   return [S.accountNotice && notice(S.accountNotice, '', { id: 'account-onboarding-note' }), S.accountNotice && link('keys', L('Next: create a caller key →', '下一步：建立呼叫端金鑰 →'), { class: 'button' }),
     poolPulseGrid(),
+    memoryPanel(),
     el('section', { class: 'accounts-command', 'aria-label': L('Account controls', '帳戶控制項') },
       el('div', { class: 'refresh-strip' }, el('p', { id: 'bulk-status', class: 'help', role: 'status', 'aria-live': 'polite', 'data-state': S.bulkError || S.bulkJob?.failed ? 'error' : S.bulkBusy ? 'running' : 'idle' }, bulkStatusText()), autoRefreshControl()),
       el('div', { class: 'daily-filters' },
@@ -1510,7 +1894,6 @@ function accountResults() {
   return el('div', { class: 'account-list' }, categoryChip, el('p', { class: 'account-count', role: 'status' }, L(`${filtered.length} of ${all.length} accounts`, `${all.length} 個帳戶中顯示 ${filtered.length} 個`)),
     !filtered.length ? el('div', { class: 'panel' }, empty(all.length ? t('noMatch') : L('No accounts connected', '尚未連接帳戶'), all.length ? L('Try another search or clear filters.', '請嘗試其他搜尋或清除篩選。') : L('Choose Google sign-in to add your first account.', '選擇 Google 登入以新增第一個帳戶。')), all.length > 0 && btn(L('Clear filters', '清除篩選'), () => { S.accountQuery = ''; S.accountStatus = ''; S.accountCategory = ''; S.accountAttention = false; S.accountQuickFilter = ''; updateContent(); }, { id: 'clear-account-filters', class: 'account-clear' })) : filtered.map((a, i) => {
       const model = S.testModel, result = modelTests.get(`${a.id}:${model}`), blocked = a.routingAllowed === false || a.authenticationStatus !== 'signed_in';
-      const plan = a.subscription?.source === 'official' && a.subscription?.tier && a.subscription.tier !== 'unknown' ? subscriptionTierLabel(a.subscription.tier) : '';
       return el('article', { class: `account-card panel daily-account${S.selectedAccountId === a.id ? ' is-selected' : ''}`, id: `account-card-${a.id}`, tabindex: '-1', 'data-account-card': a.id, style: `--account-stagger:${Math.min(i, 5) * 24}ms`, 'aria-label': accountDisplayName(a) },
         el('div', { class: 'daily-account-main' },
           el('div', { class: 'daily-identity' },
@@ -1518,7 +1901,7 @@ function accountResults() {
               el('span', { class: 'avatar', 'aria-hidden': true }, accountInitials(a)),
               el('div', { class: 'identity-copy' },
                 el('button', { type: 'button', class: 'identity-title-btn', 'data-action': 'open-drawer-title', 'data-id': a.id, onClick: () => openAccountDrawer(a.id) }, el('h2', {}, accountDisplayName(a))),
-                el('div', { class: 'daily-identity-meta' }, plan && el('span', { class: 'plan-pill' }, plan), accountNeedsSignIn(a) && el('small', { class: 'identity-flag amber' }, L('Sign-in needed', '需要重新登入')), a.routingAllowed === false && el('small', { class: 'identity-flag muted', 'data-routing-excluded': '' }, L('Not used for requests', '不會用於請求')), accountModelChips(a))))),
+                el('div', { class: 'daily-identity-meta' }, accountStatusStrip(a), accountNeedsSignIn(a) && el('small', { class: 'identity-flag amber' }, L('Sign-in needed', '需要重新登入')), a.routingAllowed === false && el('small', { class: 'identity-flag muted', 'data-routing-excluded': '' }, L('Not used for requests', '不會用於請求')), accountModelChips(a))))),
           btn(t(a.enabled ? 'disable' : 'enable'), () => toggleAccount(a), { class: 'enabled-switch', role: 'switch', 'aria-checked': String(a.enabled), 'data-action': 'toggle-account', 'data-id': a.id, 'aria-label': `${t(a.enabled ? 'disable' : 'enable')} ${accountDisplayName(a)}` }),
           dailyQuota(a),
           el('div', { class: 'daily-test' },
@@ -1618,13 +2001,15 @@ function inspectRequest(raw) {
     btn([icon('download'), L('Export this request', '匯出此請求')], () => download('request', { schema: 'admin-request-metadata-v1', request: r }), { id: 'export-one-request' })), null);
 }
 function modelOptions() { return (S.overview.models || []).map(model => [model, model]); }
+// gemini-helium-low is pinned to thinking_level 1 (caller hints are ignored by the gateway).
+function playgroundThinkingLevel(model) { return model === 'gemini-helium-low' ? 1 : 2; }
 function snippet() {
   const base = location.protocol === 'file:' ? '<GATEWAY_ORIGIN>/v1' : `${location.origin}/v1`;
   const origin = location.protocol === 'file:' ? '<GATEWAY_ORIGIN>' : location.origin;
   const mcpUrl = `${origin}/mcp`;
   const model = S.clientModel || '<MODEL_ID>';
-  if (S.snippet === 'python') return `import os\nfrom openai import OpenAI\n\nclient = OpenAI(\n    base_url=${JSON.stringify(base)},\n    api_key=os.environ["GEMINI_GATEWAY_KEY"],\n)\nresponse = client.chat.completions.create(\n    model=${JSON.stringify(model)},\n    messages=[{"role": "user", "content": "Hello"}],\n    extra_body={"thinking_level": 2},\n)\nprint(response.choices[0].message.content)`;
-  if (S.snippet === 'javascript') return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: ${JSON.stringify(base)},\n  apiKey: process.env.GEMINI_GATEWAY_KEY,\n});\nconst response = await client.chat.completions.create({\n  model: ${JSON.stringify(model)},\n  messages: [{ role: "user", content: "Hello" }],\n  thinking_level: 2,\n});\nconsole.log(response.choices[0].message.content);`;
+  if (S.snippet === 'python') return `import os\nfrom openai import OpenAI\n\nclient = OpenAI(\n    base_url=${JSON.stringify(base)},\n    api_key=os.environ["GEMINI_GATEWAY_KEY"],\n)\nresponse = client.chat.completions.create(\n    model=${JSON.stringify(model)},\n    messages=[{"role": "user", "content": "Hello"}],\n    extra_body={"thinking_level": ${playgroundThinkingLevel(model)}},\n)\nprint(response.choices[0].message.content)`;
+  if (S.snippet === 'javascript') return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: ${JSON.stringify(base)},\n  apiKey: process.env.GEMINI_GATEWAY_KEY,\n});\nconst response = await client.chat.completions.create({\n  model: ${JSON.stringify(model)},\n  messages: [{ role: "user", content: "Hello" }],\n  thinking_level: ${playgroundThinkingLevel(model)},\n});\nconsole.log(response.choices[0].message.content);`;
   if (S.snippet === 'mcp-http') return JSON.stringify({
     mcpServers: {
       'gemini-app': {
@@ -1648,7 +2033,7 @@ function snippet() {
       },
     },
   }, null, 2);
-  return `curl ${JSON.stringify(`${base}/chat/completions`)} \\\n  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ model, messages: [{ role: 'user', content: 'Hello' }], thinking_level: 2 }, null, 2).replace(/'/g, "'\\''")}'`;
+  return `curl ${JSON.stringify(`${base}/chat/completions`)} \\\n  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ model, messages: [{ role: 'user', content: 'Hello' }], thinking_level: playgroundThinkingLevel(model) }, null, 2).replace(/'/g, "'\\''")}'`;
 }
 async function copyClientExample() {
   if (await copy(snippet(), L('Example copied. Run it in your client; no connection was tested.', '已複製範例。請在客戶端執行；尚未進行連線測試。'))) { S.configCopied = true; updateContent(); }
@@ -1696,10 +2081,10 @@ function playgroundPage() {
       el('label', {}, L('Message', '訊息'), el('textarea', { id: 'playground-prompt', rows: '7', value: S.prompt, disabled: S.testBusy, maxlength: '32000', placeholder: L('e.g. Reply with OK', '例如：請回覆 OK'), onInput: event => { S.prompt = event.target.value; const b = $('playground-review'); if (b) b.disabled = S.testBusy || !S.prompt.trim() || !S.testModel; } })),
       el('p', { class: 'help' }, DEMO ? L('Synthetic demo only; no provider request.', '只限合成示範，不會連接供應商。') : L('Uses the current routing policy and provider quota. Nothing is sent until you confirm.', '使用目前路由政策及供應商配額，確認前不會發送。')),
       el('div', { class: 'actions' }, el('button', { type: 'submit', id: 'playground-review', class: 'primary', disabled: S.testBusy || !S.prompt.trim() || !S.testModel }, icon('playground'), S.testBusy ? L('Sending…', '發送中…') : L('Send request', '發送請求')), S.testBusy && btn(L('Cancel', '取消'), () => S.testController?.abort(), { id: 'playground-cancel' })),
-      fold('test-request-details', L('Request details', '請求詳情'), el('p', { class: 'help' }, L('Admin-session request · thinking_level: 2 · non-streaming · no tools. Tests the gateway, not an external client API key. Content stays in this page memory, not exports or browser storage.', '管理員登入階段請求 · thinking_level: 2 · 非串流 · 不含工具。測試閘道，並非外部客戶端 API 金鑰。內容只留在頁面記憶體，不會加入匯出或瀏覽器儲存。')))))),
+      fold('test-request-details', L('Request details', '請求詳情'), el('p', { class: 'help' }, L(`Admin-session request · thinking_level: ${playgroundThinkingLevel(S.testModel)} · non-streaming · no tools. Tests the gateway, not an external client API key. Content stays in this page memory, not exports or browser storage.`, `管理員登入階段請求 · thinking_level: ${playgroundThinkingLevel(S.testModel)} · 非串流 · 不含工具。測試閘道，並非外部客戶端 API 金鑰。內容只留在頁面記憶體，不會加入匯出或瀏覽器儲存。`)))))),
     panel(L('Response', '回應'), null, body(el('div', { class: 'form-stack', 'aria-busy': String(S.testBusy) },
       el('p', { id: 'playground-state', role: 'status', class: 'help' }, S.testBusy ? L('Waiting for a response…', '正在等候回應…') : S.testError ? L('Request did not complete successfully.', '請求未成功完成。') : S.output ? L('Response received.', '已收到回應。') : L('No request sent yet.', '尚未發送請求。')),
-      result && el('div', { id: 'playground-result', class: 'test-result' }, badge(S.testError ? L('Failed / canceled', '失敗／已取消') : S.output ? L('Completed', '已完成') : L('Pending', '處理中'), S.testError ? 'rose' : S.output ? 'teal' : ''), mono(result.model), finite(result.status) && mono(`HTTP ${result.status}`), finite(result.durationMs) && mono(duration(result.durationMs)), fold('test-response-details', L('Response details', '回應詳情'), definition([[L('Requested thinking level', '請求 Thinking level'), '2'], [L('Resolved thinking level', '實際 Thinking level'), result.thinking ?? L('Not supplied', '未提供')], [L('Resolved native mode', '實際原生模式'), result.mode ?? L('Not supplied', '未提供')], [t('time'), date(result.at)]]))),
+      result && el('div', { id: 'playground-result', class: 'test-result' }, badge(S.testError ? L('Failed / canceled', '失敗／已取消') : S.output ? L('Completed', '已完成') : L('Pending', '處理中'), S.testError ? 'rose' : S.output ? 'teal' : ''), mono(result.model), finite(result.status) && mono(`HTTP ${result.status}`), finite(result.durationMs) && mono(duration(result.durationMs)), fold('test-response-details', L('Response details', '回應詳情'), definition([[L('Requested thinking level', '請求 Thinking level'), String(playgroundThinkingLevel(S.testModel))], [L('Resolved thinking level', '實際 Thinking level'), result.thinking ?? L('Not supplied', '未提供')], [L('Resolved native mode', '實際原生模式'), result.mode ?? L('Not supplied', '未提供')], [t('time'), date(result.at)]]))),
       S.testError && notice(S.testError, 'rose', { id: 'playground-error', role: 'alert' }),
       S.output && el('pre', { id: 'playground-output', tabindex: '0', 'aria-label': L('Test response', '測試回應') }, S.output),
       !S.testBusy && (S.output || S.testError) && el('div', { class: 'actions' }, S.output && btn([icon('copy'), L('Copy response', '複製回應')], () => copy(S.output), { id: 'copy-test-response' }), btn(L('Clear result', '清除結果'), () => { S.output = ''; S.testError = ''; S.testResult = null; updateContent(); }, { id: 'clear-test-result' }), link('requests', L('Request history →', '請求紀錄 →')))))))];
@@ -1804,6 +2189,180 @@ function prefixCacheStatsText(pc) {
     `实时统计：${pc.hits ?? 0} 次命中 · ${pc.misses ?? 0} 次未命中 · ${pc.seeds ?? 0} 次播种 · ${pc.fallbacks ?? 0} 次回退 · ${pc.bypasses ?? 0} 次跳过 · ${pc.evictions ?? 0} 次淘汰 · 节省 ${kb} KB · 游标 ${pc.entries ?? 0}/${maxEntries} · 每把 API 密钥上限 ${maxPerOwner}${rejectedText}`,
   );
 }
+function updateNotice() {
+  const result = updates.result;
+  return el('div', { id: 'update-notice', hidden: !result?.available || S.route === 'settings', class: 'notice teal' },
+    result?.available && link('settings', L('Gateway update available: ', '閘道有新版本：', '网关有新版本：') + 'v' + result.latest + ' →'));
+}
+async function checkVersion(manual) {
+  if (DEMO || updates.busy || !S.authenticated) return;
+  const epoch = S.epoch;
+  updates.busy = true;
+  updates.next = Date.now() + 86400000;
+  const paint = () => {
+    const saved = captureFocus();
+    $('software-update')?.replaceWith(updatePanel());
+    $('update-notice')?.replaceWith(updateNotice());
+    restoreFocus(saved);
+  };
+  paint();
+  try {
+    const result = await api('/updates/check', { method: 'POST', data: { manual } });
+    if (epoch === S.epoch) updates.result = result;
+  } catch { if (epoch === S.epoch) updates.result = { available: null }; }
+  finally { updates.busy = false; if (epoch === S.epoch) paint(); }
+}
+function updatePanel() {
+  const info = updates.result;
+  const status = updates.busy ? L('Checking…', '檢查中…', '检查中…')
+    : !info ? L('Not checked yet', '尚未檢查', '尚未检查')
+    : info.available == null ? L('Check failed. Your installation is unchanged.', '未能取得版本資料，現有版本不受影響。', '无法获取版本信息，现有版本不受影响。')
+    : (info.available ? L('New version: ', '有新版本：', '有新版本：') : L('Latest release: ', '最新正式版：', '最新正式版：')) + 'v' + info.latest;
+  return panel(L('Gateway updates', '閘道更新', '网关更新'), L('Installed: ', '目前版本：', '当前版本：') + versionTag(), body(el('div', { class: 'form-stack' },
+    el('p', { role: 'status', id: 'update-status' }, status, info?.checkedAt && ' · ' + date(info.checkedAt)),
+    el('label', { class: 'check-label' }, el('input', { type: 'checkbox', id: 'auto-version-check', checked: updates.auto, disabled: DEMO, onChange: e => {
+      updates.auto = e.target.checked; savePref('gemini_check_updates', String(updates.auto));
+      if (updates.auto) maybeAutoRefresh();
+    }}), L('Check GitHub daily while this console is open', '開啟管理台期間，每天向 GitHub 檢查一次新版本', '打开管理台期间，每天向 GitHub 检查一次新版本')),
+    el('p', { class: 'help' }, L('Checks do not install software or restart the gateway. Wait for active jobs to finish before upgrading.', '只檢查版本，不會自動安裝或重啟。請等所有請求完成後再更新。', '只检查版本，不会自动安装或重启。请等所有请求完成后再更新。')),
+    el('div', { class: 'actions' },
+      el('a', { class: 'button', target: '_blank', rel: 'noopener noreferrer', href: GITHUB_REPO_URL + '/releases/latest' }, L('Release notes ↗', '版本說明 ↗', '版本说明 ↗')),
+      btn(L('Copy Git fetch command', '複製 Git 下載指令', '复制 Git 下载命令'), () => copy('git fetch origin --tags'), { id:'copy-update-git' }),
+      btn(L('Copy GHCR pull command', '複製 Docker 映像檔下載指令', '复制 Docker 镜像下载命令'), () => copy('docker pull ghcr.io/shawtim/gemini-app2api:latest'), { id:'copy-update-docker' })))),
+    btn(L('Check for updates', '檢查更新', '检查更新'), () => checkVersion(true), { id: 'check-version', disabled: DEMO || updates.busy }), {id: 'software-update'});
+}
+function clearPrefixCache(scope, accountId = '') {
+  if (S.prefixCacheBusy) return;
+  const isAll = scope === 'all';
+  const pc = S.prefixCache;
+  const title = isAll
+    ? L('Clear all in-memory prefix cache?', '清除所有記憶體前綴重用游標？', '清除所有内存前缀复用游标？')
+    : L('Clear prefix cache for this account?', '清除此帳戶的前綴重用游標？', '清除此账户的前缀复用游标？');
+  const description = L(
+    'Removes in-memory continuation handles only. Active requests continue safely, and subsequent turns fall back to full replay. Google Gemini History is not modified.',
+    '只清除記憶體中的續接游標。執行中的請求不會中斷，後續回合會自動改以完整重播，不會修改或刪除 Google Gemini 歷史紀錄。',
+    '仅清除内存中的续接游标。运行中的请求不会中断，后续回合会自动改为完整重播，不会修改或删除 Google Gemini 历史记录。',
+  );
+  const context = isAll
+    ? L(`${num(pc?.entries ?? 0)} live RAM entries across all accounts`, `共 ${num(pc?.entries ?? 0)} 筆記憶體游標（所有帳戶）`, `共 ${num(pc?.entries ?? 0)} 条内存游标（所有账户）`)
+    : `${accountName(accountId)} · ${accountId}`;
+  const confirmLabel = isAll ? L('Clear all', '全部清除', '全部清除') : L('Clear account', '清除此帳戶', '清除此账户');
+  confirmDialog(title, description, context, async () => {
+    S.prefixCacheBusy = true; S.prefixCacheError = '';
+    const epoch = S.epoch;
+    try {
+      const payload = isAll ? { scope: 'all' } : { scope: 'account', accountId };
+      const res = await api('/prefix-cache/clear', { method: 'POST', data: payload });
+      if (epoch !== S.epoch || !S.authenticated) return false;
+      if (!res || !res.prefixCache || !Array.isArray(res.prefixCache.accounts)) throw { code: 'INVALID_RESPONSE' };
+      S.prefixCache = res.prefixCache;
+      if (S.overview) {
+        const { accounts: _accounts, ...summary } = res.prefixCache;
+        S.overview.prefixCache = summary;
+      }
+      const cleared = finite(res.cleared) ? res.cleared : 0;
+      const msg = L(
+        `Cleared ${num(cleared)} in-memory handle${cleared === 1 ? '' : 's'}.`,
+        `已清除 ${num(cleared)} 筆記憶體游標。`,
+        `已清除 ${num(cleared)} 条内存游标。`,
+      );
+      toast(DEMO ? `${t('demo')} · ${msg}` : msg);
+    } finally {
+      if (epoch === S.epoch) {
+        S.prefixCacheBusy = false;
+        if (S.authenticated) updateContent();
+      }
+    }
+  }, confirmLabel, true);
+}
+function prefixCachePage() {
+  const pc = S.prefixCache;
+  if (!pc) {
+    return [panel(t('prefix-cache'), null, S.loading
+      ? el('div', { class: 'loading' }, t('loading'))
+      : empty(L('Prefix cache not loaded', '尚未讀取前綴重用狀態', '尚未加载前缀复用状态'), L('Refresh to inspect live in-memory continuation handles.', '請重新整理以檢視即時記憶體續接游標。', '请刷新以查看实时内存续接游标。')))];
+  }
+  const idleMin = Math.max(1, Math.round((pc.idleTtlMs ?? 1500000) / 60000));
+  const maxAgeMin = Math.max(1, Math.round((pc.maxAgeMs ?? 3600000) / 60000));
+  const maxTurns = pc.maxTurnsPerConversation ?? 64;
+  const savedKb = (Number(pc.savedWireBytes || 0) / 1024).toFixed(1);
+  const rows = Array.isArray(pc.accounts) ? pc.accounts : [];
+  const summaryPanel = panel(
+    L('In-memory continuation handles', '記憶體續接游標總覽', '内存续接游标总览'),
+    L('RAM-only handles per gateway process — automatically cleared on restart.', '僅存於目前閘道程序的記憶體中，重啟後會自動清空。', '仅保存在当前网关进程的内存中，重启后会自动清空。'),
+    body(
+      el('div', { class: 'row' },
+        badge(pc.enabled ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用'), pc.enabled ? 'teal' : 'amber', true, { id: 'prefix-cache-status-badge' }),
+        badge(L('RAM only · cleared on restart', '僅存記憶體 · 重啟自動清空', '仅存内存 · 重启自动清空')),
+        !pc.enabled && link('settings', L('Enable in Settings →', '前往設定啟用 →', '前往设置启用 →'), { class: 'button compact quiet' }),
+      ),
+      el('div', { class: 'metrics', id: 'prefix-cache-metrics' },
+        metric(L('Live entries', '目前游標數', '当前游标数'), `${num(pc.entries ?? 0)} / ${num(pc.maxEntries ?? 128)}`, L(`Up to ${num(pc.maxEntriesPerOwner ?? 8)} per API key`, `每把 API 金鑰上限 ${num(pc.maxEntriesPerOwner ?? 8)}`, `每把 API 密钥上限 ${num(pc.maxEntriesPerOwner ?? 8)}`), 'prefix-cache'),
+        metric(L('Available', '可重用', '可复用'), num(pc.available ?? 0), L('Idle handles ready for next turn', '閒置游標，可供下一輪重用', '空闲游标，可供下一轮复用'), 'check'),
+        metric(L('In use', '使用中', '使用中'), num(pc.leased ?? 0), L('Leased by active requests', '正由執行中請求佔用', '正由运行中请求占用'), 'sessions'),
+        metric(L('Hits / Misses', '命中 / 未命中', '命中 / 未命中'), `${num(pc.hits ?? 0)} / ${num(pc.misses ?? 0)}`, L(`${savedKb} KB wire bytes saved`, `省下 ${savedKb} KB 傳輸量`, `节省 ${savedKb} KB 传输量`), 'clock'),
+      ),
+      el('p', { class: 'help mono', id: 'prefix-cache-summary-stats' }, prefixCacheStatsText(pc)),
+      el('p', { class: 'help', id: 'prefix-cache-limits' }, L(
+        `Idle expiry: ${idleMin} min · Maximum age: ${maxAgeMin} min · Max turns per handle: ${maxTurns}. Clearing handles never interrupts active requests.`,
+        `閒置到期：${idleMin} 分鐘 · 最長存活：${maxAgeMin} 分鐘 · 單一游標上限：${maxTurns} 輪。清理游標不會中斷執行中的請求。`,
+        `闲置过期：${idleMin} 分钟 · 最长存活：${maxAgeMin} 分钟 · 单个游标上限：${maxTurns} 轮。清理游标不会中断运行中的请求。`,
+      )),
+    ),
+    btn(L('Clear all', '全部清除', '全部清除'), () => clearPrefixCache('all'), { id: 'prefix-cache-clear-all', class: 'danger', disabled: S.prefixCacheBusy || !pc.entries }),
+    { id: 'prefix-cache-summary' },
+  );
+  const accountsPanel = panel(
+    L('Live handles by account', '各帳戶即時游標分佈', '各账户实时游标分布'),
+    L('Shows active RAM continuation handle counts per account. Prompts, replies, and Google conversation IDs are never exposed.', '僅顯示各帳戶目前的記憶體續接游標數量，不暴露任何提示詞、回覆或 Google 對話識別碼。', '仅显示各账户当前的内存续接游标数量，不暴露任何提示词、回复或 Google 对话标识。'),
+    rows.length
+      ? table(
+        [t('account'), L('Entries', '游標數', '游标数'), L('Available', '可重用', '可复用'), L('In use', '使用中', '使用中'), L('Turns', '累計輪次', '累计轮次'), L('Actions', '操作', '操作')],
+        rows.map(row => [
+          el('div', { class: 'form-stack' }, el('strong', {}, accountName(row.accountId)), mono(row.accountId)),
+          el('strong', { class: 'number', 'data-prefix-cache-entries': row.accountId }, num(row.entries ?? 0)),
+          el('span', { class: 'number', 'data-prefix-cache-available': row.accountId }, num(row.available ?? 0)),
+          el('span', { class: 'number', 'data-prefix-cache-leased': row.accountId }, num(row.leased ?? 0)),
+          el('span', { class: 'number', 'data-prefix-cache-turns': row.accountId }, num(row.turns ?? 0)),
+          btn(L('Clear', '清除', '清除'), () => clearPrefixCache('account', row.accountId), {
+            class: 'compact danger',
+            'data-action': 'clear-prefix-cache-account',
+            'data-id': row.accountId,
+            disabled: S.prefixCacheBusy || !row.entries,
+          }),
+        ]),
+        L('Prefix cache handles by account', '各帳戶前綴重用游標', '各账户前缀复用游标'),
+      )
+      : empty(L('No accounts in pool', '帳戶池尚無帳戶', '账户池暂无账户'), L('Sign in with a Google account on Accounts to begin routing.', '請先在帳戶頁登入 Google 帳戶以開始路由。', '请先在账户页登录 Google 账户以开始路由。')),
+    null,
+    { id: 'prefix-cache-accounts' },
+  );
+  const historyPanel = panel(
+    L('Google Gemini History & auto-delete', 'Google Gemini 對話歷史與自動刪除設定', 'Google Gemini 对话历史与自动删除设置'),
+    L('Clearing RAM handles here does not modify or delete saved conversations in Google Gemini History.', '在此清除記憶體游標不會修改或刪除 Google Gemini 歷史紀錄中的已儲存對話。', '在此清除内存游标不会修改或删除 Google Gemini 历史记录中的已保存对话。'),
+    body(
+      el('p', { class: 'help' }, L(
+        'Explicit model turns (Neon, Carbon, Helium) are saved in the signed-in Google account’s Gemini History. To automatically expire old chats (for example, after 3 months) or manually clear past activity, configure Google’s native auto-delete policy directly in Gemini Activity. Because the Google account owner can view saved history, this gateway is recommended for personal, self-hosted use on dedicated Google accounts.',
+        '明確指定模型（Neon、Carbon、Helium）的對話會保存在所登入 Google 帳戶的 Gemini 歷史紀錄中。如需自動清除舊對話（例如設定為 3 個月自動刪除）或手動清理過往紀錄，請直接前往 Google Gemini 活動頁面設定官方自動刪除期限。由於該 Google 帳戶持有人可檢視已儲存的對話歷史，本閘道建議僅供個人自建自用並搭配專用 Google 帳戶。',
+        '明确指定模型（Neon、Carbon、Helium）的对话会保存在所登录 Google 账户的 Gemini 历史记录中。如需自动清除旧对话（例如设为 3 个月自动删除）或手动清理过往记录，请直接前往 Google Gemini 活动页面设置官方自动删除期限。由于该 Google 账户持有人可查看已保存的对话历史，本网关建议仅供个人自建自用并搭配专用 Google 账户。',
+      )),
+      el('div', { class: 'actions' },
+        el('a', {
+          id: 'prefix-cache-google-activity-link',
+          class: 'button primary',
+          href: GEMINI_ACTIVITY_URL,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          referrerpolicy: 'no-referrer',
+        }, L('Manage auto-delete in Google Gemini Activity ↗', '前往 Google Gemini 活動設定自動刪除期限 ↗', '前往 Google Gemini 活动设置自动删除期限 ↗')),
+        link('settings', L('Prefix cache settings →', '前綴重用設定 →', '前缀复用设置 →'), { class: 'button quiet' }),
+      ),
+    ),
+    null,
+    { id: 'prefix-cache-history-note' },
+  );
+  return [summaryPanel, accountsPanel, historyPanel];
+}
 function settingsPage() {
   const settings = S.settings || {}, draft = { ...Object.fromEntries(editableSettings.map(k => [k, settings[k]])), ...(S.draft || {}) };
   const names = {
@@ -1827,8 +2386,8 @@ function settingsPage() {
     el('fieldset', {}, el('legend', {}, L('Sticky routing sessions', '固定路由工作階段')), el('div', { class: 'form-grid' }, field('sessionTtlMs'), field('maxSessions'))),
     el('fieldset', {}, el('legend', {}, L('Remote image URLs', '遠端圖片網址')), el('label', { class: 'check-label' }, el('input', { id: 'setting-allowRemoteImages', name: 'allowRemoteImages', type: 'checkbox', role: 'switch', checked: draft.allowRemoteImages === true, disabled: S.settingsBusy, 'aria-describedby': 'remote-images-help', onChange: event => changed('allowRemoteImages', event.target.checked) }), L('Allow remote image URLs', '允許遠端圖片 URL')), el('p', { class: 'help', id: 'remote-images-help' }, L('Off by default. When enabled, the gateway downloads public images and uploads them to Google. The image host sees the gateway IP. Public-address, redirect, size and timeout protections always apply. Base64 images are unaffected. Save to apply to new requests; requests already running may finish.', '預設關閉。開啟後，閘道會下載公網圖片並上傳 Google；圖片網站會見到閘道 IP。公網位址、重新導向、大小及逾時保護一直有效。Base64 圖片不受影響。儲存後套用至新請求；已執行的請求可能繼續完成。'))),
     el('fieldset', {}, el('legend', {}, L('MCP endpoint (POST /mcp)', 'MCP 端點（POST /mcp）')), el('label', { class: 'check-label' }, el('input', { id: 'setting-mcpEnabled', name: 'mcpEnabled', type: 'checkbox', role: 'switch', checked: draft.mcpEnabled !== false, disabled: S.settingsBusy, 'aria-describedby': 'mcp-enabled-help', onChange: event => changed('mcpEnabled', event.target.checked) }), L('Enable MCP Streamable HTTP endpoint', '啟用 MCP Streamable HTTP 端點')), el('p', { class: 'help', id: 'mcp-enabled-help' }, L('On by default. Exposes ask_gemini, gemini_search, and gemini_quota at POST /mcp using the same Bearer API keys, Origin allowlist, and multi-account pool. Local image file paths are blocked on HTTP /mcp. Save to apply to new requests; requests already running may finish.', '預設開啟。於 POST /mcp 提供 ask_gemini、gemini_search 與 gemini_quota 工具，共用 Bearer API 金鑰、Origin 白名單及多帳戶路由池；HTTP /mcp 會封鎖本機圖片檔案路徑。儲存後套用至新請求；已執行的請求可能繼續完成。'))),
-    el('fieldset', {}, el('legend', {}, L('Native YouTube analysis (native_youtube)', '原生 YouTube 影片分析（native_youtube）', '原生 YouTube 视频分析（native_youtube）')), el('label', { class: 'check-label' }, el('input', { id: 'setting-nativeYoutubeEnabled', name: 'nativeYoutubeEnabled', type: 'checkbox', role: 'switch', checked: draft.nativeYoutubeEnabled === true, disabled: S.settingsBusy, 'aria-describedby': 'native-youtube-help native-youtube-risk', onChange: event => changed('nativeYoutubeEnabled', event.target.checked) }), L('Enable Native YouTube video analysis', '啟用原生 YouTube 影片分析', '启用原生 YouTube 视频分析')), el('p', { class: 'help', id: 'native-youtube-help' }, L('Off by default (can also be defaulted via GATEWAY_NATIVE_YOUTUBE=1|0 or set via gemini-gateway native-youtube). Enables native_youtube on /v1/* and gemini_youtube on POST /mcp using Google native youtube_tool. Ordinary turns and native_search stay temporaryChat: true. Save to apply to new requests.', '預設關閉（亦可透過 GATEWAY_NATIVE_YOUTUBE=1|0 設預設值，或用 gemini-gateway native-youtube 指令控制）。開啟後於 /v1/* 提供 native_youtube 及於 POST /mcp 提供 gemini_youtube；一般對話及 native_search 仍維持臨時對話（temporaryChat: true）。儲存後套用至新請求。', '默认关闭（也可通过 GATEWAY_NATIVE_YOUTUBE=1|0 设置默认值，或用 gemini-gateway native-youtube 命令控制）。开启后在 /v1/* 提供 native_youtube 并在 POST /mcp 提供 gemini_youtube；普通对话及 native_search 仍维持临时对话（temporaryChat: true）。保存后应用于新请求。')), notice(L('Risk & boundary: Google upstream has no YouTube-only scope — each native_youtube turn temporarily disables temporaryChat with global native tools enabled. The gateway rejects and withholds any response reporting other native tools (502) and runs best-effort DeleteConversation cleanup afterward, but cannot prevent Google server-side from attempting connected personal extensions (e.g. Gmail/Drive) under prompt injection, and a network error during cleanup may leave that conversation in Gemini history (conversationCleanedUp: false). Enable only for trusted callers, or disable personal Workspace extensions / use a dedicated Google account when sharing access.', '風險與邊界：Google 上游協議沒有「僅限 YouTube」權限鎖，每次 native_youtube 回合均須暫時停用 temporaryChat 並開啟全域原生工具。閘道會攔截並扣留任何回報非 YouTube 工具的回應（502），並於結束後盡力以 DeleteConversation 刪除該對話，但無法阻止 Google 伺服器端在遭遇提示詞注入時嘗試存取已連結的個人擴充功能（如 Gmail／Drive）；若刪除時斷網，該回合亦可能殘留於 Gemini 歷史紀錄（conversationCleanedUp: false）。建議只對受信任呼叫端啟用；如需共用存取，請關閉個人 Workspace 擴充功能或改用不含私人資料的獨立帳號。', '风险与边界：Google 上游协议没有“仅限 YouTube”权限锁，每次 native_youtube 回合均须暂时停用 temporaryChat 并开启全局原生工具。网关会拦截并扣留任何回报非 YouTube 工具的响应（502），并在结束后尽力通过 DeleteConversation 删除该对话，但无法阻止 Google 服务器端在遭遇提示词注入时尝试访问已关联的个人扩展（如 Gmail/Drive）；若删除时断网，该回合也可能残留在 Gemini 历史记录中（conversationCleanedUp: false）。建议仅对受信任调用方启用；如需共享访问，请关闭个人 Workspace 扩展或改用不含私人数据的独立账号。'), 'amber', { id: 'native-youtube-risk' })),
-    el('fieldset', {}, el('legend', {}, L('Prefix cache (Robin continuation)', '前綴重用（Robin 對話續接）', '前缀复用（Robin 对话续接）')), el('label', { class: 'check-label' }, el('input', { id: 'setting-prefixCacheEnabled', name: 'prefixCacheEnabled', type: 'checkbox', role: 'switch', checked: draft.prefixCacheEnabled === true, disabled: S.settingsBusy, 'aria-describedby': 'prefix-cache-help', onChange: event => changed('prefixCacheEnabled', event.target.checked) }), L('Enable stateless prefix-cache continuation', '啟用無狀態前綴重用續接', '启用无状态前缀复用续接')), S.overview?.prefixCache && el('p', { class: 'help mono', id: 'prefix-cache-stats' }, prefixCacheStatsText(S.overview.prefixCache)), el('p', { class: 'help', id: 'prefix-cache-help' }, L('Off by default (can also be defaulted via GATEWAY_PREFIX_CACHE=1|0; cursor limits tunable at startup via GATEWAY_PREFIX_CACHE_MAX_ENTRIES and GATEWAY_PREFIX_CACHE_MAX_PER_OWNER). Reuses ephemeral temporaryChat: true Robin continuation handles for exact-matching conversation prefixes so multi-turn text and prompt-tool sessions send only the new delta (prompt-payload bytes saved only; no guaranteed proportional drop in weekly quota). Clients remain 100% stateless; media/file attachments, structured output, native search/YouTube, and gemini-auto bypass automatically, and stale handles fall back seamlessly to full replay. Enabling this option overrides store: false for continuation caching only (store: true still returns HTTP 400): cursors live in RAM only, are isolated per API key, and stay reusable for up to 25 minutes idle or 60 minutes total; the prefix cache keeps no retrievable responses. Turning off immediately clears in-memory cursors.', '預設關閉（亦可透過 GATEWAY_PREFIX_CACHE=1|0 設預設值；游標上限可於啟動時以 GATEWAY_PREFIX_CACHE_MAX_ENTRIES 及 GATEWAY_PREFIX_CACHE_MAX_PER_OWNER 調整）。對完全吻合的對話前綴重用臨時對話（temporaryChat: true）Robin 續接控制碼，讓多輪文字與工具迴圈只傳送新 Delta（只節省提示內容位元組，不保證每週配額按比例下降）。客戶端維持 100% 無狀態；圖片／音訊／影片／檔案附件、結構化輸出、原生搜尋／YouTube 與 gemini-auto 會自動略過，失效控制碼則於首字輸出前無縫回退完整重播。啟用此選項會忽略 store: false，但僅用於續接控制碼（store: true 仍然回傳 HTTP 400）：游標只存於記憶體、按 API 金鑰隔離，最長於閒置 25 分鐘或建立後 60 分鐘內可重用；此重用機制不會保存任何可供日後檢索的回覆。關閉時會立即清空記憶體游標。', '默认关闭（也可通过 GATEWAY_PREFIX_CACHE=1|0 设置默认值；游标上限可在启动时通过 GATEWAY_PREFIX_CACHE_MAX_ENTRIES 和 GATEWAY_PREFIX_CACHE_MAX_PER_OWNER 调整）。对完全匹配的对话前缀复用临时对话（temporaryChat: true）Robin 续接句柄，让多轮文本与工具循环只发送新 Delta（仅节省提示内容字节，不保证每周配额按比例下降）。客户端保持 100% 无状态；图片／音频／视频／文件附件、结构化输出、原生搜索／YouTube 与 gemini-auto 会自动跳过，失效句柄在首字输出前无缝回退完整重播。启用此选项会忽略 store: false，但仅用于续接句柄（store: true 仍返回 HTTP 400）：游标只保存在内存、按 API 密钥隔离，最长在闲置 25 分钟或创建后 60 分钟内可复用；此复用机制不会保存任何可供日后检索的回复。关闭时会立即清空内存游标。'))),
+    el('fieldset', {}, el('legend', {}, L('Native YouTube analysis (native_youtube)', '原生 YouTube 影片分析（native_youtube）', '原生 YouTube 视频分析（native_youtube）')), el('label', { class: 'check-label' }, el('input', { id: 'setting-nativeYoutubeEnabled', name: 'nativeYoutubeEnabled', type: 'checkbox', role: 'switch', checked: draft.nativeYoutubeEnabled === true, disabled: S.settingsBusy, 'aria-describedby': 'native-youtube-help native-youtube-risk', onChange: event => changed('nativeYoutubeEnabled', event.target.checked) }), L('Enable Native YouTube video analysis', '啟用原生 YouTube 影片分析', '启用原生 YouTube 视频分析')), el('p', { class: 'help', id: 'native-youtube-help' }, L('Off by default (can also be defaulted via GATEWAY_NATIVE_YOUTUBE=1|0 or set via gemini-gateway native-youtube). Enables native_youtube on /v1/* and gemini_youtube on POST /mcp using Google native youtube_tool. native_search stays temporaryChat: true; explicit gemini-neon/gemini-carbon/gemini-helium turns use persisted (non-temporary) chat because temporaryChat makes upstream ignore the requested mode. Save to apply to new requests.', '預設關閉（亦可透過 GATEWAY_NATIVE_YOUTUBE=1|0 設預設值，或用 gemini-gateway native-youtube 指令控制）。開啟後於 /v1/* 提供 native_youtube 及於 POST /mcp 提供 gemini_youtube；native_search 維持臨時對話（temporaryChat: true）；gemini-neon／gemini-carbon／gemini-helium 等指定模式回合必須使用非臨時對話（會寫入 Gemini 歷史），因為 temporaryChat 會令上游忽略指定模式。儲存後套用至新請求。', '默认关闭（也可通过 GATEWAY_NATIVE_YOUTUBE=1|0 设置默认值，或用 gemini-gateway native-youtube 命令控制）。开启后在 /v1/* 提供 native_youtube 并在 POST /mcp 提供 gemini_youtube；native_search 维持临时对话（temporaryChat: true）；gemini-neon／gemini-carbon／gemini-helium 等指定模式回合必须使用非临时对话（会写入 Gemini 历史），因为 temporaryChat 会让上游忽略指定模式。保存后应用于新请求。')), notice(L('Risk & boundary: Google upstream has no YouTube-only scope — each native_youtube turn temporarily disables temporaryChat with global native tools enabled. The gateway rejects and withholds any response reporting other native tools (502) and runs best-effort DeleteConversation cleanup afterward, but cannot prevent Google server-side from attempting connected personal extensions (e.g. Gmail/Drive) under prompt injection, and a network error during cleanup may leave that conversation in Gemini history (conversationCleanedUp: false). Enable only for trusted callers, or disable personal Workspace extensions / use a dedicated Google account when sharing access.', '風險與邊界：Google 上游協議沒有「僅限 YouTube」權限鎖，每次 native_youtube 回合均須暫時停用 temporaryChat 並開啟全域原生工具。閘道會攔截並扣留任何回報非 YouTube 工具的回應（502），並於結束後盡力以 DeleteConversation 刪除該對話，但無法阻止 Google 伺服器端在遭遇提示詞注入時嘗試存取已連結的個人擴充功能（如 Gmail／Drive）；若刪除時斷網，該回合亦可能殘留於 Gemini 歷史紀錄（conversationCleanedUp: false）。建議只對受信任呼叫端啟用；如需共用存取，請關閉個人 Workspace 擴充功能或改用不含私人資料的獨立帳號。', '风险与边界：Google 上游协议没有“仅限 YouTube”权限锁，每次 native_youtube 回合均须暂时停用 temporaryChat 并开启全局原生工具。网关会拦截并扣留任何回报非 YouTube 工具的响应（502），并在结束后尽力通过 DeleteConversation 删除该对话，但无法阻止 Google 服务器端在遭遇提示词注入时尝试访问已关联的个人扩展（如 Gmail/Drive）；若删除时断网，该回合也可能残留在 Gemini 历史记录中（conversationCleanedUp: false）。建议仅对受信任调用方启用；如需共享访问，请关闭个人 Workspace 扩展或改用不含私人数据的独立账号。'), 'amber', { id: 'native-youtube-risk' })),
+    el('fieldset', {}, el('legend', {}, L('Prefix cache (Robin continuation)', '前綴重用（Robin 對話續接）', '前缀复用（Robin 对话续接）')), el('label', { class: 'check-label' }, el('input', { id: 'setting-prefixCacheEnabled', name: 'prefixCacheEnabled', type: 'checkbox', role: 'switch', checked: draft.prefixCacheEnabled === true, disabled: S.settingsBusy, 'aria-describedby': 'prefix-cache-help', onChange: event => changed('prefixCacheEnabled', event.target.checked) }), L('Enable stateless prefix-cache continuation', '啟用無狀態前綴重用續接', '启用无状态前缀复用续接')), S.overview?.prefixCache && el('p', { class: 'help mono', id: 'prefix-cache-stats' }, prefixCacheStatsText(S.overview.prefixCache)), el('div', { class: 'actions' }, link('prefix-cache', [icon('prefix-cache'), L('Inspect & clear live handles →', '檢視與清理即時游標 →', '查看与清理实时游标 →')], { id: 'settings-prefix-cache-link', class: 'button compact quiet' })), el('p', { class: 'help', id: 'prefix-cache-help' }, L('On by default (set GATEWAY_PREFIX_CACHE=0 to opt out; cursor limits tunable at startup via GATEWAY_PREFIX_CACHE_MAX_ENTRIES and GATEWAY_PREFIX_CACHE_MAX_PER_OWNER). Reuses in-memory Robin continuation handles for exact-matching conversation prefixes (note: explicit gemini-neon/gemini-carbon/gemini-helium turns are persisted in the Google account Gemini history; only Auto/mode 6 stay temporaryChat: true) so multi-turn text and prompt-tool sessions send only the new delta and avoid creating a new Gemini history chat on every turn (prompt-payload bytes saved only; no guaranteed proportional drop in weekly quota). Clients remain 100% stateless; media/file attachments, structured output, native search/YouTube, and gemini-auto bypass automatically, and stale handles fall back seamlessly to full replay. Enabling this option overrides store: false for continuation caching only (store: true still returns HTTP 400): cursors live in RAM only, are isolated per API key, and stay reusable for up to 25 minutes idle or 60 minutes total; the prefix cache keeps no retrievable responses. Turning off immediately clears in-memory cursors.', '預設開啟（可透過 GATEWAY_PREFIX_CACHE=0 停用；游標上限可於啟動時以 GATEWAY_PREFIX_CACHE_MAX_ENTRIES 及 GATEWAY_PREFIX_CACHE_MAX_PER_OWNER 調整）。對完全吻合的對話前綴重用記憶體中的 Robin 續接控制碼（注意：gemini-neon／gemini-carbon／gemini-helium 等指定模式回合會寫入 Google 帳戶的 Gemini 歷史；只有 Auto／mode 6 維持 temporaryChat: true），讓多輪文字與工具迴圈只傳送新 Delta 並大幅減少 Gemini 歷史對話堆積（只節省提示內容位元組，不保證每週配額按比例下降）。客戶端維持 100% 無狀態；圖片／音訊／影片／檔案附件、結構化輸出、原生搜尋／YouTube 與 gemini-auto 會自動略過，失效控制碼則於首字輸出前無縫回退完整重播。啟用此選項會忽略 store: false，但僅用於續接控制碼（store: true 仍然回傳 HTTP 400）：游標只存於記憶體、按 API 金鑰隔離，最長於閒置 25 分鐘或建立後 60 分鐘內可重用；此重用機制不會保存任何可供日後檢索的回覆。關閉時會立即清空記憶體游標。', '默认开启（可通过 GATEWAY_PREFIX_CACHE=0 停用；游标上限可在启动时通过 GATEWAY_PREFIX_CACHE_MAX_ENTRIES 和 GATEWAY_PREFIX_CACHE_MAX_PER_OWNER 调整）。对完全匹配的对话前缀复用内存中的 Robin 续接句柄（注意：gemini-neon／gemini-carbon／gemini-helium 等指定模式回合会写入 Google 账户的 Gemini 历史；只有 Auto／mode 6 维持 temporaryChat: true），让多轮文本与工具循环只发送新 Delta 并大幅减少 Gemini 历史对话堆积（仅节省提示内容字节，不保证每周配额按比例下降）。客户端保持 100% 无状态；图片／音频／视频／文件附件、结构化输出、原生搜索／YouTube 与 gemini-auto 会自动跳过，失效句柄在首字输出前无缝回退完整重播。启用此选项会忽略 store: false，但仅用于续接句柄（store: true 仍返回 HTTP 400）：游标只保存在内存、按 API 密钥隔离，最长在闲置 25 分钟或创建后 60 分钟内可复用；此复用机制不会保存任何可供日后检索的回复。关闭时会立即清空内存游标。'))),
     el('div', { class: 'capability-fact', id: 'setting-continuation' }, el('strong', {}, L('Opaque continuation: unsupported', '不透明對話續接：不支援')), el('p', { class: 'help' }, L('Read-only capability. Clients replay full history; the gateway does not summarize it. Session limits control local routing, not stored conversations.', '唯讀能力說明。客戶端重播完整歷史，閘道不會另做摘要。工作階段限制僅控制本機路由，並非對話儲存。'))),
     el('p', { class: 'help', id: 'draft-state', role: 'status' }, settingsDirty() ? L('Unsaved draft retained when changing pages.', '未儲存草稿會在切換頁面時保留。') : L('No unsaved changes.', '沒有未儲存變更。')),
     el('div', { class: 'actions' }, el('button', { type: 'submit', id: 'save-settings', class: 'primary', disabled: S.settingsBusy || !settingsDirty() }, S.settingsBusy ? L('Saving…', '儲存中…') : L('Save changes', '儲存變更')), btn(L('Discard draft', '捨棄草稿'), () => { S.draft = null; S.settingsError = ''; S.settingsSaved = false; updateContent(); }, { id: 'discard-settings', disabled: S.settingsBusy || !S.draft })),
@@ -1837,7 +2396,7 @@ function settingsPage() {
     el('p', { class: 'help', id: 'diagnostics-snapshot' }, S.diagnosticsAt ? L('Read at: ', '讀取時間：') + date(S.diagnosticsAt) : L('Not loaded. No background diagnostic request.', '尚未讀取，不會在背景請求診斷。')),
     el('div', { class: 'actions' }, btn(S.diagnostics ? L('Refresh diagnostics', '重新讀取診斷') : L('Load diagnostics', '讀取診斷資料'), loadDiagnostics, { id: 'load-diagnostics', disabled: Boolean(S.diagnosticsBusy) }), btn([icon('download'), L('Export diagnostics', '匯出診斷資料')], () => download('diagnostics', { demo: DEMO, snapshotAt: S.diagnosticsAt, diagnostics: S.diagnostics }), { id: 'export-diagnostics', disabled: !S.diagnostics })),
     S.diagnostics && fold('diagnostics-details', L('Sanitized diagnostic JSON', '已清理的診斷 JSON'), el('pre', { id: 'diagnostics-output', tabindex: '0' }, JSON.stringify(S.diagnostics, null, 2)), S.diagnosticsOpen), S.diagnosticsError && notice(S.diagnosticsError, 'rose', { role: 'alert' }))));
-  return [panel(L('Resource limits', '資源限制'), L('Changes apply only when saved.', '儲存後才會套用變更。'), body(form)), fold('advanced', L('Advanced', '進階'), el('div', { class: 'stack' }, el('div', { class: 'advanced-links' }, ['models', 'requests', 'sessions', 'playground', 'overview'].map(navLink)), btn(L('Reload saved admin data', '重新載入已儲存管理資料'), () => refresh(), { id: 'refresh' }), el('p', { class: 'help' }, L('Reloads local records only; use Refresh all on Accounts to read Google usage.', '只重新載入本機紀錄；請在帳戶頁按「全部更新」查詢 Google 用量。')), panel(L('Runtime facts', '執行環境資料'), null, body(definition([[L('Version', '版本'), S.overview.version], [L('Transport', '傳輸'), mono(S.overview.mode)], [L('Tool protocol', '工具協議'), mono(S.overview.toolProtocol)], [L('MCP endpoint', 'MCP 端點'), settings.mcpEnabled === false ? L('Disabled', '已停用') : mono(gatewayMcpUrl())], [L('Native YouTube', '原生 YouTube'), settings.nativeYoutubeEnabled === true ? L('Enabled', '已啟用') : L('Disabled', '已停用')], [L('Prefix cache', '前綴重用', '前缀复用'), settings.prefixCacheEnabled === true ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用')], [L('Burst queueing', '突發排隊', '突发排队'), settings.queueWaitMs > 0 ? mono(`${settings.queueWaitMs} ms · max ${settings.queueMaxPending ?? 16}`) : L('Disabled', '已停用', '已停用')], [L('Downgrade backoff', '降級退避重試', '降级退避重试'), settings.downgradeBackoffRetries > 0 ? mono(`${settings.downgradeBackoffRetries}x`) : L('Disabled', '已停用', '已停用')], [L('Bind host', '綁定位址'), mono(settings.host)], [L('Port', '連接埠'), mono(settings.port)], [L('Maximum body size', '請求內容大小上限'), finite(settings.maxBodyBytes) ? `${num(settings.maxBodyBytes)} bytes` : L('Not supplied', '未提供')]]))), diagnostics), false, { class: 'panel advanced-area' })];
+  return [updatePanel(), panel(L('Resource limits', '資源限制'), L('Changes apply only when saved.', '儲存後才會套用變更。'), body(form)), fold('advanced', L('Advanced', '進階'), el('div', { class: 'stack' }, el('div', { class: 'advanced-links' }, ['models', 'prefix-cache', 'requests', 'sessions', 'playground', 'overview'].map(navLink)), btn(L('Reload saved admin data', '重新載入已儲存管理資料'), () => refresh(), { id: 'refresh' }), el('p', { class: 'help' }, L('Reloads local records only; use Refresh all on Accounts to read Google usage.', '只重新載入本機紀錄；請在帳戶頁按「全部更新」查詢 Google 用量。')), panel(L('Runtime facts', '執行環境資料'), null, body(definition([[L('Version', '版本'), S.overview.version], [L('Transport', '傳輸'), mono(S.overview.mode)], [L('Tool protocol', '工具協議'), mono(S.overview.toolProtocol)], [L('MCP endpoint', 'MCP 端點'), settings.mcpEnabled === false ? L('Disabled', '已停用') : mono(gatewayMcpUrl())], [L('Native YouTube', '原生 YouTube'), settings.nativeYoutubeEnabled === true ? L('Enabled', '已啟用') : L('Disabled', '已停用')], [L('Prefix cache', '前綴重用', '前缀复用'), settings.prefixCacheEnabled === true ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用')], [L('Burst queueing', '突發排隊', '突发排队'), settings.queueWaitMs > 0 ? mono(`${settings.queueWaitMs} ms · max ${settings.queueMaxPending ?? 16}`) : L('Disabled', '已停用', '已停用')], [L('Downgrade backoff', '降級退避重試', '降级退避重试'), settings.downgradeBackoffRetries > 0 ? mono(`${settings.downgradeBackoffRetries}x`) : L('Disabled', '已停用', '已停用')], [L('Bind host', '綁定位址'), mono(settings.host)], [L('Port', '連接埠'), mono(settings.port)], [L('Maximum body size', '請求內容大小上限'), finite(settings.maxBodyBytes) ? `${num(settings.maxBodyBytes)} bytes` : L('Not supplied', '未提供')]]))), diagnostics), false, { class: 'panel advanced-area' })];
 }
 function settingsDirty() { return Boolean(S.draft && Object.keys(S.draft).some(key => editableSettings.includes(key) && S.draft[key] !== S.settings?.[key])); }
 async function saveSettings() {
@@ -2184,14 +2743,14 @@ function revokeKey(key) {
 function reviewPlayground() {
   if (S.testBusy || !S.prompt.trim() || !S.testModel || !modelOptions().some(([m]) => m === S.testModel)) return;
   const model = S.testModel, prompt = S.prompt;
-  confirmDialog(L('Send a model request?', '發送模型請求？'), DEMO ? L('This demo returns a clearly labelled synthetic response. No network or provider request will occur.', '此示範會回傳有明確標示的合成回應，不會發送網絡或供應商請求。') : L('Your message will be sent to the selected model and may consume provider quota. This is a real non-streaming request. Canceling locally does not guarantee that usage is avoided.', '訊息將發送至所選模型，可能消耗供應商配額。這是真實非串流請求，在本地取消並不保證不會產生用量。'), el('div', {}, mono(model), el('p', { class: 'help' }, L(`${prompt.length} characters · thinking_level: 2 · no tools`, `${prompt.length} 個字元 · thinking_level: 2 · 不含工具`))), () => { closeDialog(); runPlayground(model, prompt); }, DEMO ? L('Run synthetic demo', '執行合成示範') : L('Confirm & send request', '確認並發送請求'));
+  confirmDialog(L('Send a model request?', '發送模型請求？'), DEMO ? L('This demo returns a clearly labelled synthetic response. No network or provider request will occur.', '此示範會回傳有明確標示的合成回應，不會發送網絡或供應商請求。') : L('Your message will be sent to the selected model and may consume provider quota. This is a real non-streaming request. Canceling locally does not guarantee that usage is avoided.', '訊息將發送至所選模型，可能消耗供應商配額。這是真實非串流請求，在本地取消並不保證不會產生用量。'), el('div', {}, mono(model), el('p', { class: 'help' }, L(`${prompt.length} characters · thinking_level: ${playgroundThinkingLevel(model)} · no tools`, `${prompt.length} 個字元 · thinking_level: ${playgroundThinkingLevel(model)} · 不含工具`))), () => { closeDialog(); runPlayground(model, prompt); }, DEMO ? L('Run synthetic demo', '執行合成示範') : L('Confirm & send request', '確認並發送請求'));
 }
 async function runPlayground(model, prompt) {
   if (S.testBusy) return; S.testBusy = true; S.output = ''; S.testError = ''; S.testResult = null; const epoch = S.epoch, started = Date.now();
   const metadata = { model, at: new Date().toISOString(), status: null, mode: null, thinking: null, durationMs: null };
   const controller = new AbortController(); S.testController = controller; updateContent();
   try {
-    const result = await api('/playground', { method: 'POST', data: { model, messages: [{ role: 'user', content: prompt }], thinking_level: 2 }, signal: controller.signal, onResponse: response => {
+    const result = await api('/playground', { method: 'POST', data: { model, messages: [{ role: 'user', content: prompt }], thinking_level: playgroundThinkingLevel(model) }, signal: controller.signal, onResponse: response => {
       metadata.status = response.status;
       const integerHeader = (name, max) => { const value = response.headers.get(name); return /^(?:0|[1-9][0-9]?)$/.test(value || '') && Number(value) <= max ? Number(value) : null; };
       metadata.mode = integerHeader('X-Native-Mode', 32); metadata.thinking = integerHeader('X-Thinking-Level', 4);
@@ -2219,10 +2778,10 @@ function emptyDemoTelemetryEntry() {
     lastUsedAt: null,
   };
 }
-function emptyDemoModelTelemetry(models = ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite']) {
+function emptyDemoModelTelemetry(models = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite']) {
   return { zeroPromptLogging: true, models: [...models], byModel: Object.fromEntries(models.map(m => [m, emptyDemoTelemetryEntry()])) };
 }
-function summarizeDemoModelTelemetry(accounts = [], models = ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite']) {
+function summarizeDemoModelTelemetry(accounts = [], models = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite']) {
   const byModel = Object.fromEntries(models.map(m => [m, emptyDemoTelemetryEntry()]));
   for (const a of accounts) {
     for (const m of models) {
@@ -2251,7 +2810,7 @@ function syncDemoState(target = demo) {
 }
 function makeDemo() {
   const now = Date.now(), ago = seconds => new Date(now - seconds * 1000).toISOString();
-  const models = ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite'];
+  const models = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite'];
   const entry = (requests, successes, failures, inFlight, outputBytes, retries, softErrors, quotaErrors, errorCounts, lastUsedAt) => ({
     requests, successes, failures, inFlight, outputBytes, retries, softErrors, quotaErrors,
     errorCounts: { quota: 0, auth: 0, precondition: 0, transient: 0, soft_error: 0, protocol: 0, other: 0, ...errorCounts },
@@ -2263,7 +2822,8 @@ function makeDemo() {
       quota: { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'official', status: 'ok', tier: 'pro', updatedAt: ago(600) },
       modelTelemetry: {
-        'gemini-hydrogen': entry(1120, 1114, 5, 1, 4820480, 4, 1, 2, { quota: 2, transient: 1, soft_error: 1, protocol: 1 }, ago(12)),
+        'gemini-helium': entry(1120, 1114, 5, 1, 4820480, 4, 1, 2, { quota: 2, transient: 1, soft_error: 1, protocol: 1 }, ago(12)),
+        'gemini-helium-low': entry(212, 212, 0, 0, 921600, 0, 0, 0, {}, ago(30)),
         'gemini-neon': entry(540, 537, 2, 1, 2359296, 2, 1, 1, { quota: 1, soft_error: 1 }, ago(45)),
         'gemini-flash-lite': entry(182, 181, 1, 0, 421888, 1, 0, 0, { transient: 1 }, ago(140)),
       },
@@ -2273,7 +2833,7 @@ function makeDemo() {
       quota: { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'unknown', status: 'unknown', tier: 'unknown', updatedAt: null },
       modelTelemetry: {
-        'gemini-hydrogen': entry(580, 577, 2, 1, 2146304, 2, 1, 1, { quota: 1, soft_error: 1 }, ago(38)),
+        'gemini-helium': entry(580, 577, 2, 1, 2146304, 2, 1, 1, { quota: 1, soft_error: 1 }, ago(38)),
         'gemini-neon': entry(266, 265, 1, 0, 983040, 1, 0, 0, { precondition: 1 }, ago(120)),
         'gemini-flash-lite': entry(100, 99, 1, 0, 245760, 1, 0, 0, { protocol: 1 }, ago(310)),
       },
@@ -2284,7 +2844,7 @@ function makeDemo() {
       subscription: { source: 'official', status: 'ok', tier: 'plus', updatedAt: ago(900) },
       planExcludedModels: ['gemini-neon', 'gemini-carbon'],
       modelTelemetry: {
-        'gemini-hydrogen': entry(132, 129, 3, 0, 512000, 3, 1, 1, { quota: 1, transient: 1, soft_error: 1 }, ago(280)),
+        'gemini-helium': entry(132, 129, 3, 0, 512000, 3, 1, 1, { quota: 1, transient: 1, soft_error: 1 }, ago(280)),
         'gemini-neon': entry(62, 60, 2, 0, 229376, 1, 0, 1, { quota: 1, transient: 1 }, ago(640)),
         'gemini-flash-lite': entry(24, 23, 1, 0, 61440, 0, 0, 0, { other: 1 }, ago(1420)),
       },
@@ -2294,15 +2854,15 @@ function makeDemo() {
       quota: { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'unknown', status: 'unknown', tier: 'unknown', updatedAt: null },
       modelTelemetry: {
-        'gemini-hydrogen': entry(72, 71, 1, 0, 262144, 0, 0, 0, { auth: 1 }, ago(86400)),
+        'gemini-helium': entry(72, 71, 1, 0, 262144, 0, 0, 0, { auth: 1 }, ago(86400)),
         'gemini-neon': entry(38, 37, 1, 0, 131072, 0, 0, 0, { auth: 1 }, ago(90200)),
         'gemini-flash-lite': entry(16, 16, 0, 0, 36864, 0, 0, 0, {}, ago(94800)),
       },
     },
   ];
-  const requests = Array.from({ length: 64 }, (_, i) => ({ id: `req_demo_${String(6400 - i).padStart(5, '0')}`, at: ago(i * 22 + 12), path: i % 4 ? '/v1/chat/completions' : '/v1/responses', model: ['gemini-hydrogen', 'gemini-neon', 'gemini-flash-lite'][i % 3], accountId: i % 5 === 0 ? 'acct_reserve' : i % 2 ? 'acct_primary' : 'acct_secondary', status: i % 17 === 5 ? 429 : i % 23 === 12 ? 502 : 200, durationMs: 360 + ((i * 237 + 103) % 1850) + (i % 9 === 0 ? 900 : 0), errorCode: i % 17 === 5 ? 'RATE_LIMITED' : i % 23 === 12 ? 'UPSTREAM_UNAVAILABLE' : null, toolCalls: i % 6 === 0 ? 1 : 0, continued: false }));
+  const requests = Array.from({ length: 64 }, (_, i) => ({ id: `req_demo_${String(6400 - i).padStart(5, '0')}`, at: ago(i * 22 + 12), path: i % 4 ? '/v1/chat/completions' : '/v1/responses', model: ['gemini-helium', 'gemini-neon', 'gemini-flash-lite'][i % 3], accountId: i % 5 === 0 ? 'acct_reserve' : i % 2 ? 'acct_primary' : 'acct_secondary', status: i % 17 === 5 ? 429 : i % 23 === 12 ? 502 : 200, durationMs: 360 + ((i * 237 + 103) % 1850) + (i % 9 === 0 ? 900 : 0), errorCode: i % 17 === 5 ? 'RATE_LIMITED' : i % 23 === 12 ? 'UPSTREAM_UNAVAILABLE' : null, toolCalls: i % 6 === 0 ? 1 : 0, continued: false }));
   const sessions = Array.from({ length: 8 }, (_, i) => ({ id: `sess_demo_${String(i + 1).padStart(3, '0')}`, accountId: i % 2 ? 'acct_secondary' : 'acct_primary', turns: [12, 6, 3, 8, 2, 17, 4, 1][i], lastUsedAt: ago(i * 58 + 12), inFlight: i < 3 ? 1 : 0 }));
-  const settings = { host: '127.0.0.1', port: 18989, timeoutMs: 120000, maxConcurrent: 6, maxRequestImages: 24, queueWaitMs: 0, queueMaxPending: 16, downgradeBackoffRetries: 0, prefixCacheEnabled: false, maxBodyBytes: 4194304, continuation: false, allowRemoteImages: false, mcpEnabled: true, nativeYoutubeEnabled: false, sessionTtlMs: 1800000, maxSessions: 256 };
+  const settings = { host: '127.0.0.1', port: 18989, timeoutMs: 120000, maxConcurrent: 6, maxRequestImages: 24, queueWaitMs: 0, queueMaxPending: 16, downgradeBackoffRetries: 0, prefixCacheEnabled: true, maxBodyBytes: 4194304, continuation: false, allowRemoteImages: false, mcpEnabled: true, nativeYoutubeEnabled: false, sessionTtlMs: 1800000, maxSessions: 256 };
   return syncDemoState({
     version: 'demo', uptimeSeconds: 31384, mode: 'native-direct', toolProtocol: 'prompt', ready: true,
     metrics: { requests: 3132, errors: 20, active: 3, successRate: 99.36, p50Ms: 1248, p95Ms: 2840 },
@@ -2311,6 +2871,18 @@ function makeDemo() {
     requests,
     audit: [{ id: 'audit_demo_4', at: ago(340), action: 'account.disabled', target: 'acct_reconnect' }, { id: 'audit_demo_3', at: ago(1250), action: 'key.created', target: 'Development client' }, { id: 'audit_demo_2', at: ago(5400), action: 'settings.updated', target: 'runtime' }, { id: 'audit_demo_1', at: ago(7200), action: 'admin.login', target: 'admin-session' }],
     models, modelTelemetry: summarizeDemoModelTelemetry(accounts, models), settings, keyCount: 2,
+    prefixCache: {
+      enabled: true, entries: 5, available: 4, leased: 1, maxEntries: 128, maxEntriesPerOwner: 8,
+      idleTtlMs: 1500000, maxAgeMs: 3600000, maxTurnsPerConversation: 64,
+      hits: 42, misses: 14, seeds: 14, fallbacks: 1, bypasses: 7, evictions: 3, savedWireBytes: 482304,
+      commitRejections: {},
+      accounts: [
+        { accountId: 'acct_primary', entries: 3, available: 2, leased: 1, turns: 19 },
+        { accountId: 'acct_secondary', entries: 2, available: 2, leased: 0, turns: 8 },
+        { accountId: 'acct_reserve', entries: 0, available: 0, leased: 0, turns: 0 },
+        { accountId: 'acct_reconnect', entries: 0, available: 0, leased: 0, turns: 0 },
+      ],
+    },
     keys: [{ id: 'key_demo_client', label: 'Development client', secret: 'DEMO_ONLY_CLIENT_KEY_9f2b', preview: 'DEMO_O••••••9f2b', copyable: true, createdAt: ago(1250), lastUsedAt: ago(12), revokedAt: null }, { id: 'key_demo_automation', label: 'Local automation', secret: 'DEMO_ONLY_AUTOMATION_KEY_4c8a', preview: 'DEMO_O••••••4c8a', copyable: true, createdAt: ago(86400), lastUsedAt: ago(76), revokedAt: null }, { id: 'key_demo_retired', label: 'Retired test client', preview: null, copyable: false, createdAt: ago(172800), lastUsedAt: ago(86400), revokedAt: ago(7200) }],
   });
 }
@@ -2327,12 +2899,12 @@ function setDemoScenario(value) {
   closeDialog(); S.demoScenario = value; S.demoFault = value === 'failure';
   if (S.demoFault) { refresh(); return; }
   const fixture = makeDemo();
-  if (value === 'empty') { fixture.accounts = []; fixture.sessions = []; fixture.failovers = []; fixture.requests = []; fixture.audit = []; fixture.keys = []; fixture.keyCount = 0; fixture.metrics = { requests: 0, errors: 0, active: 0, successRate: null, p50Ms: null, p95Ms: null }; fixture.modelTelemetry = emptyDemoModelTelemetry(fixture.models); }
+  if (value === 'empty') { fixture.accounts = []; fixture.sessions = []; fixture.failovers = []; fixture.requests = []; fixture.audit = []; fixture.keys = []; fixture.keyCount = 0; fixture.metrics = { requests: 0, errors: 0, active: 0, successRate: null, p50Ms: null, p95Ms: null }; fixture.modelTelemetry = emptyDemoModelTelemetry(fixture.models); fixture.prefixCache = { ...fixture.prefixCache, entries: 0, available: 0, leased: 0, hits: 0, misses: 0, seeds: 0, fallbacks: 0, bypasses: 0, evictions: 0, savedWireBytes: 0, accounts: [] }; }
   if (value === 'auth') { fixture.accounts[0].status = 'auth_error'; fixture.accounts[0].authenticationStatus = 'auth_error'; fixture.accounts[1].status = 'login_required'; fixture.accounts[1].authenticationStatus = 'login_required'; }
   if (value === 'quota') fixture.accounts.forEach((a, i) => { a.quota = demoUsage(i); });
   syncDemoState(fixture);
   Object.keys(demo).forEach(key => delete demo[key]); Object.assign(demo, fixture);
-  S.keys = null; S.settings = null; S.draft = null; S.diagnostics = null; S.settingsError = ''; S.settingsSaved = false; S.output = ''; S.testError = ''; refresh();
+  S.keys = null; S.settings = null; S.draft = null; S.diagnostics = null; S.prefixCache = null; S.prefixCacheBusy = false; S.prefixCacheError = ''; S.settingsError = ''; S.settingsSaved = false; S.output = ''; S.testError = ''; refresh();
 }
 async function demoApi(path, method, data) {
   await new Promise(resolve => setTimeout(resolve, 180));
@@ -2352,9 +2924,10 @@ async function demoApi(path, method, data) {
   }
   if (method === 'GET') {
     if (path === '/session') return { authenticated: true, csrf: 'demo-csrf-not-a-real-session' };
-    if (path === '/overview') { syncDemoState(); const { keys, ...overview } = demo; return clone(overview); }
+    if (path === '/overview') { syncDemoState(); const { keys, prefixCache, ...overview } = demo; const { accounts: _pcAccounts, ...pcSummary } = prefixCache || {}; return clone({ ...overview, prefixCache: pcSummary }); }
     if (path === '/accounts') { syncDemoState(); return { accounts: clone(demo.accounts) }; }
     if (path === '/keys') return { keys: demo.keys.filter(k => !k.revokedAt).map(({ secret: _secret, ...rest }) => clone(rest)) };
+    if (path === '/prefix-cache') return clone(demo.prefixCache);
     if (path === '/settings') return clone(demo.settings);
     if (path === '/diagnostics') { syncDemoState(); return { demo: true, version: demo.version, mode: demo.mode, toolProtocol: demo.toolProtocol, ready: demo.ready, metrics: clone(demo.metrics), modelTelemetry: clone(demo.modelTelemetry), accountCounts: { total: demo.accounts.length, ready: demo.accounts.filter(accountRoutingEligible).length }, settings: clone(demo.settings) }; }
   }
@@ -2389,7 +2962,29 @@ async function demoApi(path, method, data) {
   const keyReveal = /^\/keys\/([^/]+)\/reveal$/.exec(path);
   if (keyReveal && method === 'POST') { const id = decodeURIComponent(keyReveal[1]), key = demo.keys.find(k => k.id === id && !k.revokedAt); if (!key) throw { code: 'KEY_NOT_FOUND', status: 404 }; if (!key.secret) throw { code: 'KEY_SECRET_UNAVAILABLE', status: 409 }; audit('key.revealed', key.label); return { id: key.id, label: key.label, key: key.secret }; }
   if (path.startsWith('/keys/') && method === 'DELETE') { const id = decodeURIComponent(path.slice('/keys/'.length)); const key = demo.keys.find(k => k.id === id); if (!key) throw { code: 'KEY_NOT_FOUND', status: 404 }; key.revokedAt = new Date().toISOString(); delete key.secret; demo.keyCount--; audit('key.revoked', key.label); return {}; }
-  if (path === '/settings' && method === 'PATCH') { Object.assign(demo.settings, data); audit('settings.updated', 'runtime'); return clone(demo.settings); }
+  if (path === '/prefix-cache/clear' && method === 'POST') {
+    const pc = demo.prefixCache;
+    if (data?.scope === 'all') {
+      const cleared = pc.entries;
+      pc.entries = 0; pc.available = 0; pc.leased = 0;
+      pc.accounts = pc.accounts.map(a => ({ ...a, entries: 0, available: 0, leased: 0, turns: 0 }));
+      audit('prefix_cache.cleared', 'all');
+      return { ok: true, scope: 'all', cleared, prefixCache: clone(pc) };
+    }
+    if (data?.scope === 'account' && typeof data.accountId === 'string') {
+      const target = pc.accounts.find(a => a.accountId === data.accountId);
+      if (!target) throw { code: 'ACCOUNT_NOT_FOUND', status: 404 };
+      const cleared = target.entries;
+      target.entries = 0; target.available = 0; target.leased = 0; target.turns = 0;
+      pc.entries = pc.accounts.reduce((sum, a) => sum + a.entries, 0);
+      pc.available = pc.accounts.reduce((sum, a) => sum + a.available, 0);
+      pc.leased = pc.accounts.reduce((sum, a) => sum + a.leased, 0);
+      audit('prefix_cache.cleared', data.accountId);
+      return { ok: true, scope: 'account', accountId: data.accountId, cleared, prefixCache: clone(pc) };
+    }
+    throw { code: 'INVALID_PREFIX_CACHE_CLEAR', status: 400 };
+  }
+  if (path === '/settings' && method === 'PATCH') { Object.assign(demo.settings, data); if (data?.prefixCacheEnabled === false && demo.prefixCache) { demo.prefixCache.enabled = false; demo.prefixCache.entries = 0; demo.prefixCache.available = 0; demo.prefixCache.leased = 0; demo.prefixCache.accounts = demo.prefixCache.accounts.map(a => ({ ...a, entries: 0, available: 0, leased: 0, turns: 0 })); } else if (data?.prefixCacheEnabled === true && demo.prefixCache) { demo.prefixCache.enabled = true; } audit('settings.updated', 'runtime'); return clone(demo.settings); }
   if (path === '/playground' && method === 'POST') return { model: data.model, choices: [{ message: { role: 'assistant', content: L('The demo is working. This is a fixed synthetic response, not model output. Your message was not sent to a provider.', '示範運作正常。這是固定的合成回應，並非模型輸出。你的訊息沒有發送至供應商。') }, finish_reason: 'stop' }] };
   throw { code: 'DEMO_ONLY' };
 }

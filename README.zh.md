@@ -22,7 +22,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-64748B)](LICENSE)
 [![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ShawTim)
 
-[English](README.md) · **繁體中文** · [简体中文](README.zh-CN.md) · [快速開始](#quick-start) · [連接客戶端](#connect-your-client) · [模型與配額](#quota-consumption) · [API 參考](docs/API_SUPPORT.md) · [維運指南](docs/OPERATIONS.md)
+[English](README.md) · **繁體中文** · [简体中文](README.zh-CN.md) · [快速開始](#quick-start) · [帳戶私隱](#account-privacy) · [連接客戶端](#connect-your-client) · [模型與配額](#quota-consumption) · [API 參考](docs/API_SUPPORT.md) · [維運指南](docs/OPERATIONS.md)
 
 </div>
 
@@ -33,6 +33,19 @@
 
 <a id="quick-start"></a>
 ## 快速開始
+
+<a id="account-privacy"></a>
+### 登入前：建議自用與帳戶私隱
+
+**建議個人自建自用，並使用專用 Google 帳戶（勿用主力私人帳戶）。** 明確指定模型（**Neon（預設）、Carbon、Helium**）及選用 **YouTube 影片分析** 必須開啟 **Gemini 對話記錄**，並會建立一般（非臨時）對話；提示詞、原始碼、工具結果與附件均會保存在該 Google 帳戶的歷史紀錄中，**帳戶持有人可直接檢視全部對話**。共用同一個 Google 帳戶時，API 金鑰**無法**隔離不同使用者；`store: false` 或關閉前綴重用亦不會改變 Google 的保留設定。（**Auto、搜尋、生圖、音樂、影片／GIF** 均維持臨時對話。）
+
+請逐一檢查帳戶池中**每個帳戶**（含備用帳戶）：
+
+1. **維持記錄開啟並設定自動刪除：** 關閉記錄會導致明確指定模型失敗；請保持開啟（可於管理台或 MCP App 經明確確認切換，並於 [Google Gemini 活動記錄](https://myactivity.google.com/product/gemini) 設定官方**自動刪除期限**（例如 3 個月）；系統絕不會自動背景修改；詳見 [Google 資料保留說明](https://support.google.com/gemini/answer/13278892?hl=zh-HK)）。
+2. **關閉記憶與個人指令：** 關閉**記憶**（可於管理台或 MCP App 一鍵關閉，或在「設定 → [個人化智能](https://support.google.com/gemini/answer/16598625?hl=zh-HK)」手動關閉），並檢查「給 Gemini 的指令」。
+3. **中斷私人應用連結：** 於「自訂 → 連接工具」[移除 Gmail、雲端硬碟、日曆與相簿](https://support.google.com/gemini/answer/13695044?hl=zh-HK)；只為受信任呼叫端開啟 `native_youtube`。
+
+送出前請移除密碼與金鑰，管理台切勿公開，不用 MCP 請停用 `/mcp`。另註：`native_search: true` 一律以 `gemini-auto` 執行。詳見[安全政策](SECURITY.md)。
 
 ### 路線 A — 獨立原生插件與 CLI（免啟動閘道伺服器）
 
@@ -102,7 +115,7 @@ docker run -d --name gemini-app2api --init --restart unless-stopped \
 | **Base URL** | `http://127.0.0.1:18989/v1` *（或 Compose 內網 `http://gateway:18989/v1`／自訂 HTTPS 代理）* |
 | **MCP 端點** | `http://127.0.0.1:18989/mcp` *（Streamable HTTP；可於後台 **設定** 一鍵開關；stdio 橋接可用 `bin/gemini-gateway mcp`）* |
 | **API Key** | 於後台 **API keys** 建立的客戶端金鑰 *（同時驗證 `/v1/*` 與 `/mcp`）* |
-| **模型** | `gemini-neon` *（旗艦 Pro；`gemini-argon` 自動別名至此）*、`gemini-carbon` *（Gemini 4 Carbon；符合資格的 Google AI Pro / Ultra 帳戶）*、`gemini-hydrogen` *（高速）*、`gemini-flash-lite`（[參考型號對照](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)） |
+| **模型** | `gemini-neon` *（旗艦 Pro；`gemini-argon` 自動別名至此）*、`gemini-carbon` *（Gemini 4 Carbon；符合資格的 Google AI Pro / Ultra 帳戶）*、`gemini-helium` *（高速）*、`gemini-helium-low` *（高速・固定低 thinking；Free 可選）*、`gemini-flash-lite`（[參考型號對照](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)） |
 | **端點** | `GET /v1/models` · `POST /v1/chat/completions` · `POST /v1/responses` · `POST /v1/images/generations` · `POST /v1/music/generations` · `POST /v1/videos/generations` · `POST /mcp`（[完整規格](docs/API_SUPPORT.md)） |
 
 ```sh
@@ -134,7 +147,7 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
   - **純 stdio MCP 客戶端（如 Claude Desktop）：** 執行本機部署路徑 `node /path/to/gemini-app2api/bin/gemini-gateway mcp`（設定 `GEMINI_GATEWAY_URL` + `GEMINI_GATEWAY_API_KEY`），或使用獨立版 [`extensions/mcp`](extensions/mcp/README.md)。
 - **OpenAI Codex CLI（`~/.codex/config.toml`）** —— 原生 `/v1/responses` 與 `namespace` 工具：
   ```toml
-  model = "gemini-hydrogen" # 或 "gemini-neon"
+  model = "gemini-helium" # 或 "gemini-neon"
   model_provider = "gemini_app2api"
   model_reasoning_summary = "none"
   web_search = "disabled"
@@ -145,8 +158,8 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
   env_key = "GEMINI_GATEWAY_KEY"
   wire_api = "responses"
   ```
-- **Cline / Roo Code：** 選擇 `OpenAI Compatible`，Base URL `http://127.0.0.1:18989/v1`，模型填 `gemini-hydrogen` 或 `gemini-neon`。
-- **Cursor：** Settings → Models 新增 `gemini-neon` / `gemini-hydrogen` → 開啟 Override OpenAI Base URL（若經 Cursor 雲端中繼需配置 HTTPS 隧道）。
+- **Cline / Roo Code：** 選擇 `OpenAI Compatible`，Base URL `http://127.0.0.1:18989/v1`，模型填 `gemini-helium` 或 `gemini-neon`。
+- **Cursor：** Settings → Models 新增 `gemini-neon` / `gemini-helium` → 開啟 Override OpenAI Base URL（若經 Cursor 雲端中繼需配置 HTTPS 隧道）。
 - **Cherry Studio / Open WebUI / SDK：** 新增 OpenAI Provider 指向 `http://127.0.0.1:18989/v1`；完整範例見 [`examples/client.mjs`](examples/client.mjs) 與 [`examples/client.py`](examples/client.py)。
 
 </details>
@@ -160,12 +173,15 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
 |---|---|---:|---|
 | **`gemini-neon`** | Gemini 4 Neon 旗艦 Pro 深度推理與開發（`gemini-argon` 自動別名至此） | `PRO` (`3`) | `512,000` |
 | **`gemini-carbon`** | Gemini 4 Carbon（Gemini 應用模式 8）；適用於符合資格的 Google AI Pro / Ultra 帳戶（排除 Free 及 Plus；實際權限視帳戶而定）。`512,000` 與 Neon 為同一建議值（走同一應用路徑），尚未對 Carbon 做過大海撈針測試 | `ULTRA` (`8`) | `512,000` |
-| **`gemini-hydrogen`** | Gemini 4 Hydrogen 低延遲日常推理（快 ~1.7–2.6 倍、更省額度） | `FAST` (`1`) | `512,000` |
-| **`gemini-flash-lite`** | 高吞吐輕量任務 | `6` | — |
+| **`gemini-helium`** | FAST 快速模式（舊名稱：`gemini-hydrogen`） | `FAST` (`1`) | `256,000` |
+| **`gemini-helium-low`** | 與 Helium 相同的 FAST 請求，但固定送出 thinking level `1`；**沒有 thinking 控制**（呼叫端傳入的 `thinking_level` / `reasoning_effort` / `reasoning.effort` 會被忽略，而非拒絕）。Free 方案帳戶可與 `gemini-auto` 一併選用。與 `gemini-helium` 一樣會寫入 Google 帳戶的 Gemini 歷史，並可用前綴重用。不支援 `native_search` / `native_youtube` | `FAST` (`1`) | `128,000` |
+| **`gemini-flash-lite`** | 模式 6 相容名稱，Google 可能使用 Auto | `6` | — |
+
+**Free 方案帳戶**於所有擴充只可選用 `gemini-auto` 與 `gemini-helium-low`（預設仍為 `gemini-auto`）。Pi 與 OpenClaw 只會將可選型號清單限於此兩個 ID；OpenCode、MCP 與 CLI 另外會將已確認 Free 帳戶上的其他明確型號請求解析為 `gemini-auto`。閘道帳戶池亦永不把已發佈的 `gemini-helium` 聊天模型（thinking level `2`）路由到已確認 Free 帳戶，並在池中沒有付費帳戶時回 `400 MODEL_REQUIRES_PAID_PLAN`。兩個 Free 型號皆沒有 thinking effort 選項：`gemini-auto`（智能選擇）不送 thinking level，`gemini-helium-low` 永遠送 `1`。
 
 Gemini AI Pro 帳戶實測 `GetUsageInfo` 參考數據（`neon_pro_policy`，非官方 SLA 承諾）：
 
-| 工程負載 | `gemini-hydrogen` | `gemini-neon` | Neon 倍率 |
+| 工程負載 | `gemini-helium` | `gemini-neon` | Neon 倍率 |
 |---|---|---|---:|
 | 大型 Code Review＋全檔重寫（`thinking=2`） | 每週 `~0.12%`（`~76s`） | 每週 `~0.25%`（`~198s`） | `~2.0×` |
 | 多工具 Agent 呼叫步驟（`thinking=2`） | 每週 `~0.024%`（`~8s`） | 每週 `~0.037%`（`~14s`） | `~1.56×` |

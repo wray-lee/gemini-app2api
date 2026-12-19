@@ -14,6 +14,48 @@ const chat = {
   model: "gemini-argon",
   messages: [{ role: "user", content: "SYNTHETIC_PRIVATE_PROMPT" }],
 };
+test('Update checks use fixed public endpoints, stable releases, bounded responses and a single-flight cache', async () => {
+  const { createUpdateChecker, installedVersion } = await import('../src/gateway/update-check.mjs');
+  for (const product of ['gateway','mcp','pi','cli','opencode','openclaw']) assert.match(installedVersion(product), /^\d+\.\d+\.\d+$/);
+  assert.throws(() => createUpdateChecker('constructor'), TypeError);
+  let calls = 0, now = 0;
+  const check = createUpdateChecker('gateway', { current: '1.9.9', now: () => now, request: async (url, init) => {
+    assert.equal(url,'https://api.github.com/repos/ShawTim/gemini-app2api/releases/latest');
+    assert.equal(init.redirect, 'error'); assert.equal(init.credentials,'omit');
+    assert.deepEqual(Object.keys(init.headers).sort(), ['accept','user-agent']);
+    calls++;
+    return Response.json({ tag_name:'v1.10.0', draft:false, prerelease:false, body:'UNTRUSTED', html_url:'http://example.invalid' });
+  }});
+  const [a,b] = await Promise.all([check(),check()]);
+  assert.deepEqual(a, {current:'1.9.9',latest:'1.10.0',available:true,checkedAt:0});
+  assert.deepEqual(a,b); assert.equal(calls,1);
+  now=60000; await check(); assert.equal(calls,1);
+  await check({manual:true}); assert.equal(calls,2);
+  now+=86400000; await check(); assert.equal(calls,3);
+  for (const sample of [ {tag_name:'v2.0.0',prerelease:true,draft:false}, {tag_name:'v2.1.0; data',prerelease:false,draft:false}, {tag_name:'v2.0.0',prerelease:false,draft:true} ]) {
+    const r = await createUpdateChecker('gateway',{request:async()=>Response.json(sample)})();
+    assert.equal(r.available,null);
+  }
+  const npm = async request => createUpdateChecker('mcp',{current:'1.0.1',request})();
+  const result=await npm(async url=>{assert.equal(url,'https://registry.npmjs.org/mcp-gemini-app/latest'); return Response.json({name:'mcp-gemini-app',version:'1.0.0'});});
+  assert.equal(result.available,false);
+  for (const request of [async()=>Response.json({name:'wrong',version:'99.0.0'}), async()=>new Response('x'.repeat(262145)),async()=>{throw Error('offline');}]) {
+    assert.equal((await npm(request)).available,null);
+  }
+});
+
+test('Update checks require authenticated same-origin admin action and reject remote input', async t => {
+  let calls = 0;
+  const f = await fixture({checkUpdates:async ({manual})=>{calls++;return {available:manual};}});t.after(f.close);
+  const post={ method:'POST',body:{manual:true} };
+  for (const send of [f.request,f.api]) assert.ok((await send('/admin/api/updates/check',post)).status>=400);
+  assert.equal((await f.admin('updates/check',{method:'POST',body:{url:'https://example.invalid'}})).status,400);
+  assert.equal((await f.admin('updates/check',{method:'POST',body:{manual:'true'}})).status,400);
+  assert.equal(calls,0);
+  assert.equal((await (await f.admin('updates/check',post)).json()).available,true);
+  assert.equal(calls,1); assert.equal(f.seen.length,0);
+});
+
 test("safe native evidence is a bounded fixed whitelist", () => {
   const result = safeNativeEvidence({
     phase: "PRIVATE",
@@ -273,14 +315,14 @@ test("ModelTelemetry measures outputBytes, classifies errors, bounds accounts, a
     Buffer.byteLength(JSON.stringify(sampleResult.calls[0]));
   assert.equal(measureOutputBytes(sampleResult), expectedBytes);
 
-  telemetry.start("acc-1", "gemini-hydrogen", { isRetry: false });
-  assert.equal(telemetry.account("acc-1")["gemini-hydrogen"].inFlight, 1);
-  telemetry.succeed("acc-1", "gemini-hydrogen", sampleResult);
+  telemetry.start("acc-1", "gemini-helium", { isRetry: false });
+  assert.equal(telemetry.account("acc-1")["gemini-helium"].inFlight, 1);
+  telemetry.succeed("acc-1", "gemini-helium", sampleResult);
 
-  telemetry.start("acc-1", "gemini-hydrogen", { isRetry: true });
+  telemetry.start("acc-1", "gemini-helium", { isRetry: true });
   telemetry.fail(
     "acc-1",
-    "gemini-hydrogen",
+    "gemini-helium",
     Object.assign(new Error("DO_NOT_RETAIN_THIS_SECRET_TEXT"), {
       code: "NATIVE_SOFT_ERROR_RESPONSE",
       status: 502,
@@ -290,7 +332,7 @@ test("ModelTelemetry measures outputBytes, classifies errors, bounds accounts, a
 
   const partialBytes =
     Buffer.byteLength("partial") + Buffer.byteLength(JSON.stringify({ name: "c" }));
-  const acc1 = telemetry.account("acc-1")["gemini-hydrogen"];
+  const acc1 = telemetry.account("acc-1")["gemini-helium"];
   assert.equal(acc1.requests, 2);
   assert.equal(acc1.successes, 1);
   assert.equal(acc1.failures, 1);
@@ -357,7 +399,7 @@ test("AccountPool tracks run(), retry failovers, runTest(), and forgetAccount cl
     allowAutomaticRecovery: true,
   });
 
-  await pool.run({ owner: "tester", model: "gemini-hydrogen" }, async (accountId) => {
+  await pool.run({ owner: "tester", model: "gemini-helium" }, async (accountId) => {
     if (accountId === "acc-a") {
       throw Object.assign(new Error("transient fail"), {
         code: "UPSTREAM_UNAVAILABLE",
@@ -385,12 +427,12 @@ test("AccountPool tracks run(), retry failovers, runTest(), and forgetAccount cl
   const beforeForget = pool.snapshotAccounts();
   const accA = beforeForget.find((a) => a.id === "acc-a");
   const accB = beforeForget.find((a) => a.id === "acc-b");
-  assert.equal(accA.modelTelemetry["gemini-hydrogen"].failures, 1);
-  assert.equal(accA.modelTelemetry["gemini-hydrogen"].errorCounts.transient, 1);
+  assert.equal(accA.modelTelemetry["gemini-helium"].failures, 1);
+  assert.equal(accA.modelTelemetry["gemini-helium"].errorCounts.transient, 1);
   assert.equal(accA.modelTelemetry["gemini-flash-lite"].successes, 1);
-  assert.equal(accB.modelTelemetry["gemini-hydrogen"].retries, 1);
-  assert.equal(accB.modelTelemetry["gemini-hydrogen"].successes, 1);
-  assert.equal(accB.modelTelemetry["gemini-hydrogen"].outputBytes, Buffer.byteLength("recovered"));
+  assert.equal(accB.modelTelemetry["gemini-helium"].retries, 1);
+  assert.equal(accB.modelTelemetry["gemini-helium"].successes, 1);
+  assert.equal(accB.modelTelemetry["gemini-helium"].outputBytes, Buffer.byteLength("recovered"));
   assert.equal(pool.modelTelemetry().byModel["gemini-neon"].softErrors, 1);
 
   list = list.filter((a) => a.id !== "acc-b");
@@ -398,8 +440,8 @@ test("AccountPool tracks run(), retry failovers, runTest(), and forgetAccount cl
   // Re-adding the same ID observes clean per-account telemetry while gateway-wide totals remain intact.
   list.push({ id: "acc-b", enabled: true, status: "ready", authenticationStatus: "signed_in" });
   const accBAgain = pool.snapshotAccounts().find((a) => a.id === "acc-b");
-  assert.equal(accBAgain.modelTelemetry["gemini-hydrogen"].requests, 0);
-  const globalHydrogen = pool.modelTelemetry().byModel["gemini-hydrogen"];
+  assert.equal(accBAgain.modelTelemetry["gemini-helium"].requests, 0);
+  const globalHydrogen = pool.modelTelemetry().byModel["gemini-helium"];
   assert.equal(globalHydrogen.requests, 2);
   assert.equal(globalHydrogen.successes, 1);
   assert.equal(globalHydrogen.failures, 1);
@@ -435,7 +477,7 @@ test("gateway overview and diagnostics expose zero-text modelTelemetry across re
   const res = await f.api("/v1/chat/completions", {
     method: "POST",
     body: {
-      model: "gemini-hydrogen",
+      model: "gemini-helium",
       messages: [{ role: "user", content: "SYNTHETIC_PRIVATE_USER_PROMPT" }],
     },
   });
@@ -445,7 +487,7 @@ test("gateway overview and diagnostics expose zero-text modelTelemetry across re
   const softRes = await f.api("/v1/chat/completions", {
     method: "POST",
     body: {
-      model: "gemini-hydrogen",
+      model: "gemini-helium",
       messages: [{ role: "user", content: "SYNTHETIC_PRIVATE_USER_PROMPT_2" }],
     },
   });
@@ -459,7 +501,7 @@ test("gateway overview and diagnostics expose zero-text modelTelemetry across re
     const serialized = JSON.stringify(payload.modelTelemetry);
     assert.doesNotMatch(serialized, /SYNTHETIC_PRIVATE_USER_PROMPT|SECRET_SYNTHETIC_ASSISTANT_TEXT|SECRET_ARG|SYNTHETIC_SOFT_ERROR_BODY/);
     assert.equal(payload.modelTelemetry.zeroPromptLogging, true);
-    const hydrogen = payload.modelTelemetry.byModel["gemini-hydrogen"];
+    const hydrogen = payload.modelTelemetry.byModel["gemini-helium"];
     assert.equal(hydrogen.requests, 3);
     assert.equal(hydrogen.successes, 1);
     assert.equal(hydrogen.failures, 2);
@@ -475,7 +517,7 @@ test("gateway overview and diagnostics expose zero-text modelTelemetry across re
     assert.equal(hydrogen.outputBytes, expectedBytes);
   }
   const perAccountSum = overview.accounts.reduce(
-    (sum, a) => sum + (a.modelTelemetry?.["gemini-hydrogen"]?.requests || 0),
+    (sum, a) => sum + (a.modelTelemetry?.["gemini-helium"]?.requests || 0),
     0,
   );
   assert.equal(perAccountSum, 3);
@@ -581,17 +623,14 @@ test("cross-branch HTTP native_search citations and NATIVE_SEARCH_NOT_OBSERVED r
     serialized,
     /SECRET_SEARCH_PROMPT|Grounded answer doc|Ungrounded text|secret-source\.example|SECRET_HTML_TITLE|SECRET_SOURCE_TITLE|SECRET_SNIPPET/,
   );
-  const neon = overview.modelTelemetry.byModel["gemini-neon"];
-  assert.equal(neon.requests, 2);
-  assert.equal(neon.successes, 1);
-  assert.equal(neon.failures, 1);
-  assert.equal(neon.errorCounts.protocol, 1);
-  assert.equal(neon.outputBytes, Buffer.byteLength(groundedText));
-  assert.equal(overview.accounts[0].modelTelemetry["gemini-neon"].errorCounts.protocol, 1);
+  // Search runs as Auto, so neither the answer nor the failure counts as Neon usage.
+  assert.equal(overview.modelTelemetry.byModel["gemini-neon"].requests, 0);
+  assert.equal(overview.accounts[0].modelTelemetry["gemini-neon"].errorCounts.protocol, 0);
 });
 
 test("ModelTelemetry classifies native-search metadata, decoder, limit, and thinking mismatch codes as protocol regardless of message text", async t => {
   const protocolCodes = [
+    "NATIVE_SEARCH_NOT_OBSERVED",
     "MALFORMED_SEARCH_METADATA",
     "METADATA_INPUT_TOO_LARGE",
     "METADATA_INVALID_WIRE_TYPE",
@@ -615,10 +654,6 @@ test("ModelTelemetry classifies native-search metadata, decoder, limit, and thin
   const f = await fixture({ allowFailover: false, accountCount: 1 });
   t.after(f.close);
   const s = (n, value) => m(n, Buffer.from(value));
-  const thinkingMismatchFrame = m(
-    1003,
-    m(1, Buffer.concat([m(1, Buffer.concat([s(1, "resp-1"), m(2, s(1, "answer"))])), s(30, "Used 4 Neon High model"), v(9, 1), v(41, 3), v(42, 1)])),
-  );
   const invalidUtf8MetadataFrame = m(
     1003,
     m(
@@ -647,7 +682,7 @@ test("ModelTelemetry classifies native-search metadata, decoder, limit, and thin
       ]),
     ),
   );
-  const frames = [thinkingMismatchFrame, invalidUtf8MetadataFrame, tooManyToolStatusFrame];
+  const frames = [invalidUtf8MetadataFrame, tooManyToolStatusFrame];
   let idx = 0;
   f.app.provider.openTurn = () => {
     const bytes = frames[idx++];
@@ -660,7 +695,7 @@ test("ModelTelemetry classifies native-search metadata, decoder, limit, and thin
     };
   };
 
-  for (const expectedCode of ["NATIVE_THINKING_MISMATCH", "METADATA_INVALID_UTF8", "NATIVE_TOOL_STATUS_LIMIT"]) {
+  for (const expectedCode of ["METADATA_INVALID_UTF8", "NATIVE_TOOL_STATUS_LIMIT"]) {
     const res = await f.api("/v1/chat/completions", {
       method: "POST",
       body: {
@@ -675,11 +710,10 @@ test("ModelTelemetry classifies native-search metadata, decoder, limit, and thin
   }
 
   const overview = await (await f.admin("overview")).json();
+  // Search runs as Auto, so its failures do not count against the named model.
   const neon = overview.modelTelemetry.byModel["gemini-neon"];
-  assert.equal(neon.requests, 3);
-  assert.equal(neon.failures, 3);
-  assert.equal(neon.errorCounts.protocol, 3);
-  assert.equal(neon.errorCounts.other, 0);
+  assert.equal(neon.requests, 0);
+  assert.equal(neon.failures, 0);
 });
 
 test("HTTP transport protocol failures NATIVE_FRAME_REJECTED, NATIVE_INVALID_STATUS, and NATIVE_RECEIVE_LIMIT increment telemetry protocol counter", async (t) => {

@@ -194,7 +194,7 @@ test('HTTP headers/body cannot enable diagnostics; admin tests/playground/Flash/
     assert.equal(response.status, 200); await response.text();
     assert.equal(fs.existsSync(file(f.store.directory, 'arm')), true);
   }
-  response = await send(f, { ...body, model: 'gemini-hydrogen' });
+  response = await send(f, { ...body, model: 'gemini-helium' });
   assert.equal(response.status, 200); await response.text();
   response = await send(f, { ...body, model: 'gemini-carbon' });
   assert.equal(response.status, 200); await response.text();

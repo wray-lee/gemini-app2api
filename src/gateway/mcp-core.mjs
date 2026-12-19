@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { MODEL_SPECS, canonicalModel, isNativeYoutubeModeAllowed, extractPublicYouTubeVideoId } from '../openai-contract.mjs';
+import { MODEL_SPECS, canonicalModel, ignoresThinkingInput, isNativeYoutubeModeAllowed, extractPublicYouTubeVideoId } from '../openai-contract.mjs';
 import { decodeDocumentDataUrl, decodeImageDataUrl } from '../image-input.mjs';
 import { sortQuotaUsageRows } from './quota.mjs';
 import {
@@ -72,7 +72,7 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
   return Object.freeze([
     {
       name: 'ask_gemini',
-      description: 'Ask Gemini (256k Neon/Carbon/Hydrogen, Flash Lite, or Auto) for review, long-context, PDF, or image analysis.',
+      description: 'Ask Gemini (256k Neon/Carbon/Helium; 128k Helium Low, Flash Lite, or Auto) for review, long-context, PDF, or image analysis.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -90,7 +90,7 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
             type: 'string',
             enum: [...models],
             description:
-              'Model ID (omit to use default): gemini-neon (256k), gemini-carbon (Pro/Ultra, 256k), gemini-hydrogen (fast, 256k), gemini-flash-lite (128k)' +
+              'Model ID (omit to use default): gemini-neon (256k), gemini-carbon (Pro/Ultra, 256k), gemini-helium (fast, 256k), gemini-helium-low (fast, 128k, fixed low thinking, ignores thinking_level), gemini-flash-lite (128k)' +
               (models.includes('gemini-auto') ? ', gemini-auto (Free/dynamic).' : '.'),
           },
           thinking_level: {
@@ -98,7 +98,7 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
               { type: 'integer', minimum: 0, maximum: 2 },
               { type: 'string', enum: ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'] },
             ],
-            description: 'Thinking depth: 0/off/minimal, 1/low, 2/medium/high (default: 2).',
+            description: 'Thinking depth: 0/off/minimal, 1/low, 2/medium/high (default: 2). Ignored by models without a thinking control (gemini-helium-low, gemini-auto).',
           },
           images: {
             type: 'array',
@@ -129,7 +129,7 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
     },
     {
       name: 'gemini_search',
-      description: 'Google Search-grounded query via Gemini Hydrogen with verified source citations.',
+      description: 'Google Search via Gemini Auto in temporary chat. Requires a verified Google invocation; includes citations when available.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -170,15 +170,15 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
                 },
                 model: {
                   type: 'string',
-                  enum: ['gemini-hydrogen', 'gemini-neon'],
-                  description: 'gemini-hydrogen (default) or gemini-neon (thinking 2).',
+                  enum: ['gemini-helium', 'gemini-neon'],
+                  description: 'gemini-helium (default) or gemini-neon (thinking 2).',
                 },
                 thinking_level: {
                   oneOf: [
                     { type: 'integer', minimum: 0, maximum: 2 },
                     { type: 'string', enum: ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'] },
                   ],
-                  description: '0..2 on gemini-hydrogen (default: 1), or 2 on gemini-neon.',
+                  description: '0..2 on gemini-helium (default: 1), or 2 on gemini-neon.',
                 },
               },
             },
@@ -205,7 +205,7 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
           quality: {
             type: 'string',
             enum: [...IMAGE_GEN_QUALITY_INPUTS],
-            description: 'Optional resolution tier preference: "auto" (default: prefers 2K Pro/Ultra accounts in gateway pools, falls back to 1K Free/Plus), "high"/"hd" (2K Pro/Ultra only, no silent 1K downgrade), or "standard" (prefers Free -> Plus -> Unknown -> Pro/Ultra to conserve higher-tier quotas).',
+            description: 'Account tier preference: "auto" (default: prefer Pro/Ultra with fallback), "high"/"hd" (confirmed Pro/Ultra only), or "standard" (prefer Free/Plus). Even "high" can return 1024×1024; resolution is not guaranteed.',
           },
           images: {
             type: 'array',
@@ -269,8 +269,8 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
     {
       name: 'gemini_generate_video',
       description: allowOutputPath
-        ? 'Generate a 16:9/9:16 MP4 video or animated GIF via Veo (optional reference images; AI Plus/Pro/Ultra; non-temporary chat with best-effort cleanup).'
-        : 'Generate a 16:9/9:16 MP4 video or animated GIF via Veo (optional reference images; AI Plus/Pro/Ultra; non-temporary chat with best-effort cleanup; HTTP /mcp 5.5 MiB inline cap).',
+        ? 'Generate a 16:9/9:16 MP4 video or animated GIF via Veo (optional reference images; AI Plus/Pro/Ultra; temporary chat).'
+        : 'Generate a 16:9/9:16 MP4 video or animated GIF via Veo (optional reference images; AI Plus/Pro/Ultra; temporary chat; HTTP /mcp 5.5 MiB inline cap).',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -361,7 +361,22 @@ export function formatMcpCitationsMarkdown(annotations) {
   return lines.length ? `\n\n### Sources\n${lines.join('\n')}` : '';
 }
 
-export function normalizeAskGeminiArgs(args, { allowedModels = Object.keys(MODEL_SPECS), loadImages, loadDocuments, deferInlineDecode = false } = {}) {
+// Caller thinking hints are only meaningful once the effective model is known: worker default
+// models, gateway Auto probes and Free-tier fallbacks can resolve to a fixed-level or Auto model
+// that ignores thinking input instead of rejecting it. Deferred arguments (deferThinking) carry the
+// raw hint and `applyAskGeminiThinking()` resolves or strips it after the effective model is known.
+export function applyAskGeminiThinking(payload, effectiveModel, { nativeTool = false } = {}) {
+  if (ignoresThinkingInput(effectiveModel, { nativeTool })) {
+    if (!['thinking_level', 'reasoning_effort', 'reasoning'].some(key => Object.hasOwn(payload, key))) return payload;
+    const { thinking_level: _t, reasoning_effort: _e, reasoning: _r, ...rest } = payload;
+    return rest;
+  }
+  const raw = Object.hasOwn(payload, 'thinking_level') ? payload.thinking_level : undefined;
+  const level = normalizeMcpThinkingLevel(raw);
+  return payload.thinking_level === level ? payload : { ...payload, thinking_level: level };
+}
+
+export function normalizeAskGeminiArgs(args, { allowedModels = Object.keys(MODEL_SPECS), loadImages, loadDocuments, deferInlineDecode = false, deferThinking = false } = {}) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
     throw Object.assign(new Error('Invalid arguments object'), { code: 'INVALID_ARGUMENTS' });
   }
@@ -383,7 +398,11 @@ export function normalizeAskGeminiArgs(args, { allowedModels = Object.keys(MODEL
       code: 'UNSUPPORTED_MODEL',
     });
   }
-  const thinkingLevel = normalizeMcpThinkingLevel(args.thinking_level);
+  // A fixed-level model (and Auto smart selection) has no thinking control: caller hints are
+  // ignored rather than rejected, and the field is omitted from the payload entirely.
+  const ignoreThinking = ignoresThinkingInput(model);
+  const deferThinkingNow = deferThinking && !ignoreThinking;
+  const thinkingLevel = ignoreThinking || deferThinkingNow ? null : normalizeMcpThinkingLevel(args.thinking_level);
   if (
     Array.isArray(args.images) &&
     Array.isArray(args.documents) &&
@@ -412,7 +431,11 @@ export function normalizeAskGeminiArgs(args, { allowedModels = Object.keys(MODEL
   return {
     model,
     messages,
-    ...(model === 'gemini-auto' ? {} : { thinking_level: thinkingLevel }),
+    ...(ignoreThinking
+      ? {}
+      : deferThinkingNow
+        ? (args.thinking_level !== undefined ? { thinking_level: args.thinking_level } : {})
+        : { thinking_level: thinkingLevel }),
   };
 }
 
@@ -432,8 +455,7 @@ export function normalizeGeminiSearchArgs(args) {
   if (system.trim()) messages.push({ role: 'system', content: system });
   messages.push({ role: 'user', content: query });
   return {
-    model: 'gemini-hydrogen',
-    thinking_level: 1,
+    model: 'gemini-auto',
     native_search: true,
     messages,
   };
@@ -459,18 +481,18 @@ export function normalizeGeminiYoutubeArgs(args) {
   if (system === null) {
     throw Object.assign(new Error('`system` must be a string'), { code: 'INVALID_ARGUMENTS' });
   }
-  const rawModel = args.model === undefined ? 'gemini-hydrogen' : args.model;
+  const rawModel = args.model === undefined ? 'gemini-helium' : args.model;
   if (typeof rawModel !== 'string') {
     throw Object.assign(new Error('`model` must be a string'), { code: 'UNSUPPORTED_MODEL' });
   }
   const model = canonicalModel(rawModel.trim());
-  const defaultThinking = model === 'gemini-hydrogen' ? 1 : 2;
+  const defaultThinking = model === 'gemini-helium' ? 1 : 2;
   const thinkingLevel = args.thinking_level === undefined || args.thinking_level === null
     ? defaultThinking
     : normalizeMcpThinkingLevel(args.thinking_level);
   if (!isNativeYoutubeModeAllowed(model, thinkingLevel)) {
     throw Object.assign(
-      new Error(`Unsupported model/thinking_level for gemini_youtube (${model}, level ${thinkingLevel}). Supported: gemini-hydrogen (0..2) or gemini-neon (2).`),
+      new Error(`Unsupported model/thinking_level for gemini_youtube (${model}, level ${thinkingLevel}). Supported: gemini-helium (0..2) or gemini-neon (2).`),
       { code: 'UNSUPPORTED_NATIVE_YOUTUBE_MODE' },
     );
   }
@@ -478,7 +500,7 @@ export function normalizeGeminiYoutubeArgs(args) {
     ? `Analyze this YouTube video (${canonicalUrl}): ${rawPrompt}`
     : `Watch and summarize this YouTube video (${canonicalUrl}) with key takeaways and timestamps.`;
   const messages = [];
-  if (system.trim()) messages.push({ role: 'system', content: system });
+  if (system.trim()) messages.push({ role: 'system', content: system.trim() });
   messages.push({ role: 'user', content: userText });
   return {
     model,

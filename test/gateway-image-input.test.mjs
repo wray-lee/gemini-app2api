@@ -117,7 +117,7 @@ test('image count, decoded byte/dimension and independent text budgets remain bo
 
 test('canonical images are idempotent and retain ordered user/history association, never base64 prompt text', () => {
   const messages = [{ role: 'system', content: 'system fixture' }, user([{ type: 'text', text: 'first' }, image()]), { role: 'assistant', content: 'prior answer' }, user([image(url(JPEG, 'image/jpeg')), { type: 'text', text: 'second' }])];
-  const body = normalizeChatRequest({ model: 'gemini-hydrogen', messages });
+  const body = normalizeChatRequest({ model: 'gemini-helium', messages });
   assert.deepEqual(normalizeChatRequest(body), body);
   const prompt = buildCanonicalPrompt(body);
   assert.equal(prompt.images.length, 2); assert.deepEqual(prompt.images.map(x => x.data), [PNG, JPEG]);
@@ -173,7 +173,7 @@ function inspectWire(frames, expected, mode = 3) {
   assert.equal(frames.length, 3);
   const initial = field(frames[0], 1000), template = field(field(initial, 1001), 1), query = field(template, 1);
   assert.equal(scalar(field(template, 47)), mode); assert.equal(scalar(field(template, 48)), 2);
-  assert.equal(scalar(field(template, 15)), 1); assert.equal(scalar(field(template, 31)), 1);
+  assert.equal(scalar(field(template, 15)), 1); assert.equal(field(template, 31), undefined, 'explicit modes must omit temporaryChat (upstream forces Auto when field 31 is set)');
   assert.equal(scalar(field(template, 55)), 0); assert.equal(scalar(field(template, 56)), 0);
   const attachments = parse(query).filter(x => x.number === 3);
   assert.equal(attachments.length, expected.length);
@@ -354,7 +354,7 @@ test('image turns retain downgrade/reset verification and never release failed o
   const reset = Object.assign(Error('synthetic'), { code: 'NATIVE_STREAM_RESET', status: 502 });
   const f = await fixture({ accountCount: 1, allowFailover: false, turns: [{ text: 'must not leak', mode: 6 }, reset] }); t.after(() => f.close());
   for (const code of ['MODEL_DOWNGRADE_REJECTED', 'NATIVE_STREAM_RESET']) {
-    const res = await f.api('/v1/chat/completions', { method: 'POST', body: { model: 'gemini-hydrogen', stream: true, messages: [user()] } });
+    const res = await f.api('/v1/chat/completions', { method: 'POST', body: { model: 'gemini-helium', stream: true, messages: [user()] } });
     // Zero-output reset is an allowlisted terminal GENERATION_FAILED (Chat422) keeping the upstream cause;
     // a proven downgrade keeps its own 502 classification.
     assert.equal(res.status, code === 'NATIVE_STREAM_RESET' ? 422 : 502); assert.match(res.headers.get('content-type'), /application\/json/);
@@ -1214,7 +1214,7 @@ test('image/gif native pass-through validates GIF87a/GIF89a structure, rejects m
   // Chat, Responses, native_search canonicalization + wire attachment name, and native_youtube rejection
   assert.equal(NATIVE_ATTACHMENT_EXTENSIONS['image/gif'], 'gif');
   const chatBody = normalizeChatRequest({
-    model: 'gemini-hydrogen',
+    model: 'gemini-helium',
     native_search: true,
     messages: [user([{ type: 'text', text: 'Identify this GIF' }, image(url(GIF_ANIM, 'image/gif'))])],
   });
@@ -1332,11 +1332,11 @@ test('Native PDF input (application/pdf): structural validation, wire FileType=1
   );
   // Disallow PDFs in native_search, native_youtube, and native tool modes
   rejected(
-    () => normalizeChatRequest({ model: 'gemini-hydrogen', native_search: true, messages: [user([{ type: 'text', text: 'q' }, { type: 'file', file: { file_data: pdfUrl } }])] }),
+    () => normalizeChatRequest({ model: 'gemini-helium', native_search: true, messages: [user([{ type: 'text', text: 'q' }, { type: 'file', file: { file_data: pdfUrl } }])] }),
     'NATIVE_SEARCH_MEDIA_UNSUPPORTED',
   );
   rejected(
-    () => normalizeChatRequest({ model: 'gemini-hydrogen', native_youtube: true, messages: [user([{ type: 'text', text: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }, { type: 'file', file: { file_data: pdfUrl } }])] }),
+    () => normalizeChatRequest({ model: 'gemini-helium', native_youtube: true, messages: [user([{ type: 'text', text: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }, { type: 'file', file: { file_data: pdfUrl } }])] }),
     'NATIVE_YOUTUBE_IMAGES_UNSUPPORTED',
   );
   for (const mode of ['google', 'image_generation', 'video_generation', 'music_generation', 'youtube_tool']) {

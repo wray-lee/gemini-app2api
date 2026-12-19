@@ -949,6 +949,31 @@ button.terms-help {
 .form-grid label { min-width: 0; }
 .help { display: block; color: var(--muted); font-weight: 400; margin-top: 0; }
 
+.account-status-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+button.history-chip, button.memory-chip { min-height: 22px; padding: 2px 6px; font-size: 11px; border-radius: 6px; font-weight: 600; }
+button.history-chip[data-history-state=on], button.memory-chip[data-memory-state=off] { color: var(--teal); background: var(--teal-bg); }
+button.history-chip[data-history-state=off], button.memory-chip[data-memory-state=on] { color: var(--amber); background: var(--amber-bg); }
+.privacy-stack { display: grid; gap: 10px; }
+.privacy-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 13px 16px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--panel-shadow);
+}
+.privacy-panel[data-memory-risk=on] { border-color: var(--amber); background: color-mix(in srgb, var(--amber-bg) 35%, var(--surface)); }
+.privacy-copy { flex: 1 1 360px; min-width: 0; display: grid; gap: 4px; }
+.privacy-progress { font-size: 12px; color: var(--muted); margin: 0; }
+.privacy-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 740px) {
+  button.history-chip, button.memory-chip { min-height: 28px; }
+}
+
 /* Accounts Command Bar — Unified Status + Quick Filter Pills + Filter Deck */
 .accounts-command {
   background: var(--surface);
@@ -1593,14 +1618,16 @@ button.terms-help {
   display: grid;
   gap: 4px;
 }
-/* Four models: 2x2 up to wide screens, one row of four from 1700px; never a 3+1 orphan. */
+/* Never leave an orphan card: any odd last card spans both columns; one row on very wide screens. */
 .telemetry-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+.telemetry-grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 @media (min-width: 1700px) {
-  .telemetry-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .telemetry-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .telemetry-grid > :last-child:nth-child(odd) { grid-column: auto; }
 }
 .telemetry-card {
   background: var(--inset);
@@ -2672,6 +2699,12 @@ dialog details > summary { cursor: pointer; min-height: 36px; display: list-item
 
 @media (max-width: 480px) {
   .pulse-grid { grid-template-columns: minmax(0,1fr); }
+  [data-page=accounts] .pulse-grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+  [data-page=accounts] .pulse-card { min-height: 0; padding: 10px; gap: 4px; }
+  [data-page=accounts] .pulse-head > :nth-child(2), [data-page=accounts] .pulse-card .spark-bars { display: none; }
+  [data-page=accounts] .pulse-main { flex-wrap: wrap; gap: 4px; }
+  [data-page=accounts] .pulse-value { font-size: 19px; }
+  [data-page=accounts] .pulse-sub { white-space: normal; font-size: 11px; }
   .telemetry-stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
 

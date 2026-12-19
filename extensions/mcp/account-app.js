@@ -33,6 +33,16 @@ export function resolveAccountAppLocale(rawLocale) {
 }
 
 export const ACCOUNT_APP_I18N = Object.freeze({
+  updateTitle: { en: 'Bridge runtime updates', 'zh-HK': 'Bridge 版本更新', 'zh-CN': 'Bridge 版本更新' },
+  checkVersion: { en: 'Check npm', 'zh-HK': '檢查更新', 'zh-CN': '检查更新' },
+  versionChecking: { en: 'Checking…', 'zh-HK': '檢查中…', 'zh-CN': '检查中…' },
+  versionNew: { en: 'Update available: {current} → {latest}', 'zh-HK': '有新版本：{current} → {latest}', 'zh-CN': '有新版本：{current} → {latest}' },
+  versionCurrent: { en: 'Installed: {current} · Latest: {latest}', 'zh-HK': '目前版本：{current} · 最新版本：{latest}', 'zh-CN': '当前版本：{current} · 最新版本：{latest}' },
+  versionOffline: { en: 'Could not check npm.', 'zh-HK': '未能從 npm 取得版本資料。', 'zh-CN': '无法从 npm 获取版本信息。' },
+  versionGuide: { en: 'Checks mcp-gemini-app, not the Antigravity plugin. To use the latest runtime, set the npx package to mcp-gemini-app@latest and restart the MCP server when idle.', 'zh-HK': '只檢查 mcp-gemini-app，不包括 Antigravity 插件。若使用 npx，可將套件名稱改為 mcp-gemini-app@latest，等工作完成後再重啟 MCP 伺服器。', 'zh-CN': '只检查 mcp-gemini-app，不包括 Antigravity 插件。使用 npx 时，可将包名改为 mcp-gemini-app@latest，等任务完成后再重启 MCP 服务器。' },
+  updateNotes: { en: 'Release notes', 'zh-HK': '版本說明', 'zh-CN': '版本说明' },
+  copyPackage: { en: 'Copy package name', 'zh-HK': '複製套件名稱', 'zh-CN': '复制包名' },
+  packageCopied: { en: 'Copied', 'zh-HK': '已複製', 'zh-CN': '已复制' },
   headerSubtitle: Object.freeze({
     en: 'OAuth HTTP/2 · Separate Gemini App quota',
     'zh-HK': 'OAuth HTTP/2 · 獨立 Gemini App 額度',
@@ -124,9 +134,9 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-CN': 'Google 登录链接',
   }),
   signedOutIntro: Object.freeze({
-    en: 'Sign in with your Google account to use Gemini App quota (Neon, Carbon, Hydrogen, Google Search, Nano Banana image generation, Lyria music, Veo video/GIF, and YouTube analysis) from Antigravity.',
-    'zh-HK': '登入您的 Google 帳號，即可在 Antigravity 中使用 Gemini App 額度（Neon、Carbon、Hydrogen、Google 搜尋、Nano Banana 圖片生成、Lyria 音樂、Veo 影片/GIF 與 YouTube 分析）。',
-    'zh-CN': '登录你的 Google 账号，即可在 Antigravity 中使用 Gemini App 额度（Neon、Carbon、Hydrogen、Google 搜索、Nano Banana 生图、Lyria 音乐、Veo 视频/GIF 与 YouTube 分析）。',
+    en: 'Sign in with your Google account to use Gemini App quota (Neon, Carbon, Helium, Google Search, Nano Banana image generation, Lyria music, Veo video/GIF, and YouTube analysis) from Antigravity.',
+    'zh-HK': '登入您的 Google 帳號，即可在 Antigravity 中使用 Gemini App 額度（Neon、Carbon、Helium、Google 搜尋、Nano Banana 圖片生成、Lyria 音樂、Veo 影片/GIF 與 YouTube 分析）。',
+    'zh-CN': '登录你的 Google 账号，即可在 Antigravity 中使用 Gemini App 额度（Neon、Carbon、Helium、Google 搜索、Nano Banana 生图、Lyria 音乐、Veo 视频/GIF 与 YouTube 分析）。',
   }),
   acceptTermsCheckbox: Object.freeze({
     en: 'Accept Gemini ToS (off: sign in only; you can accept later from the Account card or the official Gemini App).',
@@ -269,9 +279,9 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-CN': '视频与 GIF 生成（Veo）',
   }),
   featureVideoDesc: Object.freeze({
-    en: 'Use Gemini App native Veo to generate 16:9 / 9:16 MP4 videos with audio or animated GIFs (non-temporary chat with best-effort cleanup).',
-    'zh-HK': '使用 Gemini App 原生 Veo 生成 16:9 / 9:16 含音訊 MP4 影片或動態 GIF（需非暫時對話輪詢，完成後會盡力自動清理）。',
-    'zh-CN': '使用 Gemini App 原生 Veo 生成 16:9 / 9:16 带音频 MP4 视频或动态 GIF（需非临时对话轮询，完成后尽力自动清理）。',
+    en: 'Use Gemini App native Veo to generate 16:9 / 9:16 MP4 videos with audio or animated GIFs (temporary chat; works even when History is off).',
+    'zh-HK': '使用 Gemini App 原生 Veo 生成 16:9 / 9:16 含音訊 MP4 影片或動態 GIF（暫時對話模式，即使關閉對話記錄亦可使用）。',
+    'zh-CN': '使用 Gemini App 原生 Veo 生成 16:9 / 9:16 带音频 MP4 视频或动态 GIF（临时对话模式，即使关闭对话记录也可使用）。',
   }),
   featureSearchLabel: Object.freeze({
     en: 'Google Search',
@@ -652,6 +662,151 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     en: 'Gateway mode forwards requests to your configured Gateway (/v1/* & optional /mcp quota). Credentials stay on the Gateway.',
     'zh-HK': 'Gateway 模式會將請求轉發至您設定的 Gateway（/v1/* 與選用 /mcp 額度查詢），Google 憑證僅保留於 Gateway 端。',
     'zh-CN': 'Gateway 模式会将请求转发至你配置的 Gateway（/v1/* 与可选 /mcp 额度查询），Google 凭据仅保留在 Gateway 端。',
+  }),
+  privacyCardTitle: Object.freeze({
+    en: 'Chat privacy & Gemini History',
+    'zh-HK': '對話私隱與 Gemini 記錄',
+    'zh-CN': '对话隐私与 Gemini 历史记录',
+  }),
+  privacyNoticeHeadline: Object.freeze({
+    en: 'Explicit models require Gemini History on',
+    'zh-HK': '明確指定模型需要開啟 Gemini 記錄',
+    'zh-CN': '明确指定模型需要开启 Gemini 历史记录',
+  }),
+  privacyNoticeBody: Object.freeze({
+    en: 'Neon, Helium and Carbon — and YouTube summary — require Gemini History on and run as normal Gemini conversations, so prompts, code and tool results may be saved in this account. Prefer a dedicated Google account for coding agents. Auto, Search, Image, Music and Video use temporary chat.',
+    'zh-HK': 'Neon、Helium、Carbon 與 YouTube 摘要需開啟 Gemini 記錄並以一般對話執行，提示詞、程式碼及工具結果可能會保存於此帳戶，建議使用專用 Google 帳戶；Auto、搜尋、圖片、音樂與影片使用暫時對話。',
+    'zh-CN': 'Neon、Helium、Carbon 与 YouTube 摘要需开启 Gemini 历史记录并以普通对话运行，提示词、代码及工具结果可能保存于此账号，建议使用专用 Google 账号；Auto、搜索、图片、音乐与视频使用临时对话。',
+  }),
+  privacyNoticeFoot: Object.freeze({
+    en: 'If Gemini History is turned off, Google forces Auto model selection and explicit models / YouTube will fail. This panel never changes Google account settings automatically — History and Memory changes always require your explicit confirmation.',
+    'zh-HK': '若關閉 Gemini 記錄，Google 會強制使用 Auto 模型，導致明確指定模型與 YouTube 摘要失敗。此面板不會自動更改 Google 帳戶設定，所有記錄或記憶變更均需您明確確認。',
+    'zh-CN': '若关闭 Gemini 历史记录，Google 会强制使用 Auto 模型，导致明确指定模型与 YouTube 摘要失败。此面板不会自动更改 Google 账号设置，所有历史记录或记忆变更均需你明确确认。',
+  }),
+  historyGatewayHeadline: Object.freeze({
+    en: 'Chats sent through the Gateway pool follow pool account settings',
+    'zh-HK': '經 Gateway 帳號池發送的對話依帳號池設定執行',
+    'zh-CN': '经 Gateway 账号池发送的对话按账号池设置运行',
+  }),
+  historyGatewayBody: Object.freeze({
+    en: 'Explicit models (Neon, Helium, Carbon) require Gemini History on and run as ordinary Gemini chats on the pool accounts; Auto, Search, Image, Music and Video use temporary chat. Gateway mode keeps credentials on the Gateway, so this panel never queries a Google account — check account status in the Gateway Admin Panel → Accounts.',
+    'zh-HK': '明確指定模型（Neon、Helium、Carbon）需帳號池開啟 Gemini 記錄並以普通對話執行；Auto、搜尋、圖片、音樂與影片使用暫時對話。Gateway 模式憑證留在 Gateway 端，此面板不會查詢 Google 帳戶，請在 Gateway Admin Panel → Accounts 查看狀態。',
+    'zh-CN': '明确指定模型（Neon、Helium、Carbon）需账号池开启 Gemini 历史记录并以普通对话运行；Auto、搜索、图片、音乐与视频使用临时对话。Gateway 模式凭据留在 Gateway 端，此面板不会查询 Google 账号，请在 Gateway Admin Panel → Accounts 查看状态。',
+  }),
+  historyLabelNotChecked: Object.freeze({
+    en: 'Not checked',
+    'zh-HK': '未查詢',
+    'zh-CN': '未查询',
+  }),
+  historyLabelOn: Object.freeze({
+    en: 'History on',
+    'zh-HK': '記錄已開啟',
+    'zh-CN': '历史已开启',
+  }),
+  historyLabelOff: Object.freeze({
+    en: 'History off',
+    'zh-HK': '記錄已關閉',
+    'zh-CN': '历史已关闭',
+  }),
+  historyLabelUnknown: Object.freeze({
+    en: 'History unknown',
+    'zh-HK': '記錄未能確認',
+    'zh-CN': '历史未能确认',
+  }),
+  historyLastChecked: Object.freeze({
+    en: 'Last checked: {time}',
+    'zh-HK': '上次查詢：{time}',
+    'zh-CN': '上次查询：{time}',
+  }),
+  historyStatusNotChecked: Object.freeze({
+    en: 'History setting has not been checked yet. Nothing is queried automatically.',
+    'zh-HK': '尚未查詢記錄設定，面板不會自動查詢。',
+    'zh-CN': '尚未查询历史记录设置，面板不会自动查询。',
+  }),
+  historyOffTitle: Object.freeze({
+    en: 'Gemini History is turned off',
+    'zh-HK': 'Gemini 記錄已關閉',
+    'zh-CN': 'Gemini 历史记录已关闭',
+  }),
+  historyOffWarning: Object.freeze({
+    en: 'Google forces Auto model selection while Gemini History is off — explicit models (Neon, Helium, Carbon) and YouTube summary will fail until you turn History on below or at Google Gemini Activity.',
+    'zh-HK': '關閉 Gemini 記錄時，Google 會強制使用 Auto 模型，導致明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要失敗。可在下方一鍵開啟記錄，或前往 Google Gemini 活動記錄設定。',
+    'zh-CN': '关闭 Gemini 历史记录时，Google 会强制使用 Auto 模型，导致明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要失败。可在下方一键开启历史记录，或前往 Google Gemini 活动记录设置。',
+  }),
+  historyRowLabel: Object.freeze({
+    en: 'Gemini History',
+    'zh-HK': 'Gemini 記錄',
+    'zh-CN': 'Gemini 历史记录',
+  }),
+  historyTurnOnBtn: Object.freeze({
+    en: 'Turn on History',
+    'zh-HK': '開啟記錄',
+    'zh-CN': '开启历史记录',
+  }),
+  historyTurnOffBtn: Object.freeze({
+    en: 'Turn off History',
+    'zh-HK': '關閉記錄',
+    'zh-CN': '关闭历史记录',
+  }),
+  historyConfirmTurnOn: Object.freeze({
+    en: 'Confirm turn on',
+    'zh-HK': '確認開啟',
+    'zh-CN': '确认开启',
+  }),
+  historyConfirmTurnOff: Object.freeze({
+    en: 'Confirm turn off',
+    'zh-HK': '確認關閉',
+    'zh-CN': '确认关闭',
+  }),
+  historyConfirmOnDesc: Object.freeze({
+    en: 'Turns on Gemini History for this Google account so explicit models (Neon, Helium, Carbon) and YouTube summary work. Prompts and tool results may be saved in Gemini Activity.',
+    'zh-HK': '為此 Google 帳戶開啟 Gemini 記錄，使明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要可正常運作。提示詞與工具結果可能會保存於 Gemini 活動記錄。',
+    'zh-CN': '为此 Google 账号开启 Gemini 历史记录，使明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要正常运行。提示词与工具结果可能保存在 Gemini 活动记录中。',
+  }),
+  historyConfirmOffDesc: Object.freeze({
+    en: 'Turns off Gemini History for this Google account. Google will force Auto model selection, so explicit models (Neon, Helium, Carbon) and YouTube summary will fail until turned back on.',
+    'zh-HK': '為此 Google 帳戶關閉 Gemini 記錄。關閉後 Google 會強制使用 Auto 模型，明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要將失敗，直到重新開啟。',
+    'zh-CN': '为此 Google 账号关闭 Gemini 历史记录。关闭后 Google 会强制使用 Auto 模型，明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要将失败，直到重新开启。',
+  }),
+  privacyRecheckBtn: Object.freeze({
+    en: 'Re-check',
+    'zh-HK': '重新檢查',
+    'zh-CN': '重新检查',
+  }),
+  memoryOnTitle: Object.freeze({
+    en: 'Gemini Memory is ON (strongly recommended to turn off)',
+    'zh-HK': 'Gemini 記憶已開啟（強烈建議關閉）',
+    'zh-CN': 'Gemini 记忆已开启（强烈建议关闭）',
+  }),
+  memoryOnWarning: Object.freeze({
+    en: 'Gemini Memory (Settings → Personal Intelligence → Memory) learns from chats on this Google account and can contaminate all other conversations. Turn it off for API/coding use — existing chats are not deleted and explicit models continue working.',
+    'zh-HK': 'Gemini 記憶（設定 → 個人化智能 → 記憶）會從此 Google 帳戶上的對話學習並污染其他所有對話。強烈建議在 API 與程式用途關閉；關閉不會刪除現有對話，明確模型亦可繼續正常運作。',
+    'zh-CN': 'Gemini 记忆（设置 → 个性化智能 → 记忆）会从此 Google 账号上的对话学习并污染其他所有对话。强烈建议在 API 与编程用途关闭；关闭不会删除现有对话，明确模型也可继续正常运行。',
+  }),
+  memoryTurnOffBtn: Object.freeze({
+    en: 'Turn off Memory',
+    'zh-HK': '一鍵關閉記憶',
+    'zh-CN': '一键关闭记忆',
+  }),
+  historyOpenActivityBtn: Object.freeze({
+    en: 'Open Google Gemini Activity',
+    'zh-HK': '開啟 Google Gemini 活動記錄',
+    'zh-CN': '打开 Google Gemini 活动记录',
+  }),
+  historyOpenActivityFailed: Object.freeze({
+    en: 'Could not open Google Gemini Activity. Visit https://myactivity.google.com/product/gemini manually.',
+    'zh-HK': '未能開啟 Google Gemini 活動記錄，請手動前往 https://myactivity.google.com/product/gemini。',
+    'zh-CN': '未能打开 Google Gemini 活动记录，请手动前往 https://myactivity.google.com/product/gemini。',
+  }),
+  privacyCheckIncompleteTitle: Object.freeze({
+    en: 'Could not verify Gemini History / Memory',
+    'zh-HK': '未能確認 Gemini 記錄／記憶狀態',
+    'zh-CN': '未能确认 Gemini 历史记录／记忆状态',
+  }),
+  privacyCheckIncompleteBody: Object.freeze({
+    en: 'One or more Google account privacy checks did not complete. Recheck to confirm History is ON and Memory is OFF.',
+    'zh-HK': '部分 Google 帳戶私隱狀態檢查未完成。請重新檢查，以確認 Gemini 記錄已開啟且記憶已關閉。',
+    'zh-CN': '部分 Google 账号隐私状态检查未完成。请重新检查，以确认 Gemini 历史记录已开启且记忆已关闭。',
   }),
 });
 
@@ -1144,6 +1299,26 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     font-size: 12px;
     color: var(--fg-muted);
   }
+  .history-notice {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .history-note { opacity: 0.92; }
+  .history-confirm {
+    padding: 8px 11px;
+    border-radius: 9px;
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 12px;
+    line-height: 1.4;
+  }
 </style>
 </head>
 <body>
@@ -1228,6 +1403,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
   const AVATAR_DATA_URI = 'data:image/png;base64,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';
   const RPC_TIMEOUT_MS = 15000;
   const TERMS_RPC_TIMEOUT_MS = 35000;
+  const GOOGLE_HISTORY_ACTIVITY_URL = 'https://myactivity.google.com/product/gemini';
   const COPIED_LABEL_MS = 1800;
   const POLL_DELAY_MS = 1500;
   const AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
@@ -1303,10 +1479,14 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     autoResolvedModel: null,
     quotaRows: [],
     quotaError: null,
+    history: { checked: false, enabled: null, checkedAt: null },
+    memory: { checked: false, enabled: null, checkedAt: null },
+    privacyCheckIncomplete: false,
     pendingLogin: null,
     features: null,
     acceptTerms: false,
     confirmTermsSnapshot: null,
+    confirmHistorySnapshot: null,
     callbackInput: '',
     manualCopyFlowId: null,
     copiedFlowId: null,
@@ -1319,6 +1499,8 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       terms: false,
     },
   };
+
+  let autoPrivacyCheckedKey = null;
 
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
@@ -1346,6 +1528,11 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     } catch {
       return false;
     }
+  }
+
+  // Only the fixed Google Gemini Activity page may be opened from the history card.
+  function isTrustedHistoryActivityUrl(raw) {
+    return typeof raw === 'string' && raw === GOOGLE_HISTORY_ACTIVITY_URL;
   }
 
   function applyHostContext(ctx) {
@@ -1466,7 +1653,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       return true;
     }
     if (!state.signedIn) return false;
-    if (snapshotMatchesCurrent(state.confirmLogoutSnapshot) || snapshotMatchesCurrent(state.confirmTermsSnapshot)) return false;
+    if (snapshotMatchesCurrent(state.confirmLogoutSnapshot) || snapshotMatchesCurrent(state.confirmTermsSnapshot) || snapshotMatchesCurrent(state.confirmHistorySnapshot)) return false;
     return true;
   }
 
@@ -1562,6 +1749,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     if (typeof window.removeEventListener === 'function') {
       window.removeEventListener('focus', onViewResume);
     }
+    if (versionTimer) clearInterval(versionTimer);
     if (bootstrapTimer) {
       clearTimeout(bootstrapTimer);
       bootstrapTimer = null;
@@ -1660,7 +1848,37 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       state.quotaError = null;
       lastDirectQuotaSyncedAt = 0;
       state.confirmTermsSnapshot = null;
+      state.confirmHistorySnapshot = null;
       state.confirmLogoutSnapshot = null;
+    }
+    if (data.history && typeof data.history === 'object') {
+      state.history = {
+        checked: data.history.checked === true,
+        enabled: typeof data.history.enabled === 'boolean' ? data.history.enabled : null,
+        checkedAt: typeof data.history.checkedAt === 'string' && data.history.checkedAt ? data.history.checkedAt : null,
+      };
+    } else if (data.connectionMode === 'gateway' || !state.signedIn || epochChanged) {
+      state.history = { checked: false, enabled: null, checkedAt: null };
+    }
+    if (data.memory && typeof data.memory === 'object') {
+      state.memory = {
+        checked: data.memory.checked === true,
+        enabled: typeof data.memory.enabled === 'boolean' ? data.memory.enabled : null,
+        checkedAt: typeof data.memory.checkedAt === 'string' && data.memory.checkedAt ? data.memory.checkedAt : null,
+      };
+    } else if (data.connectionMode === 'gateway' || !state.signedIn || epochChanged) {
+      state.memory = { checked: false, enabled: null, checkedAt: null };
+    }
+    if (state.connectionMode === 'gateway' || !state.signedIn || epochChanged) {
+      autoPrivacyCheckedKey = null;
+      state.confirmHistorySnapshot = null;
+    }
+    if (
+      state.confirmHistorySnapshot &&
+      state.history.checked &&
+      state.history.enabled === state.confirmHistorySnapshot.enabled
+    ) {
+      state.confirmHistorySnapshot = null;
     }
     if (data.quotaIncluded === true) {
       state.quotaRows = Array.isArray(data.quotaRows) ? sortQuotaRows(data.quotaRows) : [];
@@ -1695,6 +1913,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       state.termsAccepted = false;
       state.termsVersion = null;
       state.confirmTermsSnapshot = null;
+      state.confirmHistorySnapshot = null;
       state.confirmLogoutSnapshot = null;
       if (state.connectionMode !== 'gateway') {
         state.openDetails.models = false;
@@ -1704,6 +1923,10 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     if (state.termsAccepted) {
       state.confirmTermsSnapshot = null;
       state.openDetails.terms = false;
+    }
+
+    if (!state.signedIn || state.connectionMode === 'gateway' || epochChanged || (state.history.checked && state.memory.checked)) {
+      state.privacyCheckIncomplete = false;
     }
 
     if (data.errorMessage) {
@@ -1735,6 +1958,33 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     const accountChanged = state.signedIn && (!wasSignedIn || epochChanged);
     if (wasPending && accountChanged && !state.quotaRows.length) {
       callTool('gemini_account_ui_action', { action: 'refresh_quota' }, { silent: true }).catch(() => {});
+    }
+    if (
+      state.connectionMode === 'direct' &&
+      state.signedIn &&
+      !nextPending &&
+      (!state.history.checked || !state.memory.checked)
+    ) {
+      const checkKey = (state.serverInstanceId || '') + ':' + String(state.accountEpoch);
+      if (autoPrivacyCheckedKey !== checkKey) {
+        autoPrivacyCheckedKey = checkKey;
+        callTool('gemini_account_ui_action', { action: 'check_privacy' }, { silent: true, timeoutMs: TERMS_RPC_TIMEOUT_MS })
+          .then((res) => {
+            if (disposed || state.connectionMode !== 'direct' || !state.signedIn) return;
+            const incomplete = Boolean(res && res.isError) || !state.history.checked || !state.memory.checked;
+            if (incomplete && !state.privacyCheckIncomplete) {
+              state.privacyCheckIncomplete = true;
+              render();
+            }
+          })
+          .catch(() => {
+            if (disposed || state.connectionMode !== 'direct' || !state.signedIn) return;
+            if (!state.history.checked || !state.memory.checked) {
+              state.privacyCheckIncomplete = true;
+              render();
+            }
+          });
+      }
     }
   }
 
@@ -1952,6 +2202,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
         serverInstanceId: state.serverInstanceId,
       };
       state.confirmTermsSnapshot = null;
+      state.confirmHistorySnapshot = null;
       render();
       return;
     }
@@ -1972,6 +2223,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
         serverInstanceId: state.serverInstanceId,
       };
       state.confirmLogoutSnapshot = null;
+      state.confirmHistorySnapshot = null;
       render();
       return;
     }
@@ -2003,6 +2255,96 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     });
   }
 
+  async function onCheckPrivacy() {
+    if (state.busy || !state.signedIn) return;
+    try {
+      const res = await callTool('gemini_account_ui_action', { action: 'check_privacy' }, { timeoutMs: TERMS_RPC_TIMEOUT_MS });
+      if (!disposed && state.connectionMode === 'direct' && state.signedIn) {
+        const incomplete = Boolean(res && res.isError) || !state.history.checked || !state.memory.checked;
+        if (state.privacyCheckIncomplete !== incomplete) {
+          state.privacyCheckIncomplete = incomplete;
+          render();
+        }
+      }
+    } catch {
+      if (!disposed && state.connectionMode === 'direct' && state.signedIn) {
+        state.privacyCheckIncomplete = !state.history.checked || !state.memory.checked;
+        render();
+      }
+    }
+  }
+
+  async function onToggleHistory(nextEnabled, source = 'account') {
+    if (state.busy || !state.signedIn || typeof nextEnabled !== 'boolean') return;
+    const currentConfirm = state.confirmHistorySnapshot;
+    const confirmedSame =
+      snapshotMatchesCurrent(currentConfirm) &&
+      currentConfirm.enabled === nextEnabled &&
+      currentConfirm.source === source;
+    if (!confirmedSame) {
+      state.confirmHistorySnapshot = {
+        accountEpoch: state.accountEpoch,
+        serverInstanceId: state.serverInstanceId,
+        enabled: nextEnabled,
+        source,
+      };
+      state.confirmTermsSnapshot = null;
+      state.confirmLogoutSnapshot = null;
+      render();
+      return;
+    }
+    const snap = state.confirmHistorySnapshot;
+    state.confirmHistorySnapshot = null;
+    try {
+      await callTool(
+        'gemini_account_ui_action',
+        {
+          action: 'set_history',
+          enabled: snap.enabled,
+          confirmed: true,
+          expected_account_epoch: snap.accountEpoch,
+          ...(snap.serverInstanceId ? { expected_server_instance_id: snap.serverInstanceId } : {}),
+        },
+        { timeoutMs: TERMS_RPC_TIMEOUT_MS },
+      );
+    } catch {
+      callTool('gemini_account_ui_action', { action: 'poll' }, { silent: true }).catch(() => {});
+    }
+  }
+
+  async function onTurnOffMemory() {
+    if (state.busy || !state.signedIn) return;
+    await callTool(
+      'gemini_account_ui_action',
+      {
+        action: 'set_memory',
+        enabled: false,
+        confirmed: true,
+        expected_account_epoch: state.accountEpoch,
+        ...(state.serverInstanceId ? { expected_server_instance_id: state.serverInstanceId } : {}),
+      },
+      { timeoutMs: TERMS_RPC_TIMEOUT_MS },
+    );
+  }
+
+  async function openHistoryActivityLink() {
+    if (!isTrustedHistoryActivityUrl(GOOGLE_HISTORY_ACTIVITY_URL)) {
+      state.banner = { kind: 'err', key: 'bannerUntrustedOpenUrl' };
+      render();
+      return;
+    }
+    try {
+      const res = await sendRequest('ui/open-link', { url: GOOGLE_HISTORY_ACTIVITY_URL });
+      if (res && res.isError) {
+        state.banner = { kind: 'info', key: 'historyOpenActivityFailed' };
+        render();
+      }
+    } catch {
+      state.banner = { kind: 'info', key: 'historyOpenActivityFailed' };
+      render();
+    }
+  }
+
   async function onSetDefaultModel(modelId) {
     if (state.busy || !modelId) return;
     await callTool('gemini_account_ui_action', {
@@ -2020,6 +2362,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     if (state.busy || (mode !== 'direct' && mode !== 'gateway') || state.connectionMode === mode) return;
     state.confirmLogoutSnapshot = null;
     state.confirmTermsSnapshot = null;
+    state.confirmHistorySnapshot = null;
     await callTool('gemini_account_ui_action', {
       action: 'set_connection_mode',
       connection_mode: mode,
@@ -2093,6 +2436,113 @@ const ACCOUNT_APP_HTML = `<!doctype html>
         }, t('modeGateway')),
       ),
     );
+  }
+
+  // Direct OAuth mode only: silently checks History + Memory and only renders
+  // actionable warning cards when History is OFF or Memory is ON.
+  // Gateway mode renders no warning cards here at all.
+  function renderDirectPrivacyAlerts() {
+    if (state.connectionMode === 'gateway' || !state.signedIn) return [];
+    const cards = [];
+    const h = state.history || { checked: false, enabled: null, checkedAt: null };
+    const m = state.memory || { checked: false, enabled: null, checkedAt: null };
+    if (h.checked && h.enabled === false) {
+      const confirmingAlertOn =
+        snapshotMatchesCurrent(state.confirmHistorySnapshot) &&
+        state.confirmHistorySnapshot.enabled === true &&
+        state.confirmHistorySnapshot.source === 'alert';
+      cards.push(
+        el('div', { class: 'card', 'data-role': 'history-off-card' },
+          el('div', { class: 'section-head' },
+            el('span', { class: 'section-title' }, t('historyOffTitle')),
+            el('span', { class: 'pill warn', 'data-role': 'history-status', 'data-history-state': 'off' }, t('historyLabelOff')),
+          ),
+          el('div', { class: 'history-confirm', 'data-role': 'history-off-warning' }, t('historyOffWarning')),
+          confirmingAlertOn
+            ? el('div', { class: 'history-notice', 'data-role': 'history-off-confirm-note' }, t('historyConfirmOnDesc'))
+            : null,
+          el('div', { class: 'btn-row' },
+            el('button', {
+              type: 'button',
+              class: 'primary sm',
+              'data-role': 'history-turn-on-btn',
+              disabled: state.busy,
+              onclick: () => onToggleHistory(true, 'alert'),
+            }, confirmingAlertOn ? t('historyConfirmTurnOn') : t('historyTurnOnBtn')),
+            confirmingAlertOn
+              ? el('button', {
+                  type: 'button',
+                  class: 'sm',
+                  'data-role': 'history-off-cancel-btn',
+                  disabled: state.busy,
+                  onclick: () => { state.confirmHistorySnapshot = null; render(); },
+                }, t('cancel'))
+              : null,
+            el('button', {
+              type: 'button',
+              class: 'sm',
+              'data-role': 'history-activity-btn',
+              onclick: openHistoryActivityLink,
+            }, t('historyOpenActivityBtn')),
+            el('button', {
+              type: 'button',
+              class: 'sm',
+              'data-role': 'privacy-recheck-btn',
+              disabled: state.busy,
+              onclick: onCheckPrivacy,
+            }, t('privacyRecheckBtn')),
+          ),
+        ),
+      );
+    }
+    if (m.checked && m.enabled === true) {
+      cards.push(
+        el('div', { class: 'card', 'data-role': 'memory-on-card' },
+          el('div', { class: 'section-head' },
+            el('span', { class: 'section-title' }, t('memoryOnTitle')),
+            el('span', { class: 'pill warn', 'data-role': 'memory-status', 'data-memory-state': 'on' }, 'ON'),
+          ),
+          el('div', { class: 'history-confirm', 'data-role': 'memory-on-warning' }, t('memoryOnWarning')),
+          el('div', { class: 'btn-row' },
+            el('button', {
+              type: 'button',
+              class: 'danger sm',
+              'data-role': 'memory-turn-off-btn',
+              disabled: state.busy,
+              onclick: onTurnOffMemory,
+            }, t('memoryTurnOffBtn')),
+            el('button', {
+              type: 'button',
+              class: 'sm',
+              'data-role': 'privacy-recheck-btn',
+              disabled: state.busy,
+              onclick: onCheckPrivacy,
+            }, t('privacyRecheckBtn')),
+          ),
+        ),
+      );
+    }
+    if (state.privacyCheckIncomplete && (!h.checked || !m.checked)) {
+      cards.push(
+        el('div', { class: 'card', 'data-role': 'privacy-incomplete-card' },
+          el('div', { class: 'section-head' },
+            el('span', { class: 'section-title' }, t('privacyCheckIncompleteTitle')),
+            el('span', { class: 'pill warn', 'data-role': 'privacy-incomplete-pill' }, '?'),
+          ),
+          el('div', { class: 'history-confirm', 'data-role': 'privacy-incomplete-warning' }, t('privacyCheckIncompleteBody')),
+          el('div', { class: 'btn-row' },
+            el('button', {
+              type: 'button',
+              class: 'sm',
+              'data-role': 'privacy-recheck-btn',
+              disabled: state.busy,
+              onclick: onCheckPrivacy,
+            }, t('privacyRecheckBtn')),
+          ),
+        ),
+      );
+    }
+    return cards;
   }
 
   function sameGatewayOrigin(a, b) {
@@ -2567,6 +3017,40 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     reportSize();
   }
 
+  let updateInfo = null, versionBusy = false, versionTimer = null;
+  async function checkRuntime(manual) {
+    if (disposed || versionBusy || !initialized) return;
+    versionBusy = true;
+    if (manual) render();
+    try {
+      // Do not apply an update response as an account snapshot or modify OAuth state.
+      const reply = await sendRequest('tools/call', { name: 'gemini_account_ui_action', arguments: { action: 'check_updates', manual } }, 9000);
+      updateInfo = reply?.structuredContent?.update || {};
+    } catch { updateInfo = {}; }
+    finally {
+      versionBusy = false;
+      if (!disposed) {
+        const old = root.querySelector('[data-role="runtime-update"]');
+        if (old && typeof old.replaceWith === 'function') { old.replaceWith(runtimeUpdates()); reportSize(); }
+        else if (manual) render();
+      }
+    }
+  }
+  function runtimeUpdates() {
+    const button = (label, onclick) => el('button', {type:'button',class:'sm',onclick}, label);
+    const info = updateInfo;
+    return el('div', { class: 'card', 'data-role': 'runtime-update' },
+      el('div', { class: 'section-head' }, el('span', {class:'section-title'}, t('updateTitle')),
+        el('button', {type:'button',class:'sm',disabled:versionBusy,onclick:()=>checkRuntime(true)}, t(versionBusy ? 'versionChecking' : 'checkVersion'))),
+      info && el('div', { class:'subtitle',role:'status'}, info.latest ? t(info.available ? 'versionNew' : 'versionCurrent', info) : t('versionOffline')),
+      el('div', { class:'subtitle' }, t('versionGuide')),
+      el('div', { class:'btn-row' }, button(t('updateNotes'), () => sendRequest('ui/open-link', {url:'https://github.com/ShawTim/gemini-app2api/releases/latest'}).catch(()=>{})),
+        button(t('copyPackage'), async e => {
+          const value = 'mcp-gemini-app@latest', target = e.currentTarget;
+          try { await navigator.clipboard.writeText(value); } catch { if (!copyWithExecCommand(value)) return; }
+          target.textContent = t('packageCopied');
+        })));
+  }
   function renderLangSwitch() {
     const active = currentLocale();
     return el(
@@ -2657,6 +3141,11 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     }
 
     root.appendChild(renderConnectionModeBar(state.busy || isPending || Boolean(state.features && state.features.corrupt)));
+    if (!isGatewayMode && !isPending && state.signedIn) {
+      for (const alertCard of renderDirectPrivacyAlerts()) {
+        root.appendChild(alertCard);
+      }
+    }
 
     if (isGatewayMode) {
       root.appendChild(renderGatewayConfigCard());
@@ -2835,6 +3324,78 @@ const ACCOUNT_APP_HTML = `<!doctype html>
         el('span', { class: 'subtitle' }, hasKnownTier ? state.tierLabel : t('unconfirmedTier')),
       );
 
+      const hState = state.history || { checked: false, enabled: null, checkedAt: null };
+      const historyPillClass = !hState.checked
+        ? 'muted'
+        : hState.enabled === true
+          ? 'ok'
+          : 'warn';
+      const historyPillLabel = !hState.checked
+        ? t('historyLabelNotChecked')
+        : hState.enabled === true
+          ? t('historyLabelOn')
+          : hState.enabled === false
+            ? t('historyLabelOff')
+            : t('historyLabelUnknown');
+      const historyDataState = !hState.checked
+        ? 'unchecked'
+        : hState.enabled === true
+          ? 'on'
+          : hState.enabled === false
+            ? 'off'
+            : 'unknown';
+      const historyTargetEnabled = hState.checked && typeof hState.enabled === 'boolean' ? !hState.enabled : null;
+      const confirmingAccountHistory =
+        snapshotMatchesCurrent(state.confirmHistorySnapshot) &&
+        state.confirmHistorySnapshot.source === 'account' &&
+        historyTargetEnabled !== null &&
+        state.confirmHistorySnapshot.enabled === historyTargetEnabled;
+      const historyActionBtn = historyTargetEnabled === null
+        ? el('button', {
+            type: 'button',
+            class: 'sm',
+            'data-role': 'account-history-check-btn',
+            disabled: state.busy,
+            onclick: onCheckPrivacy,
+          }, t('privacyRecheckBtn'))
+        : el('button', {
+            type: 'button',
+            class: confirmingAccountHistory
+              ? (historyTargetEnabled ? 'primary sm' : 'danger sm')
+              : 'sm',
+            'data-role': 'account-history-toggle-btn',
+            disabled: state.busy,
+            onclick: () => onToggleHistory(historyTargetEnabled, 'account'),
+          }, confirmingAccountHistory
+            ? (historyTargetEnabled ? t('historyConfirmTurnOn') : t('historyConfirmTurnOff'))
+            : (historyTargetEnabled ? t('historyTurnOnBtn') : t('historyTurnOffBtn')));
+
+      const historyRow = el('div', { 'data-role': 'account-history-block', style: 'display:flex;flex-direction:column;gap:6px' },
+        el('div', { class: 'terms-row', 'data-role': 'account-history-row' },
+          el('span', { class: 'terms-meta' },
+            el('span', null, t('historyRowLabel')),
+            el('span', { class: 'pill ' + historyPillClass, 'data-role': 'account-history-status', 'data-history-state': historyDataState }, historyPillLabel),
+          ),
+          el('div', { class: 'btn-row' },
+            historyActionBtn,
+            confirmingAccountHistory
+              ? el('button', {
+                  type: 'button',
+                  class: 'sm',
+                  'data-role': 'account-history-cancel-btn',
+                  disabled: state.busy,
+                  onclick: () => { state.confirmHistorySnapshot = null; render(); },
+                }, t('cancel'))
+              : null,
+          ),
+        ),
+        confirmingAccountHistory
+          ? el('div', { class: 'history-notice', 'data-role': 'account-history-confirm-note' },
+              state.confirmHistorySnapshot.enabled ? t('historyConfirmOnDesc') : t('historyConfirmOffDesc'),
+            )
+          : null,
+      );
+
       root.appendChild(
         el('div', { class: 'card' },
           el('div', { class: 'section-head' },
@@ -2843,6 +3404,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
           ),
           identityRow,
           termsRow,
+          historyRow,
           accountActions,
         ),
       );
@@ -2869,6 +3431,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       );
     }
 
+    root.appendChild(runtimeUpdates());
     root.appendChild(
       el('div', { class: 'foot' }, isGatewayMode ? t('footerNoteGateway') : t('footerNote')),
     );
@@ -2961,6 +3524,10 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       initialized = true;
       if (res && res.hostContext) applyHostContext(res.hostContext);
       sendNotification('ui/notifications/initialized', {});
+      if (/*AUTO_VERSION*/false) {
+        void checkRuntime(false);
+        versionTimer = setInterval(() => { if (!document.hidden) void checkRuntime(false); }, 86400000);
+      }
       reportSize();
       scheduleAutoRefresh();
       bootstrapTimer = setTimeout(() => {
@@ -2992,6 +3559,6 @@ const ACCOUNT_APP_HTML = `<!doctype html>
 </html>
 `;
 
-export function renderAccountAppHtml() {
-  return ACCOUNT_APP_HTML;
+export function renderAccountAppHtml({ autoCheckUpdates = false } = {}) {
+  return ACCOUNT_APP_HTML.replace('/*AUTO_VERSION*/false', autoCheckUpdates === true ? 'true' : 'false');
 }

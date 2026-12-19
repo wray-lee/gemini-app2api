@@ -1,6 +1,6 @@
 /** Single-source native Gemini App (Lyria 3.5 / KALLO) music generation runner.
  * Used by Gateway POST /v1/music/generations (+ /mcp), standalone mcp-gemini-app,
- * and gemini-app-cli. Uses temporaryChat: true (zero leftover conversation history),
+ * and gemini-app-cli. Uses temporaryChat: true (no visible chat history),
  * strict origin allowlist (contribution.usercontent.google.com/download +
  * lh3.googleusercontent.com/gg-dl/ for cover art), redirect: 'error' (never leaks
  * OAuth Bearer token), separated generation vs download retry boundaries
@@ -9,8 +9,8 @@
 import { parse } from '../../native-wire/protobuf.mjs';
 import {
   decodeClientGenerateResponseFields,
-  decodeGeneratedMusicDetailed,
 } from '../../native-wire/robin-current.mjs';
+import { decodeGeneratedMusicDetailed } from '../../native-wire/robin-assets.mjs';
 import { PROMPT_MAX_BYTES } from '../openai-contract.mjs';
 import { fault } from './oauth-client-defaults.mjs';
 import { openDirectTurn as defaultOpenDirectTurn } from './native-transport.mjs';
@@ -26,6 +26,7 @@ import {
   extractModelDisplayName,
 } from './native-image-generation.mjs';
 import {
+  autoMediaModel, checkMediaTools,
   consumeNativeMediaTurn,
   DEFAULT_MEDIA_POST_COMPLETE_GRACE_MS,
   DEFAULT_MEDIA_POST_ASSET_IDLE_MS,
@@ -49,27 +50,9 @@ export const MUSIC_GEN_FORMAT_TO_MIME = Object.freeze({
 });
 
 export const MUSIC_GEN_MODEL_SPECS = Object.freeze({
-  lyria: Object.freeze({
-    id: 'lyria',
-    routingModel: 'gemini-hydrogen',
-    modeCategory: 1,
-    thinkingLevel: 0,
-    smartModelSelection: false,
-  }),
-  'lyria-3.5': Object.freeze({
-    id: 'lyria-3.5',
-    routingModel: 'gemini-hydrogen',
-    modeCategory: 1,
-    thinkingLevel: 0,
-    smartModelSelection: false,
-  }),
-  'gemini-auto': Object.freeze({
-    id: 'gemini-auto',
-    routingModel: 'gemini-auto',
-    modeCategory: null,
-    thinkingLevel: null,
-    smartModelSelection: true,
-  }),
+  lyria: autoMediaModel('lyria', 'gemini-helium'),
+  'lyria-3.5': autoMediaModel('lyria-3.5', 'gemini-helium'),
+  'gemini-auto': autoMediaModel('gemini-auto', 'gemini-auto'),
 });
 
 export const SUPPORTED_MUSIC_GEN_MODELS = Object.freeze(Object.keys(MUSIC_GEN_MODEL_SPECS));
@@ -330,6 +313,7 @@ export async function generateNativeMusicAsset(
           hadMalformedFrame = true;
           return { malformed: true };
         }
+        checkMediaTools(fields, 'music_generation', markCommitted);
         let modelCompleted = false;
         let sawTextField = false;
         try {

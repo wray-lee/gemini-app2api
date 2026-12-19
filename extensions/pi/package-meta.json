@@ -1,6 +1,6 @@
 {
   "name": "pi-gemini-app",
-  "version": "0.1.32",
+  "version": "0.1.33",
   "description": "In-process Google Gemini App provider extension for Pi (direct native HTTP/2, /login gemini-app, /gemini-quota, zero runtime dependencies).",
   "keywords": [
     "pi-package",
@@ -10,7 +10,7 @@
     "gemini",
     "gemini-neon",
     "gemini-carbon",
-    "gemini-hydrogen",
+    "gemini-helium",
     "gemini-auto",
     "provider",
     "oauth"

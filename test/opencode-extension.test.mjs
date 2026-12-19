@@ -22,7 +22,7 @@ import {
 import { PROVIDER_ID, VIRTUAL_BASE_URL, OPENCODE_MODELS, buildOpenCodeV2Models, mergeOpenCodeConfig, filterOpenCodeModels } from '../extensions/opencode/models.js';
 import { MODEL_SPECS } from '../src/openai-contract.mjs';
 
-// Plus accounts keep hydrogen, flash-lite, and auto (Neon and Carbon are excluded on Free and Plus).
+// Plus accounts keep helium, flash-lite, and auto (Neon and Carbon are excluded on Free and Plus).
 const MODEL_IDS_FOR_PLUS = Object.keys(MODEL_SPECS).filter((id) => id !== 'gemini-neon' && id !== 'gemini-carbon');
 
 function makeFrame(text, { mode = 3, thinking = 2, attribution = 'Used 4 Neon High model', complete = true } = {}) {
@@ -74,16 +74,16 @@ test('OpenCode config hook registers gemini-app provider from MODEL_SPECS and pr
   assert.equal(cfg.provider[PROVIDER_ID].options.baseURL, VIRTUAL_BASE_URL);
   assert.equal(cfg.provider[PROVIDER_ID].options.customFlag, true);
   assert.equal(cfg.provider[PROVIDER_ID].models['gemini-neon'].name, 'Custom Neon');
-  assert.equal(cfg.provider[PROVIDER_ID].models['gemini-hydrogen'].limit.context, 256000);
+  assert.equal(cfg.provider[PROVIDER_ID].models['gemini-helium'].limit.context, 256000);
 
-  // Free tier filter keeps only gemini-auto; Pro keeps all models; Plus hides gemini-neon and gemini-carbon
-  assert.deepEqual(Object.keys(filterOpenCodeModels(OPENCODE_MODELS, 'free')), ['gemini-auto']);
+  // Free tier filter keeps only the free-tier IDs; Pro keeps all models; Plus hides gemini-neon and gemini-carbon
+  assert.deepEqual(Object.keys(filterOpenCodeModels(OPENCODE_MODELS, 'free')), ['gemini-helium-low', 'gemini-auto']);
   assert.deepEqual(Object.keys(filterOpenCodeModels(OPENCODE_MODELS, 'pro')), Object.keys(MODEL_SPECS));
   assert.deepEqual(Object.keys(filterOpenCodeModels(OPENCODE_MODELS, 'plus')), MODEL_IDS_FOR_PLUS);
 });
 
 test('OpenCode registers gemini-carbon with Neon-equivalent metadata and lists it for Pro, Ultra, or unknown tiers (hidden on Free and Plus)', () => {
-  const expectedOrder = ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'];
+  const expectedOrder = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto'];
   assert.deepEqual(Object.keys(OPENCODE_MODELS), expectedOrder);
   const carbon = OPENCODE_MODELS['gemini-carbon'];
   assert.equal(carbon.id, 'gemini-carbon');
@@ -111,7 +111,7 @@ test('OpenCode registers gemini-carbon with Neon-equivalent metadata and lists i
     assert.deepEqual(Object.keys(filterOpenCodeModels(OPENCODE_MODELS, tier)), expectedOrder, `tier ${tier} keeps Carbon`);
   }
   assert.deepEqual(Object.keys(filterOpenCodeModels(OPENCODE_MODELS, 'plus')), MODEL_IDS_FOR_PLUS, 'tier plus hides Neon and Carbon');
-  assert.deepEqual(Object.keys(filterOpenCodeModels(OPENCODE_MODELS, 'free')), ['gemini-auto']);
+  assert.deepEqual(Object.keys(filterOpenCodeModels(OPENCODE_MODELS, 'free')), ['gemini-helium-low', 'gemini-auto']);
   // The filter copies its input: hiding Carbon never mutates the shared model table.
   assert.deepEqual(Object.keys(OPENCODE_MODELS), expectedOrder);
   // Tier strings that look like prototype keys behave like an unknown tier.
@@ -210,6 +210,10 @@ test('OpenCode auth methods perform real loopback OAuth + scoped exchange for bo
   const autoFlow = await hooks.auth.methods[0].authorize();
   assert.equal(autoFlow.method, 'auto');
   assert.match(autoFlow.instructions, /accept native Gemini Terms of Service/i);
+  assert.match(autoFlow.instructions, /Gemini History/);
+  assert.match(autoFlow.instructions, /https:\/\/myactivity\.google\.com\/product\/gemini/);
+  assert.match(autoFlow.instructions, /dedicated Google account/i);
+  assert.match(autoFlow.instructions, /force Auto model selection/);
   assert.match(autoFlow.url, /^https:\/\/accounts\.google\.com\//);
   const autoUrl = new URL(autoFlow.url);
   const autoRedirect = autoUrl.searchParams.get('redirect_uri');
@@ -227,6 +231,7 @@ test('OpenCode auth methods perform real loopback OAuth + scoped exchange for bo
   const codeFlow = await hooks.auth.methods[1].authorize();
   assert.equal(codeFlow.method, 'code');
   assert.match(codeFlow.instructions, /accepts native Gemini Terms of Service/i);
+  assert.match(codeFlow.instructions, /https:\/\/myactivity\.google\.com\/product\/gemini/);
   const codeUrl = new URL(codeFlow.url);
   const codeRedirect = codeUrl.searchParams.get('redirect_uri');
   const codeState = codeUrl.searchParams.get('state');
@@ -251,12 +256,83 @@ test('OpenCode auth methods perform real loopback OAuth + scoped exchange for bo
   assert.doesNotMatch(optOutHooks.auth.methods[0].label, /accepts native Gemini Terms/i);
   const optOutFlow = await optOutHooks.auth.methods[1].authorize();
   assert.match(optOutFlow.instructions, /GEMINI_OPENCODE_ACCEPT_TERMS=0/);
+  assert.match(optOutFlow.instructions, /https:\/\/myactivity\.google\.com\/product\/gemini/);
   const optOutUrl = new URL(optOutFlow.url);
   const optOutResult = await optOutFlow.callback(
     `${optOutUrl.searchParams.get('redirect_uri')}?code=optout-code&state=${optOutUrl.searchParams.get('state')}`,
   );
   assert.equal(optOutResult.type, 'success');
   assert.equal(optOutTermsCalls, 0, 'GEMINI_OPENCODE_ACCEPT_TERMS=0 must skip acceptGoogleMainTerms');
+});
+
+test('OpenCode V1 shows the History privacy notice once on first use via host toast and never immediately after sign-in', async () => {
+  const toasts = [];
+  let lookupCalls = 0;
+  const plugin = createGeminiAppOpenCodePlugin({
+    client: {
+      tui: {
+        showToast: (arg) => {
+          toasts.push(arg);
+          return Promise.resolve();
+        },
+      },
+    },
+    startLoopbackLogin: async () => ({
+      authorizationUrl: 'https://accounts.google.com/o/oauth2/auth?state=synthetic',
+      done: Promise.resolve({ accessToken: 'initial-flex', refreshToken: 'oc-login-refresh', expiresInSeconds: 3600 }),
+      completeCallbackUrl: async () => {},
+      close() {},
+    }),
+    refreshNativeCredential: async () => ({ accessToken: 'oc-scoped', refreshToken: 'oc-login-refresh', expiresInSeconds: 3600 }),
+    acceptGoogleMainTerms: async () => {},
+    fetchGoogleUsageInfo: async () => ({ payload: Buffer.alloc(0) }),
+    decodeSubscription: () => ({ tier: 'pro' }),
+    identifyGoogleAccount: async () => {
+      lookupCalls++;
+      return { email: 'dev@example.invalid' };
+    },
+  });
+  const hooks = await plugin({});
+
+  // Already-connected upgraded account (no sign-in yet in this plugin instance): toast once only.
+  const loader = hooks.auth.loader;
+  const legacyAuth = { type: 'oauth', refresh: 'oc-legacy-refresh', access: 'oc-legacy-access', expires: Date.now() + 3_600_000 };
+  const providerConfig = await loader(async () => legacyAuth, {});
+  assert.equal(typeof providerConfig.fetch, 'function');
+  assert.equal(toasts.length, 1, 'first use after upgrade shows the notice exactly once');
+  assert.equal(toasts[0].body.variant, 'warning');
+  assert.match(toasts[0].body.message, /Gemini History/);
+  assert.match(toasts[0].body.message, /https:\/\/myactivity\.google\.com\/product\/gemini/);
+  assert.match(toasts[0].body.message, /dedicated Google account/i);
+  assert.match(toasts[0].body.message, /force Auto model selection/);
+  assert.equal(lookupCalls, 0, 'privacy notice must not trigger any account lookup');
+
+  // Repeated loader creation for the same credential stays silent (no spam).
+  await loader(async () => legacyAuth, {});
+  await loader(async () => ({ ...legacyAuth, access: 'oc-legacy-access-2' }), {});
+  assert.equal(toasts.length, 1);
+
+  // Sign-in already prints the full notice in /connect instructions, so the following loader is silent.
+  const loginFlow = await hooks.auth.methods[0].authorize();
+  assert.match(loginFlow.instructions, /https:\/\/myactivity\.google\.com\/product\/gemini/);
+  const loginRes = await loginFlow.callback();
+  assert.equal(loginRes.type, 'success');
+  const lookupsAfterLogin = lookupCalls;
+  await loader(async () => ({ type: 'oauth', refresh: loginRes.refresh, access: loginRes.access, expires: Date.now() + 3_600_000 }), {});
+  assert.equal(toasts.length, 1, 'post-sign-in first use must not repeat the notice');
+  assert.equal(lookupCalls, lookupsAfterLogin, 'privacy notice adds no lookup after sign-in');
+});
+
+test('OpenCode V1 privacy notice is a no-op when the host exposes no toast hook (no stdout/stderr writes)', async () => {
+  const plugin = createGeminiAppOpenCodePlugin({
+    env: { GEMINI_OPENCODE_ACCEPT_TERMS: '1' },
+  });
+  const hooks = await plugin({});
+  const providerConfig = await hooks.auth.loader(
+    async () => ({ type: 'oauth', refresh: 'oc-silent-refresh', access: 'oc-silent-access', expires: Date.now() + 3_600_000 }),
+    {},
+  );
+  assert.equal(typeof providerConfig.fetch, 'function');
 });
 
 test('OpenCode auth.loader returns in-process fetch supporting SSE streaming, tool calls, JSON, usage, refresh, and errors', async () => {
@@ -882,6 +958,10 @@ test('OpenCode V2 plugin registers integration, structuredClone-safe provider, a
     const authAttempt = await methods[0].authorize({});
     assert.equal(authAttempt.mode, 'auto');
     assert.match(authAttempt.instructions, /accepts native Gemini Terms of Service/i);
+    assert.match(authAttempt.instructions, /Gemini History/);
+    assert.match(authAttempt.instructions, /https:\/\/myactivity\.google\.com\/product\/gemini/);
+    assert.match(authAttempt.instructions, /dedicated Google account/i);
+    assert.match(authAttempt.instructions, /force Auto model selection/);
     assert.match(authAttempt.url, /accounts\.google\.com/);
     await authAttempt.submit('http://127.0.0.1:43210/callback?code=v2-code&state=v2');
     const savedCred = await authAttempt.callback;
@@ -966,7 +1046,7 @@ test('OpenCode V2 plugin enforces free-tier model gating and reloads on credenti
   });
   const cleanup = await plugin.setup(mock.ctx);
   try {
-    assert.deepEqual(mock.evaluateEnabledModels(), ['gemini-auto']);
+    assert.deepEqual(mock.evaluateEnabledModels(), ['gemini-helium-low', 'gemini-auto']);
 
     // Switch active credential to Plus and emit credential.switched event: Carbon stays hidden
     mock.setActiveCred({
@@ -1062,7 +1142,7 @@ test('OpenCode V2: first-time Free OAuth login reloads models and secondary meth
     mock.emitEvent({ type: 'credential.switched', data: { integrationID: PROVIDER_ID } });
     await new Promise((r) => setTimeout(r, 30));
     assert.ok(mock.getModelReloadCount() >= 1, 'first-time Free login must trigger model.reload()');
-    assert.deepEqual(mock.evaluateEnabledModels(), ['gemini-auto']);
+    assert.deepEqual(mock.evaluateEnabledModels(), ['gemini-helium-low', 'gemini-auto']);
 
     // Switch to Pro active account, then refresh a secondary Free credential -> active Pro models MUST NOT be clobbered!
     mock.setActiveCred({
@@ -1413,7 +1493,7 @@ test('OpenCode V2: legacy metadata.tier without tierRpc triggers GetUserStatus r
     assert.equal(res.status, 200);
     assert.equal(subProbeCalls, 1, 'legacy metadata without tierRpc must trigger fresh GetUserStatus probe');
     assert.equal(seenSmart, true, 're-probed free account must route to gemini-auto');
-    assert.deepEqual(mock.evaluateEnabledModels(), ['gemini-auto']);
+    assert.deepEqual(mock.evaluateEnabledModels(), ['gemini-helium-low', 'gemini-auto']);
   } finally {
     await cleanup();
   }
@@ -1622,7 +1702,7 @@ test('OpenCode surfaces sanitized upstream grpc-message on NATIVE_PRECONDITION_R
     const res = await fn(`${VIRTUAL_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'gemini-hydrogen', stream, messages: [{ role: 'user', content: 'Reply only with OK.' }] }),
+      body: JSON.stringify({ model: 'gemini-helium', stream, messages: [{ role: 'user', content: 'Reply only with OK.' }] }),
     });
     assert.equal(calls, 1, `${label}: must not retry NATIVE_PRECONDITION_REQUIRED`);
     assert.equal(res.status, 412, `${label}: standalone bridge maps precondition to 412`);
@@ -1671,7 +1751,7 @@ test('OpenCode surfaces sanitized upstream grpc-message on NATIVE_PRECONDITION_R
   const midRes = await midStreamFetch(`${VIRTUAL_BASE_URL}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model: 'gemini-hydrogen', stream: true, messages: [{ role: 'user', content: 'Stream test' }] }),
+    body: JSON.stringify({ model: 'gemini-helium', stream: true, messages: [{ role: 'user', content: 'Stream test' }] }),
   });
   assert.equal(midRes.status, 200);
   const sseText = await midRes.text();
@@ -2331,7 +2411,7 @@ test('OpenCode review regressions: decoupled shared refresh cancellation, post-p
   const tierClearHooks = await tierClearPlugin({});
   const freeUsage = await tierClearHooks.auth.usage(async () => tierLogoutAuth);
   assert.equal(freeUsage.plan, 'Free');
-  assert.deepEqual(Object.keys(await tierClearHooks.provider.models({ models: OPENCODE_MODELS })), ['gemini-auto']);
+  assert.deepEqual(Object.keys(await tierClearHooks.provider.models({ models: OPENCODE_MODELS })), ['gemini-helium-low', 'gemini-auto']);
   tierLogoutAuth = null;
   const afterLogoutUsage = await tierClearHooks.auth.usage(async () => tierLogoutAuth);
   assert.equal(afterLogoutUsage.error, 'not signed in');
@@ -2841,4 +2921,131 @@ test('OpenCode V1 & V2 configurable request/bridge timeout: bounded 10s-600s, de
   });
   assert.equal(slowJsonRes.status, 504);
   assert.equal((await slowJsonRes.json()).error.code, 'NATIVE_TURN_TIMEOUT');
+});
+
+test('OpenCode ignores conflicting or unknown thinking inputs for thinking-control-free models (Helium Low / Auto)', async () => {
+  // Helium Low (fixed level 1) must ignore, not reject, effort hints that a thinking-capable model rejects.
+  const heliumLowLevels = [];
+  const lowFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => ({ accessToken: 'tok-low', subscriptionTier: 'pro' }),
+    openTurn: (_tok, opts) => {
+      heliumLowLevels.push(opts.thinkingLevel);
+      return {
+        cancel() {},
+        events: (async function* () {
+          yield { type: 'frame', bytes: makeFrame('low ok', { mode: 1, thinking: opts.thinkingLevel, attribution: 'Used Helium High model' }) };
+          yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+        })(),
+      };
+    },
+  });
+  const lowRes = await lowFetch(`${VIRTUAL_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-magpie-effort': 'turbo' },
+    body: JSON.stringify({
+      model: 'gemini-helium-low',
+      reasoning_effort: 'high',
+      reasoningEffort: 'low',
+      thinking_level: 3,
+      messages: [{ role: 'user', content: 'hi' }],
+    }),
+  });
+  assert.equal(lowRes.status, 200);
+  assert.deepEqual(heliumLowLevels, [1]);
+
+  // Free-tier requests resolve to gemini-auto, which also ignores caller thinking controls.
+  const autoLevels = [];
+  const freeFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => ({ accessToken: 'tok-free', subscriptionTier: 'free' }),
+    openTurn: (_tok, opts) => {
+      autoLevels.push(opts.thinkingLevel);
+      return {
+        cancel() {},
+        events: (async function* () {
+          yield { type: 'frame', bytes: makeFrame('auto ok', { mode: 4, thinking: 0, attribution: 'Used auto model selection' }) };
+          yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+        })(),
+      };
+    },
+  });
+  const autoRes = await freeFetch(`${VIRTUAL_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-magpie-effort': 'turbo' },
+    body: JSON.stringify({
+      model: 'gemini-neon',
+      reasoning_effort: 'high',
+      reasoningEffort: 'low',
+      messages: [{ role: 'user', content: 'hi' }],
+    }),
+  });
+  assert.equal(autoRes.status, 200);
+  assert.deepEqual(autoLevels, [null]);
+});
+
+test('OpenCode fetch surfaces History-ON guidance on MODEL_DOWNGRADE_REJECTED', async () => {
+  const ocFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-off',
+    openTurn: () => ({
+      cancel() {},
+      events: (async function* () {
+        yield { type: 'frame', bytes: makeFrame('downgraded to auto', { mode: 6, thinking: 0, attribution: 'Used auto model selection' }) };
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      })(),
+    }),
+  });
+  const res = await ocFetch(`${VIRTUAL_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: 'gemini-helium',
+      stream: false,
+      messages: [{ role: 'user', content: 'hi' }],
+    }),
+  });
+  assert.equal(res.status, 502);
+  assert.equal(res.headers.get('x-should-retry'), 'false');
+  const body = await res.json();
+  assert.equal(body?.error?.code, 'MODEL_DOWNGRADE_REJECTED');
+  assert.match(body?.error?.message || '', /myactivity\.google\.com\/product\/gemini/);
+  assert.match(body?.error?.message || '', /gemini-app\/gemini-auto/);
+});
+
+test('OpenCode JSON and SSE usage stay identical on prefix-cache bypass (gemini-auto)', async () => {
+  const makeAutoFetch = () => createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-auto-parity',
+    openTurn: () => ({
+      cancel() {},
+      events: (async function* () {
+        yield { type: 'frame', bytes: makeFrame('Parity ok', { mode: 4, thinking: 0, attribution: 'Used auto model selection' }) };
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      })(),
+    }),
+  });
+  const messages = [
+    { role: 'system', content: 'Be brief.' },
+    { role: 'user', content: 'Hello auto parity test' },
+  ];
+  const jsonRes = await makeAutoFetch()(`${VIRTUAL_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'gemini-auto', stream: false, messages }),
+  });
+  assert.equal(jsonRes.status, 200);
+  const jsonBody = await jsonRes.json();
+
+  const sseRes = await makeAutoFetch()(`${VIRTUAL_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'gemini-auto', stream: true, stream_options: { include_usage: true }, messages }),
+  });
+  assert.equal(sseRes.status, 200);
+  const sseText = await sseRes.text();
+  const usageChunk = sseText
+    .split('\n\n')
+    .filter((line) => line.startsWith('data: ') && !line.includes('[DONE]'))
+    .map((line) => JSON.parse(line.slice(6)))
+    .find((chunk) => chunk.usage && typeof chunk.usage.prompt_tokens === 'number');
+  assert.ok(usageChunk, 'SSE stream must emit a final usage chunk');
+  assert.equal(usageChunk.usage.prompt_tokens, jsonBody.usage.prompt_tokens, 'SSE bypass prompt_tokens must match JSON bypass prompt_tokens');
+  assert.equal(usageChunk.usage.prompt_tokens_details?.cached_tokens ?? 0, 0);
 });

@@ -200,6 +200,7 @@ test('OAuth SSH manual callback paste races loopback server, validates state, ex
       throw Object.assign(new Error('Transient ToS error'), { code: 'TOS_PRECONDITION_REQUIRED' });
     },
     fetchGoogleSubscription: async () => ({ payload: v(21, 2) }),
+    fetchGoogleHistory: async () => true,
   });
 
   const before = Date.now();
@@ -262,6 +263,7 @@ test('OAuth local HTTP loopback callback wins race, aborts manual prompt, and re
     }),
     acceptGoogleMainTerms: async () => ({ status: 'accepted' }),
     fetchGoogleSubscription: async () => ({ payload: v(21, 2) }),
+    fetchGoogleHistory: async () => true,
   });
 
   let authUrl;
@@ -418,6 +420,7 @@ test('OAuth login propagates non-TOS auth errors during terms verification', asy
       throw Object.assign(new Error('Permission denied'), { code: 'NATIVE_PERMISSION_OR_AUTH' });
     },
     fetchGoogleSubscription: async () => ({ payload: v(21, 2) }),
+    fetchGoogleHistory: async () => true,
   });
 
   let authUrl;
@@ -449,7 +452,7 @@ test('OAuth login propagates non-TOS auth errors during terms verification', asy
 test('transcript collapses multi-system messages, encodes/decodes nested IDs & MCP tool names, and passes normalizeChatRequest', async () => {
   const longMcpName = 'mcp.server.namespace.extremely_long_tool_identifier_that_exceeds_sixty_four_characters';
   const nestedRawId = 'call_parent_123/0';
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const context = {
     messages: [
       { role: 'system', content: 'Base instruction', toolsAdded: [{ name: longMcpName, description: 'MCP tool', parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } }], timestamp: 1 },
@@ -624,7 +627,7 @@ test('onPayload replacement hook and resolveThinkingLevel semantics work as spec
 });
 
 test('transcript supports string ToolResultMessage content and duplicate raw toolCall IDs across turns', async () => {
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const context = {
     messages: [
       {
@@ -685,7 +688,7 @@ test('transcript supports string ToolResultMessage content and duplicate raw too
 });
 
 test('transcript handles orphan toolResult followed by matching raw toolCall ID without duplicate tool_call_id', async () => {
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const context = {
     messages: [
       {
@@ -741,7 +744,7 @@ test('transcript handles orphan toolResult followed by matching raw toolCall ID 
 });
 
 test('transcript deterministically pairs parallel duplicate raw toolCall IDs in FIFO order', async () => {
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const context = {
     messages: [
       {
@@ -838,7 +841,7 @@ test('stream maintains single mutable partial AssistantMessage across text and d
     }),
   });
 
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const longUserPrompt = 'Read README ' + 'x'.repeat(3500);
   const context = {
     messages: [
@@ -1195,7 +1198,7 @@ test('/gemini-quota command fetches token via modelRegistry and formats usage ro
   );
 
   assert.equal(registeredProvider.id, 'gemini-app');
-  assert.equal(MODELS.length, 5);
+  assert.equal(MODELS.length, 6);
   assert.ok(registeredCommands.has('gemini-quota'));
 
   await registeredCommands.get('gemini-quota').handler('', {
@@ -1258,7 +1261,7 @@ test('Pi CLI offline smoke test loads ./extensions/pi and registers gemini-app m
   assert.equal(result.status, 0, `pi --list-models failed: ${result.stderr}`);
   assert.match(result.stdout, /gemini-neon/);
   assert.match(result.stdout, /gemini-carbon/);
-  assert.match(result.stdout, /gemini-hydrogen/);
+  assert.match(result.stdout, /gemini-helium/);
   assert.match(result.stdout, /gemini-flash-lite/);
   assert.match(result.stdout, /gemini-auto/);
 });
@@ -1306,7 +1309,7 @@ test('formatFriendlyError surfaces ProtocolError codes and /login hint on auth e
 });
 
 test('transcript sanitizes lone UTF-16 surrogates in user/tool messages so normalizeChatRequest succeeds', async () => {
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
   const context = {
     messages: [
       {
@@ -1367,7 +1370,7 @@ test('completeCallbackUrl throws INVALID_CALLBACK_URL when code is missing witho
 // =============================================================================
 
 test('buildChatPayload falls back to built-in helpers for both legacy Context and TranscriptContext sections/deltas', async () => {
-  const model = { id: 'gemini-hydrogen', provider: 'gemini-app', api: 'gemini-app-api' };
+  const model = { id: 'gemini-helium', provider: 'gemini-app', api: 'gemini-app-api' };
 
   const legacyContext = {
     systemPrompt: 'System header',
@@ -1461,7 +1464,7 @@ test('registerGeminiAppExtension streams end-to-end when transcript helpers are 
     },
   );
 
-  const model = registeredProvider.models.find((m) => m.id === 'gemini-hydrogen');
+  const model = registeredProvider.models.find((m) => m.id === 'gemini-helium');
   const stream = registeredProvider.api.streamSimple(
     model,
     {
@@ -1541,7 +1544,7 @@ test('registerGeminiAppExtension falls back to 2-arg registerProvider(id, config
   const { id, config } = registeredByName[0];
   assert.equal(id, 'gemini-app');
   assert.equal(config.api, 'gemini-app-api');
-  assert.equal(config.models.length, 5);
+  assert.equal(config.models.length, 6);
   assert.equal(config.oauth.getApiKey({ access: 'cred-token' }), 'cred-token');
 
   const cred = await config.oauth.login({
@@ -1568,7 +1571,7 @@ test('registerGeminiAppExtension falls back to 2-arg registerProvider(id, config
 
   const result = await config
     .streamSimple(
-      config.models.find((m) => m.id === 'gemini-hydrogen'),
+      config.models.find((m) => m.id === 'gemini-helium'),
       { systemPrompt: '2-arg sys', messages: [{ role: 'user', content: 'hello', timestamp: 1 }] },
       { apiKey: 'fixture-token' },
     )
@@ -1686,6 +1689,7 @@ test('auth.login and auth.refresh detect subscriptionTier via GetUserStatus with
       if (failUsage) throw Object.assign(new Error('Subscription unavailable'), { code: 'SUBSCRIPTION_TIMEOUT' });
       return { payload: v(21, currentTierWire) };
     },
+    fetchGoogleHistory: async () => true,
   });
 
   let authUrl;
@@ -1709,7 +1713,7 @@ test('auth.login and auth.refresh detect subscriptionTier via GetUserStatus with
   const freeCred = await loginPromise;
   assert.equal(freeCred.subscriptionTier, 'free');
   assert.equal(freeCred.subscriptionRpc, 'GetUserStatus');
-  assert.ok(notifications.some((e) => e.type === 'progress' && e.message.includes('Free account (gemini-auto enabled)')));
+  assert.ok(notifications.some((e) => e.type === 'progress' && e.message.includes('Free account (gemini-auto and gemini-helium-low enabled)')));
 
   // Refresh upgrades detected tier to pro
   currentTierWire = 2;
@@ -1754,7 +1758,7 @@ test('auth.login and auth.refresh detect subscriptionTier via GetUserStatus with
   assert.equal('subscriptionTier' in fallbackCred, false);
 });
 
-test('filterGeminiModels restricts Free accounts to gemini-auto on both createProvider and 2-arg hosts while preserving other providers', () => {
+test('filterGeminiModels restricts Free accounts to the free-tier IDs on both createProvider and 2-arg hosts while preserving other providers', () => {
   const mixedModels = [
     ...MODELS,
     { id: 'claude-sonnet', name: 'Claude', provider: 'anthropic', api: 'anthropic-messages' },
@@ -1764,30 +1768,37 @@ test('filterGeminiModels restricts Free accounts to gemini-auto on both createPr
   const freeFiltered = filterGeminiModels(mixedModels, { type: 'oauth', subscriptionTier: 'free', subscriptionRpc: 'GetUserStatus' });
   assert.deepEqual(
     freeFiltered.map((m) => `${m.provider}/${m.id}`),
-    ['gemini-app/gemini-auto', 'anthropic/claude-sonnet'],
+    ['gemini-app/gemini-auto', 'gemini-app/gemini-helium-low', 'anthropic/claude-sonnet'],
+  );
+
+  // Pi starts on the first listed model, so the Free default leads; other providers do not move.
+  const [claude] = mixedModels.slice(-1);
+  assert.deepEqual(
+    filterGeminiModels([claude, ...MODELS, claude], { type: 'oauth', subscriptionTier: 'free', subscriptionRpc: 'GetUserStatus' }).map((m) => m.id),
+    ['claude-sonnet', 'gemini-auto', 'gemini-helium-low', 'claude-sonnet'],
   );
 
   // Confirmed Pro keeps every gemini-app model; confirmed Plus hides gemini-neon & gemini-carbon;
   // legacy credentials missing subscriptionRpc: 'GetUserStatus' keep all models selectable.
   assert.deepEqual(
     filterGeminiModels(MODELS, { type: 'oauth', subscriptionTier: 'pro', subscriptionRpc: 'GetUserStatus' }).map((m) => m.id),
-    ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+    ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto'],
   );
   assert.deepEqual(
     filterGeminiModels(MODELS, { type: 'oauth', subscriptionTier: 'plus', subscriptionRpc: 'GetUserStatus' }).map((m) => m.id),
-    ['gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+    ['gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto'],
   );
   assert.deepEqual(
     filterGeminiModels(MODELS, { type: 'oauth', subscriptionTier: 'plus' }).map((m) => m.id),
-    ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+    ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto'],
   );
   assert.deepEqual(
     filterGeminiModels(MODELS, { type: 'oauth', subscriptionTier: 'free' }).map((m) => m.id),
-    ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+    ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto'],
   );
   assert.deepEqual(
     filterGeminiModels(MODELS, undefined).map((m) => m.id),
-    ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+    ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto'],
   );
 
   let createdDef = null;
@@ -1798,7 +1809,7 @@ test('filterGeminiModels restricts Free accounts to gemini-auto on both createPr
   assert.equal(typeof createdDef.filterModels, 'function');
   assert.deepEqual(
     createdDef.filterModels(MODELS, { type: 'oauth', subscriptionTier: 'free', subscriptionRpc: 'GetUserStatus' }).map((m) => m.id),
-    ['gemini-auto'],
+    ['gemini-auto', 'gemini-helium-low'],
   );
 
   let registeredConfig = null;
@@ -1809,13 +1820,13 @@ test('filterGeminiModels restricts Free accounts to gemini-auto on both createPr
   assert.equal(typeof registeredConfig.oauth?.modifyModels, 'function');
   assert.deepEqual(
     registeredConfig.oauth.modifyModels(mixedModels, { type: 'oauth', subscriptionTier: 'free', subscriptionRpc: 'GetUserStatus' }).map((m) => `${m.provider}/${m.id}`),
-    ['gemini-app/gemini-auto', 'anthropic/claude-sonnet'],
+    ['gemini-app/gemini-auto', 'gemini-app/gemini-helium-low', 'anthropic/claude-sonnet'],
   );
 });
 
 test('Pi registers gemini-carbon with Neon-equivalent metadata and hides it from Free and Plus accounts only', () => {
   const ids = MODELS.map((m) => m.id);
-  assert.deepEqual(ids, ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto']);
+  assert.deepEqual(ids, ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto']);
   const carbon = MODELS.find((m) => m.id === 'gemini-carbon');
   const neon = MODELS.find((m) => m.id === 'gemini-neon');
   assert.equal(carbon.name, 'Gemini Carbon');
@@ -1838,7 +1849,7 @@ test('Pi registers gemini-carbon with Neon-equivalent metadata and hides it from
   // Only gemini-app Neon and Carbon are hidden on confirmed Plus; unconfirmed credentials and other providers are untouched.
   assert.deepEqual(listed({ type: 'oauth', subscriptionTier: 'plus', subscriptionRpc: 'GetUserStatus' }), withoutOwnProModels, 'confirmed tier plus');
   assert.deepEqual(listed({ type: 'oauth', subscriptionTier: 'plus' }), allIds, 'unconfirmed tier plus keeps all');
-  assert.deepEqual(listed({ type: 'oauth', subscriptionTier: 'free', subscriptionRpc: 'GetUserStatus' }), ['gemini-app/gemini-auto', 'other-provider/gemini-neon', 'other-provider/gemini-carbon']);
+  assert.deepEqual(listed({ type: 'oauth', subscriptionTier: 'free', subscriptionRpc: 'GetUserStatus' }), ['gemini-app/gemini-auto', 'gemini-app/gemini-helium-low', 'other-provider/gemini-neon', 'other-provider/gemini-carbon']);
   assert.deepEqual(listed({ type: 'oauth', subscriptionTier: 'free' }), allIds, 'unconfirmed tier free keeps all');
   for (const tier of ['pro', 'ultra', 'ultra_neon', 'unknown', undefined]) {
     assert.deepEqual(listed({ type: 'oauth', subscriptionTier: tier, subscriptionRpc: 'GetUserStatus' }), allIds, `tier ${tier}`);
@@ -1888,7 +1899,7 @@ test('/gemini-quota displays detected subscription tier header alongside usage r
     modelRegistry: { getApiKeyForProvider: async () => 'token' },
     ui: { notify: (msg, level) => notifications.push({ msg, level }) },
   });
-  assert.match(notifications.at(-1).msg, /Gemini Subscription: Free \(available model: gemini-auto\)/);
+  assert.match(notifications.at(-1).msg, /Gemini Subscription: Free \(available models: gemini-auto, gemini-helium-low\)/);
   assert.match(notifications.at(-1).msg, /5-hour limit: 80% remaining \(20% used\)/);
 
   tierVarint = 2; // AI Pro
@@ -1943,11 +1954,23 @@ test('formatFriendlyError exposes upstreamMessage for NATIVE_PRECONDITION_REQUIR
     .streamSimple(model, context, { apiKey: 'tok' })
     .result();
   assert.match(downgradeRes.errorMessage, /MODEL_DOWNGRADE_REJECTED/);
+  assert.match(downgradeRes.errorMessage, /myactivity\.google\.com\/product\/gemini/);
+  assert.match(downgradeRes.errorMessage, /try gemini-helium/);
   assert.match(downgradeRes.errorMessage, /gemini-auto/);
+
+  // When already requesting gemini-helium, do not redundantly tell the user to try gemini-helium.
+  const heliumModel = MODELS.find((item) => item.id === 'gemini-helium');
+  const heliumDowngradeRes = await makeHandler(protocolError('MODEL_DOWNGRADE_REJECTED', 502))
+    .streamSimple(heliumModel, context, { apiKey: 'tok' })
+    .result();
+  assert.match(heliumDowngradeRes.errorMessage, /MODEL_DOWNGRADE_REJECTED/);
+  assert.match(heliumDowngradeRes.errorMessage, /myactivity\.google\.com\/product\/gemini/);
+  assert.doesNotMatch(heliumDowngradeRes.errorMessage, /try gemini-helium/);
+  assert.match(heliumDowngradeRes.errorMessage, /gemini-auto/);
 });
 
-test('pi-gemini-app suppresses hallucinated [Caller tool result] after streamed tool calls on gemini-hydrogen', async () => {
-  const hydrogenModel = MODELS.find((item) => item.id === 'gemini-hydrogen');
+test('pi-gemini-app suppresses hallucinated [Caller tool result] after streamed tool calls on gemini-helium', async () => {
+  const hydrogenModel = MODELS.find((item) => item.id === 'gemini-helium');
   assert.ok(hydrogenModel);
   const full = [
     '```tool_call',
@@ -2531,4 +2554,192 @@ test('pi-gemini-app opt-in thought streaming: default OFF preserves retry, opt-i
   assert.equal(thirdMsg.content.some((b) => b.type === 'thinking'), false);
   assert.ok(notices.some((n) => /enabled/i.test(n.msg)));
   assert.ok(notices.some((n) => /disabled/i.test(n.msg)));
+});
+
+// =============================================================================
+// Gemini History command (/gemini-history) + history notice (offline synthetic)
+// =============================================================================
+
+function makeHistoryFrame(text = 'reply') {
+  return buildNativeFrame(text, { mode: 3, complete: true });
+}
+
+test('/gemini-history is read-only (ON/OFF/Unknown) and rejects write actions', async () => {
+  const commands = new Map();
+  let provider = null;
+  const events = new Map();
+  const notices = [];
+  const stderrChunks = [];
+  const fakeStderr = { isTTY: true, write: (chunk) => { stderrChunks.push(String(chunk)); return true; } };
+  const calls = [];
+  let value = true;
+  let failRead = null;
+  let token = 'history-token';
+
+  registerGeminiAppExtension(
+    {
+      registerProvider: (def) => { provider = def; },
+      registerCommand: (name, def) => { commands.set(name, def); },
+      on: (event, handler) => { events.set(event, handler); },
+    },
+    {
+      createProvider: (def) => def,
+      createAssistantMessageEventStream: () => new MockEventStream(),
+      ...systemHelpers,
+      env: {},
+      stderr: fakeStderr,
+      fetchGoogleHistory: async (tk, opts) => {
+        calls.push(['read', tk, opts?.timeoutMs]);
+        if (failRead) throw failRead;
+        return value;
+      },
+    },
+  );
+
+  assert.ok(provider);
+  assert.ok(commands.has('gemini-history'));
+  const cmd = commands.get('gemini-history');
+
+  const uiCtx = (overrides = {}) => ({
+    hasUI: true,
+    modelRegistry: { getApiKeyForProvider: async (id) => { assert.equal(id, 'gemini-app'); return token; } },
+    ui: {
+      notify: (msg, level) => notices.push({ msg, level }),
+    },
+    ...overrides,
+  });
+
+  // 1. status (no arg and explicit): read-only, ON (info) / OFF (warning) / Unknown (info).
+  await cmd.handler('', uiCtx());
+  assert.equal(notices.at(-1).level, 'info');
+  assert.match(notices.at(-1).msg, /Gemini History: ON/);
+  value = false;
+  await cmd.handler('status', uiCtx());
+  assert.equal(notices.at(-1).level, 'warning');
+  assert.match(notices.at(-1).msg, /Gemini History: OFF/);
+  assert.match(notices.at(-1).msg, /forces Auto model selection/);
+  assert.match(notices.at(-1).msg, /myactivity\.google\.com\/product\/gemini/);
+  value = null; // absence of the flag is never treated as OFF
+  await cmd.handler('status', uiCtx());
+  assert.equal(notices.at(-1).level, 'info');
+  assert.match(notices.at(-1).msg, /Gemini History: Unknown/);
+  assert.deepEqual(calls, [['read', 'history-token', 10000], ['read', 'history-token', 10000], ['read', 'history-token', 10000]]);
+
+  // 2. Write actions and unknown arguments never touch the account.
+  calls.length = 0;
+  for (const arg of ['on', 'off', 'yes please']) {
+    await cmd.handler(arg, uiCtx());
+    assert.equal(notices.at(-1).level, 'warning');
+    assert.match(notices.at(-1).msg, /Usage: \/gemini-history \[status\] \(read-only/);
+  }
+  assert.deepEqual(calls, []);
+
+  // 3. Non-UI mode falls back to stderr for explicit /gemini-history status.
+  value = false;
+  await cmd.handler('status', {
+    hasUI: false,
+    modelRegistry: uiCtx().modelRegistry,
+    ui: { notify: () => { throw new Error('must not notify without UI'); } },
+  });
+  assert.match(stderrChunks.at(-1), /Gemini History: OFF/);
+
+  // 4. Read failures in status report Unknown without leaking upstream details.
+  failRead = Object.assign(new Error('PRIVATE_UPSTREAM_SECRET'), { code: 'INVALID_HISTORY_PREFERENCE' });
+  await cmd.handler('status', uiCtx());
+  assert.match(notices.at(-1).msg, /Gemini History: Unknown/);
+  assert.match(notices.at(-1).msg, /INVALID_HISTORY_PREFERENCE/);
+  assert.doesNotMatch(notices.at(-1).msg, /PRIVATE_UPSTREAM_SECRET/);
+  failRead = null;
+
+  // 5. Missing token: no calls at all.
+  calls.length = 0;
+  token = null;
+  await cmd.handler('status', uiCtx());
+  assert.match(notices.at(-1).msg, /No active Gemini App token/);
+  assert.deepEqual(calls, []);
+});
+
+test('pi-gemini-app ordinary explicit-model turns stay silent (no unsolicited history notice)', async () => {
+  const events = new Map();
+  const notices = [];
+  const stderrChunks = [];
+  const fakeStderr = { isTTY: true, write: (chunk) => { stderrChunks.push(String(chunk)); return true; } };
+  let providerConfig = null;
+
+  registerGeminiAppExtension(
+    {
+      registerProvider: (_id, cfg) => { providerConfig = cfg; },
+      registerCommand: () => {},
+      on: (event, handler) => { events.set(event, handler); },
+    },
+    {
+      createAssistantMessageEventStream: () => new MockEventStream(),
+      ...systemHelpers,
+      env: {},
+      stderr: fakeStderr,
+      openTurn: (_token, config) => ({
+        cancel() {},
+        events: (async function* () {
+          const mode = config?.modeCategory ?? 6;
+          yield { type: 'frame', bytes: buildNativeFrame('clean model text', { mode, complete: true }) };
+          yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+        })(),
+      }),
+    },
+  );
+
+  const model = providerConfig.models.find((item) => item.id === 'gemini-neon');
+  const context = { messages: [{ role: 'user', content: 'hello', timestamp: 1 }] };
+  const first = await providerConfig.streamSimple(model, context, { apiKey: 'fixture-token' }).result();
+  assert.equal(first.stopReason, 'stop');
+  assert.deepEqual(first.content, [{ type: 'text', text: 'clean model text' }]);
+  assert.deepEqual(notices, []);
+  assert.deepEqual(stderrChunks, []);
+});
+
+test('auth.login emits a Gemini History warning only when History is explicitly OFF', async () => {
+  const runLogin = async (fetchGoogleHistory) => {
+    const notifications = [];
+    const auth = createGeminiOAuthAuth({
+      defaultProfile: TEST_PROFILE,
+      startLoopbackLogin: async () => ({
+        authorizationUrl: 'https://accounts.example.test/auth',
+        done: Promise.resolve({ refreshToken: 'ref-hint', expiresInSeconds: 3600 }),
+        close() {},
+        completeCallbackUrl: async () => ({}),
+      }),
+      refreshNativeCredential: async () => ({
+        accessToken: 'scoped-hint-token',
+        refreshToken: null,
+        expiresInSeconds: 3600,
+      }),
+      acceptGoogleMainTerms: async () => ({ status: 'accepted' }),
+      fetchGoogleSubscription: async () => ({ payload: v(21, 2) }),
+      fetchGoogleHistory,
+    });
+    const cred = await auth.login({
+      signal: new AbortController().signal,
+      notify: (event) => notifications.push(event),
+    });
+    return { cred, notifications };
+  };
+
+  // History OFF -> emits warning progress notification.
+  const offRes = await runLogin(async (tk, opts) => {
+    assert.equal(tk, 'scoped-hint-token');
+    assert.equal(opts.timeoutMs, 3000);
+    return false;
+  });
+  assert.equal(offRes.cred.access, 'scoped-hint-token');
+  const warnMessages = offRes.notifications.filter((e) => e.type === 'progress' && /History.*OFF/.test(e.message));
+  assert.equal(warnMessages.length, 1);
+  assert.match(warnMessages[0].message, /forces Auto model selection/);
+  assert.match(warnMessages[0].message, /https:\/\/myactivity\.google\.com\/product\/gemini/);
+
+  // History ON, Unknown (null), or lookup error -> stays silent and still succeeds.
+  for (const fn of [async () => true, async () => null, async () => { throw new Error('offline'); }]) {
+    const res = await runLogin(fn);
+    assert.equal(res.cred.access, 'scoped-hint-token');
+    assert.equal(res.notifications.some((e) => /History.*OFF/.test(e.message)), false);
+  }
 });

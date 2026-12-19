@@ -130,7 +130,7 @@ function hashContinuationPrefix(policyHash, normalizedMessages) {
 
 /**
  * Shared single-source-of-truth planner for opt-in stateless-client Robin
- * continuation prefix caching (`temporaryChat: true`, Gateway & standalone plugins).
+ * continuation prefix caching (Gateway & standalone plugins; temporaryChat follows `temporaryChatForMode`).
  */
 export function buildContinuationPlan(body, { compiledPolicy } = {}) {
   const makeIneligible = (bypassReason) => ({
@@ -312,7 +312,7 @@ function handleRejection(convId, contBytes) {
 
 /**
  * RAM-only, bounded LRU single-writer leased conversation cursor store for
- * stateless-client Robin continuation prefix caching (`temporaryChat: true`).
+ * stateless-client Robin continuation prefix caching (temporaryChat follows `temporaryChatForMode`).
  *
  * Security & correctness invariants:
  * - Keys are process-local HMAC-SHA256 digests over (owner, partition, prefixHash).
@@ -654,22 +654,42 @@ export class ContinuationCache {
 
   clear() {
     this.#epoch++;
+    const removed = this.#byKey.size;
     for (const entry of this.#byKey.values()) entry.alive = false;
     this.#byKey.clear();
     this.#byConvId.clear();
     this.#ownerCounts.clear();
+    return removed;
   }
 
-  snapshot({ enabled = false } = {}) {
+  snapshot({ enabled = false, includeAccounts = false } = {}) {
+    this.#purgeExpired(this.now());
     let leased = 0;
+    const byAccount = includeAccounts ? new Map() : null;
     for (const entry of this.#byKey.values()) {
       if (entry.leased) leased++;
+      if (byAccount) {
+        let bucket = byAccount.get(entry.accountId);
+        if (!bucket) {
+          bucket = { accountId: entry.accountId, entries: 0, available: 0, leased: 0, turns: 0 };
+          byAccount.set(entry.accountId, bucket);
+        }
+        bucket.entries++;
+        if (entry.leased) bucket.leased++;
+        else bucket.available++;
+        bucket.turns += entry.turns;
+      }
     }
+    const entries = this.#byKey.size;
     return {
       enabled: Boolean(enabled),
-      entries: this.#byKey.size,
+      entries,
+      available: entries - leased,
       maxEntries: this.maxEntries,
       maxEntriesPerOwner: this.maxEntriesPerOwner,
+      idleTtlMs: this.idleTtlMs,
+      maxAgeMs: this.maxAgeMs,
+      maxTurnsPerConversation: this.maxTurnsPerConversation,
       leased,
       hits: this.#hits,
       misses: this.#misses,
@@ -679,6 +699,13 @@ export class ContinuationCache {
       evictions: this.#evictions,
       ...(this.#commitRejections.size ? { commitRejections: Object.fromEntries(this.#commitRejections) } : {}),
       savedWireBytes: this.#savedWireBytes,
+      ...(byAccount
+        ? {
+            accounts: [...byAccount.values()].sort(
+              (a, b) => b.entries - a.entries || a.accountId.localeCompare(b.accountId),
+            ),
+          }
+        : {}),
     };
   }
 }

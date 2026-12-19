@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,9 +8,9 @@ import { parse, lengthDelimited as m, varintField as v } from '../native-wire/pr
 import {
   buildRequestMetadata,
   buildClientGenerate,
-  decodeGeneratedImagesDetailed,
-  decodeGeneratedImagesFromClientGenerateResponse,
+  frameGrpcMessage,
 } from '../native-wire/robin-current.mjs';
+import { decodeGeneratedImagesDetailed, decodeGeneratedImagesFromClientGenerateResponse, imageDownloadTicket } from '../native-wire/robin-assets.mjs';
 import { buildConsumerToolInitial } from '../native-wire/consumer-tool-codec.mjs';
 import {
   normalizeImageGenerationRequest,
@@ -61,6 +62,7 @@ function buildImageGenResponseFrame({
   fileSize = TINY_PNG.length,
   attribution = 'Used Nano Banana 3 model',
   displayName = 'Nano Banana 3',
+  sizeMetadata = Buffer.alloc(0), toolReport = Buffer.alloc(0),
   text = '\n\nhttp://googleusercontent.com/generated_image_content/0\n\n',
   includeImage = true,
 } = {}) {
@@ -80,6 +82,7 @@ function buildImageGenResponseFrame({
     m(3, m(1, content31)),
     m(8, m(12, Buffer.from(mimeType))),
     m(10, Buffer.from(imageId)),
+    sizeMetadata,
   ]);
   const msgTree = m(1, m(21, m(1, genImg)));
   const modelResp = Buffer.concat([
@@ -88,7 +91,7 @@ function buildImageGenResponseFrame({
     ...(includeImage ? [m(5, msgTree)] : []),
   ]);
   const inner = Buffer.concat([
-    m(1, modelResp),
+    m(1, modelResp), toolReport,
     v(9, 1),
     m(30, Buffer.from(attribution)),
     m(52, Buffer.from(displayName)),
@@ -179,12 +182,62 @@ test('wire codec encodes pinned [1, 374, 579] capabilities, generate_message_tre
   assert.equal(decoded[0].height, 2048);
 });
 
+test('Nano Banana permits observed progress and empty asset markers but withholds foreign or ambiguous tools', async () => {
+  const typed = (n,id) => m(n,m(2,m(1,Buffer.from(id))));
+  const empty = m(8,m(1,Buffer.alloc(0)));
+  let downloads = 0;
+  const run = (toolReport,includeImage = true) => runNativeImageGeneration('test', normalizeImageGenerationRequest({prompt:'test'}), {
+    openTurn: () => makeFakeTurn([buildImageGenResponseFrame({toolReport,includeImage})]),
+    downloadImage: async () => { downloads++; return {data:TINY_PNG,mimeType:'image/png',width:1,height:1}; },
+  });
+  const progress = typed(6,'data_analysis_tool');
+  await run(Buffer.concat([progress, empty]));
+  let commits = 0;
+  const split = withAsset => runNativeImageGeneration('test', normalizeImageGenerationRequest({prompt:'test'}), {
+    openTurn: () => makeFakeTurn([m(1003,m(1,progress)),buildImageGenResponseFrame({
+      text:'PRIVATE analysis text',includeImage:withAsset,toolReport:withAsset ? empty : Buffer.alloc(0),
+    })]),
+    onGenerationCommitted: () => { commits++; },
+    downloadImage: async () => { downloads++; return {data:TINY_PNG,mimeType:'image/png',width:1,height:1}; },
+  });
+  await split(true);
+  await assert.rejects(split(false), err => err.code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' && err.generationCommitted && !String(err.publicMessage).includes('PRIVATE'));
+  assert.equal(commits,2);
+  for (const report of [typed(6,'gmail'),typed(8,'data_analysis_tool'),m(7,Buffer.alloc(0)),m(8,m(1,Buffer.from('unknown'))),m(6,v(4,1)),Buffer.concat([empty,typed(8,'gmail')])]) {
+    await assert.rejects(run(report),{code:'UNSUPPORTED_NATIVE_TOOL_REPORT',generationCommitted:true});
+  }
+  await assert.rejects(run(empty,false),{code:'UNSUPPORTED_NATIVE_TOOL_REPORT'});
+  assert.equal(downloads,2);
+});
+
+test('image diagnostics distinguish advertised sizes from downloaded pixels without retaining asset URLs', async () => {
+  const diagnostics = createMediaDiagnostics();
+  const size = n => Buffer.concat([v(1, n), v(2, n)]);
+  const frame = buildImageGenResponseFrame({ sizeMetadata: Buffer.concat([
+    m(2, Buffer.from('https://example.invalid/PRIVATE')), m(9, m(16, size(2048))), m(14, size(1024)),
+  ]) });
+  const result = await runNativeImageGeneration('synthetic', normalizeImageGenerationRequest({ prompt: 'test', quality: 'high' }), {
+    diagnostics, openTurn: () => makeFakeTurn([frame]),
+    downloadImage: async url => {
+      assert.equal(url, SAMPLE_GG_DL_URL);
+      return { data: TINY_PNG, mimeType: 'image/png', width: 1024, height: 1024 };
+    },
+  });
+  assert.equal(result.images[0].width, 1024);
+  assert.deepEqual(diagnostics.snapshot().imageDimensions, {
+    reported: [1024, 1024], display: null, download: [2048, 2048], request: [2048, 2048],
+    delivered: [1024, 1024], distinctDownloadUrl: true,
+  });
+  assert.doesNotMatch(JSON.stringify(diagnostics.snapshot()), /PRIVATE|https:|im_synthetic/);
+});
+
 test('normalizeImageGenerationRequest, classifyNativeTurnEnd, and validateGeneratedImageUrl enforce strict contracts', () => {
   const req1 = normalizeImageGenerationRequest({
     prompt: 'A cute dragon icon',
     size: '1792x1024',
   });
   assert.equal(req1.model, 'nano-banana');
+  assert.equal(normalizeImageGenerationRequest({prompt:'legacy',model:'gemini-hydrogen'}).model,'gemini-helium');
   assert.equal(req1.aspectRatio, '16:9');
   assert.equal(req1.responseFormat, 'b64_json');
   assert.match(req1.effectivePrompt, /Aspect ratio: 16:9/);
@@ -241,6 +294,58 @@ test('normalizeImageGenerationRequest, classifyNativeTurnEnd, and validateGenera
       `expected rejection for ${bad}`,
     );
   }
+});
+
+test('Nano Banana redeems only the selected temporary image ticket, preserves standard previews and rejects unsafe URLs without replay', async () => {
+  const frame = buildImageGenResponseFrame({ width:1024, height:1024 });
+  const inner = parse(parse(frame)[0].payload)[0].payload;
+  const [asset] = decodeGeneratedImagesFromClientGenerateResponse(inner);
+  assert.ok(imageDownloadTicket(asset).length > 0);
+  assert.doesNotMatch(JSON.stringify(asset), /Buffer|ticket|payload/i);
+  const full = SAMPLE_GG_DL_URL + 'full';
+  let payload = m(1,Buffer.from(full)), calls = 0, generations = 0, grpc = '0';
+  const urls = [];
+  const connect = origin => {
+    assert.equal(origin,'https://robinfrontend-pa.googleapis.com');
+    const client = new EventEmitter(); client.destroy = () => {};
+    client.request = headers => {
+      calls++;
+      assert.equal(headers[':path'],'/assistant.mobile.robin.RobinService/DownloadGeneratedImage');
+      assert.equal(headers.authorization,'Bearer synthetic');
+      const req = new EventEmitter();
+      req.end = bytes => {
+        const reqFields = parse(bytes.subarray(5));
+        assert.deepEqual(reqFields.map(f=>f.number),[1,2,3]);
+        assert.deepEqual(reqFields[0].payload,imageDownloadTicket(asset));
+        assert.equal(reqFields[2].payload[0],1);
+        req.emit('response',{':status':200});req.emit('data',frameGrpcMessage(payload));req.emit('trailers',{'grpc-status':grpc});req.emit('end');
+      };
+      return req;
+    };
+    return client;
+  };
+  const fetchImpl = async url => { urls.push(url);return new Response(TINY_PNG,{headers:{'content-type':'image/png'}}); };
+  const run = quality => runNativeImageGeneration('synthetic',normalizeImageGenerationRequest({prompt:'hello',quality}),{
+    openTurn:()=>{generations++;return makeFakeTurn([frame]);},
+    downloadImage:(url,token,opts)=>downloadGeneratedImage(url,token,{...opts,connect,fetchImpl}),
+  });
+  await run('standard');assert.equal(calls,0);
+  await run('auto');await run('high');
+  assert.deepEqual(urls,[SAMPLE_GG_DL_URL+'=s0',full+'=s0',full+'=s0']);
+  payload = m(1,Buffer.from('https://example.invalid/not-a-download'));
+  await assert.rejects(run('auto'),{code:'UNSAFE_GENERATED_IMAGE_URL',generationCommitted:true});
+  payload = Buffer.concat([m(1,Buffer.from(full)),v(3,1)]);
+  const preview = await run('high');
+  assert.equal(preview.images[0].downloadSource,'preview-resource-exhausted');
+  assert.equal(urls.at(-1),SAMPLE_GG_DL_URL+'=s0');
+  assert.equal(urls.length,4);assert.equal(calls,4);assert.equal(generations,5);
+  grpc = '14';
+  const fallback = await run('high');
+  assert.equal(fallback.images[0].downloadSource,'preview-grpc-14');
+  assert.equal(urls.at(-1),SAMPLE_GG_DL_URL+'=s0');
+  grpc = '7';
+  await assert.rejects(run('high'), { code: 'GENERATED_IMAGE_DOWNLOAD_FAILED', generationCommitted:true });
+  assert.equal(urls.length,5);assert.equal(calls,6);assert.equal(generations,7);
 });
 
 test('downloadGeneratedImage validates Bearer, redirects, HTTP 200 HTML/spoofed MIME, oversized responses, and cancels unconsumed body', async () => {
@@ -590,8 +695,9 @@ test('Gateway POST /v1/images/generations and POST /mcp enforce prompt limit, ou
   assert.equal(body.model, 'nano-banana');
   assert.equal(body.data.length, 1);
   assert.equal(body.data[0].b64_json, TINY_PNG.toString('base64'));
-  assert.equal(capturedTurnOpts.modeCategory, 1);
-  assert.equal(capturedTurnOpts.thinkingLevel, 0);
+  assert.equal(capturedTurnOpts.modeCategory, null);
+  assert.equal(capturedTurnOpts.thinkingLevel, null);
+  assert.equal(capturedTurnOpts.smartModelSelection, true);
   assert.equal(capturedTurnOpts.temporaryChat, true);
 
   // 2. Gateway maxPromptBytes (256) is enforced on raw UTF-8 body for /v1/images/generations
@@ -1413,7 +1519,7 @@ test('Image quality routing: auto prefers Pro/Ultra (2K) with fallback, high/hd 
   store.save();
   const key = store.createKey('img-quality-key');
 
-  const hitTokens = [];
+  const hitTokens = [], downloadQualities = [];
   let failProQuota = false;
   const accounts = new Accounts(store, {
     refresh: async () => ({ accessToken: 'unused', expiresInSeconds: 3600 }),
@@ -1438,7 +1544,10 @@ test('Image quality routing: auto prefers Pro/Ultra (2K) with fallback, high/hd 
       }
       return makeFakeTurn([buildImageGenResponseFrame()]);
     },
-    downloadGeneratedImage: async () => ({ data: TINY_PNG, mimeType: 'image/png', width: 1, height: 1 }),
+    downloadGeneratedImage: async (_url, _token, options) => {
+      downloadQualities.push(options.quality);
+      return { data: TINY_PNG, mimeType: 'image/png', width: 1, height: 1 };
+    },
   });
   const base = await app.listen({ host: '127.0.0.1', port: 0 });
   t.after(() => app.close());
@@ -1463,6 +1572,29 @@ test('Image quality routing: auto prefers Pro/Ultra (2K) with fallback, high/hd 
   }
   assert.equal(hitTokens.every((tok) => tok.startsWith('tok-acc-pro-')), true, `auto must prefer Pro/Ultra: ${hitTokens}`);
   assert.equal(new Set(hitTokens).size, 2, 'auto must round-robin across both Pro accounts');
+
+  // Confirmed Jio uses only standard downloads, including auto fallback. Keep
+  // the requested quality intact and never spend quota for an ineligible high call.
+  const jio = store.data.accounts.find(a => a.id === 'acc-pro-1');
+  jio.subscription.nativePromo = 2;
+  for (const quality of ['auto', 'high', 'hd']) {
+    assert.equal((await postImg({prompt:'mixed',quality})).status,200);
+    assert.equal(hitTokens.at(-1),'tok-acc-pro-2');
+    assert.notEqual(downloadQualities.at(-1),'standard');
+  }
+  for (const a of store.data.accounts) a.enabled = a === jio;
+  hitTokens.length = 0;
+  assert.equal((await postImg({prompt:'strict',quality:'high'})).status,503);
+  assert.equal(hitTokens.length,0);
+  for (const quality of ['auto','standard']) {
+    const r = await postImg({prompt:'fallback',quality});
+    assert.equal(r.status,200);
+    assert.equal(r.headers.get('x-gemini-image-quality'),quality);
+    assert.equal(hitTokens.at(-1),'tok-acc-pro-1');
+    assert.equal(downloadQualities.at(-1),'standard');
+  }
+  delete jio.subscription.nativePromo;
+  for (const a of store.data.accounts) a.enabled = true;
 
   // 2b. Alternating auto <-> standard round-robins fairly across BOTH Pro accounts AND BOTH Free accounts (preserving Plus for Veo), then spills to Plus when Free is unavailable.
   hitTokens.length = 0;

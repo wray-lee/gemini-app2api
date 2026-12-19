@@ -17,7 +17,7 @@ Use this skill when the user wants to:
     - **Tool Routing**: five live ON/OFF switches persisted per profile (`--profile antigravity` in `~/.gemini-app2api-mcp/settings.json`):
       - **Image Generation (Nano Banana)** (default ON)
       - **Music Generation (Lyria)** (default ON)
-      - **Video Generation (Veo)** (default ON; AI Plus / Pro / Ultra; non-temporary chat with best-effort cleanup)
+      - **Video Generation (Veo)** (default ON; AI Plus / Pro / Ultra; temporary chat)
       - **Google Search** (default ON)
       - **YouTube Summary** (default OFF; opt-in non-temporary chat with best-effort cleanup due to third-party video prompt-injection risk)
     - **Worker Subagent**: default model selector (`Auto (by plan)` or any eligible model for the active plan) used by `gemini-app-worker` / `ask_gemini` when `model` is omitted.
@@ -42,6 +42,6 @@ For general tasks, if a tool is not available or returns `[FEATURE_DISABLED]`, t
 
 ## 3. Tier & Feature Boundaries
 
-- **Subscription tiers**: Free accounts auto-route to `gemini-auto`; confirmed Google AI Plus accounts default omitted `model` to `gemini-hydrogen`; Pro / Ultra accounts unlock `gemini-neon` and eligible `gemini-carbon`.
+- **Subscription tiers**: Free accounts auto-route to `gemini-auto` and may also select `gemini-helium-low` (fast, fixed low thinking; no thinking control); confirmed Google AI Plus accounts default omitted `model` to `gemini-helium`; Pro / Ultra accounts unlock `gemini-neon` and eligible `gemini-carbon`.
 - **Attachments**: Supports PNG, JPEG, WebP, GIF, and native PDF (`application/pdf`) documents (up to 16 combined images + PDFs per `ask_gemini` call, up to 4 reference images for `gemini_generate_image`, up to 3 reference images for `gemini_generate_video`, `20 MiB` each).
 - **Unofficial interoperability tool**: Not affiliated with or endorsed by Google. For multi-account pooling and failover, use the self-hosted `gemini-app2api` gateway's `/mcp` endpoint instead.

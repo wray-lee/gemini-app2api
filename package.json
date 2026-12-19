@@ -1,7 +1,7 @@
 {
   "name": "gemini-app2api",
-  "version": "1.17.1",
-  "description": "Zero-dependency native Gemini App HTTP/2 gateway, Antigravity plugin, MCP server, CLI & coding-agent extensions (Pi, OpenClaw, OpenCode) — Gemini 4 Neon/Carbon/Hydrogen, native Search, Nano Banana images, Lyria music, Veo video/GIF & multimodal PDF/media.",
+  "version": "1.18.0",
+  "description": "Zero-dependency native Gemini App HTTP/2 gateway, Antigravity plugin, MCP server, CLI & coding-agent extensions (Pi, OpenClaw, OpenCode) — Gemini 4 Neon/Carbon/Helium, native Search, Nano Banana images, Lyria music, Veo video/GIF & multimodal PDF/media.",
   "private": true,
   "repository": {
     "type": "git",
@@ -45,6 +45,7 @@
     "src/image-url.mjs",
     "native-wire/consumer-tool-codec.mjs",
     "native-wire/protobuf.mjs",
+    "native-wire/robin-assets.mjs",
     "native-wire/robin-current.mjs",
     "native-wire/robin-video.mjs",
     "native-wire/oauth-loopback.mjs",
@@ -113,6 +114,8 @@
     "test:prerelease": "node scripts/run-parallel.mjs --prerelease",
     "test:prerelease:nodocker": "node scripts/run-parallel.mjs --prerelease --no-docker",
     "test:live": "node scripts/live-acceptance.mjs",
+    "probe:history-tempchat": "node scripts/probe-history-tempchat.mjs",
+    "probe:account-models": "node scripts/probe-account-models.mjs",
     "release:source": "node scripts/export-release.mjs",
     "preview:admin": "node test/browser/server.mjs",
     "login": "node bin/gemini-gateway login",
@@ -121,7 +124,7 @@
   "keywords": [
     "gemini",
     "neon",
-    "hydrogen",
+    "helium",
     "argon",
     "http2",
     "openai-api",

@@ -61,7 +61,7 @@ export async function verifyOpenClawPackageStaging({ baseRoot } = {}) {
     assert.ok(catalogProvider && VALID_OPENCLAW_APIS.has(catalogProvider.api), `Invalid OpenClaw model API: ${catalogProvider?.api}`);
     assert.deepEqual(
       catalogProvider.models.map((m) => m.id),
-      ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+      ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto'],
     );
 
     const expectedRuntime = traceOpenClawRuntimeClosure({ baseRoot });

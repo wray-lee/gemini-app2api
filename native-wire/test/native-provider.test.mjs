@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
+import zlib from 'node:zlib';
 import { NativeDirectProvider, NATIVE_MODELS, normalizeChatRequest } from '../../src/native-provider.mjs';
 import { lengthDelimited as m, varintField as v } from '../protobuf.mjs';
 
@@ -36,9 +37,9 @@ function response() {
 const rejects = (promise, code, status = 502) => assert.rejects(promise, error => error.code === code && error.status === status && !error.message.includes('fixture'));
 
 test('advertised models are exact modes 3/8/1/6, selected model labels, gemini-argon alias, and unique result ids', async () => {
-  assert.deepEqual(NATIVE_MODELS, ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite']);
+  assert.deepEqual(NATIVE_MODELS, ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite']);
   const ids = new Set();
-  for (const [model, mode] of [['gemini-neon', 3], ['gemini-carbon', 8], ['gemini-hydrogen', 1], ['gemini-flash-lite', 6]]) {
+  for (const [model, mode, level] of [['gemini-neon', 3, 2], ['gemini-carbon', 8, 2], ['gemini-helium', 1, 2], ['gemini-helium-low', 1, 1], ['gemini-flash-lite', 6, 2]]) {
     const { p, state } = fixture([event(frame('ok', { mode })), end()]);
     const result = await p.runTurn('a', request({ model: 'models/' + model }));
     assert.equal(result.model, model); assert.equal(result.content, 'ok');
@@ -46,8 +47,11 @@ test('advertised models are exact modes 3/8/1/6, selected model labels, gemini-a
     assert.equal(state.options[0].modeCategory, mode);
     assert.equal(Object.hasOwn(state.options[0], 'generationLedgerPath'), false);
     assert.equal(result.resolvedModeCategory, mode);
-    assert.equal(state.options[0].temporaryChat, true);
-    assert.equal(state.options[0].thinkingLevel, 2);
+    // Temporary chat (field 31 isTemporaryChat) makes upstream force Auto (mode 6); explicit
+    // modes must open persisted turns so the requested mode is honored.
+    assert.equal(state.options[0].temporaryChat, mode === 6);
+    // gemini-helium-low is the same FAST wire request pinned to thinking level 1.
+    assert.equal(state.options[0].thinkingLevel, level);
     assert.equal(state.cancelled, 1);
     assert.equal(result.raw, undefined); assert.equal(result.continuation, undefined);
   }
@@ -58,6 +62,7 @@ test('advertised models are exact modes 3/8/1/6, selected model labels, gemini-a
     const result = await p.runTurn('a', request({ model: aliasModel }));
     assert.equal(result.model, 'gemini-neon');
     assert.equal(state.options[0].modeCategory, 3);
+    assert.equal(state.options[0].temporaryChat, false);
     assert.equal(result.resolvedModeCategory, 3);
     assert.equal(result.attribution, 'Used 4 Neon High model');
   }
@@ -68,7 +73,37 @@ test('advertised models are exact modes 3/8/1/6, selected model labels, gemini-a
   }
 });
 
-test('gemini-carbon requires resolved mode 8 plus Carbon attribution, and Carbon/Neon/Hydrogen/argon never accept each other\'s evidence', async () => {
+test('temporaryChat tracks the requested mode: explicit modes persist, Auto and mode 6 stay temporary', async () => {
+  // Upstream resolves field 31 isTemporaryChat=1 as Auto (mode 6) and ignores the requested mode.
+  for (const [model, mode] of [['gemini-neon', 3], ['gemini-carbon', 8], ['gemini-helium', 1], ['gemini-flash-lite', 6]]) {
+    const { p, state } = fixture([event(frame('ok', { mode })), end()]);
+    await p.runTurn('a', request({ model }));
+    assert.equal(state.options[0].modeCategory, mode);
+    assert.equal(state.options[0].temporaryChat, mode === 6, `${model} temporaryChat must be ${mode === 6}`);
+  }
+  const auto = fixture([event(frame('ok', { mode: 6, attribution: null })), end()], { allowAutoModel: true });
+  const result = await auto.p.runTurn('a', request({ model: 'gemini-auto' }));
+  assert.equal(result.model, 'gemini-auto');
+  assert.equal(auto.state.options[0].modeCategory, null);
+  assert.equal(auto.state.options[0].smartModelSelection, true);
+  assert.equal(auto.state.options[0].temporaryChat, true);
+});
+
+test('temporaryChatForMode and the wire agree: field 31 is emitted only for Auto-equivalent requests', async () => {
+  const { temporaryChatForMode } = await import('../../src/openai-contract.mjs');
+  assert.equal(temporaryChatForMode(null), true);
+  assert.equal(temporaryChatForMode(undefined), true);
+  assert.equal(temporaryChatForMode(6), true);
+  for (const mode of [1, 3, 8]) assert.equal(temporaryChatForMode(mode), false);
+  const { buildClientGenerate } = await import('../robin-current.mjs');
+  const { parse } = await import('../protobuf.mjs');
+  const withField = buildClientGenerate({ userText: 'x', clientMetadata: { clientType: 21 }, temporaryChat: true, smartModelSelection: true });
+  assert.ok(parse(withField).some(field => field.number === 31), 'temporary chat must encode field 31');
+  const withoutField = buildClientGenerate({ userText: 'x', clientMetadata: { clientType: 21 }, temporaryChat: false });
+  assert.ok(!parse(withoutField).some(field => field.number === 31), 'persisted chat must omit field 31');
+});
+
+test('gemini-carbon requires resolved mode 8 plus Carbon attribution, and Carbon/Neon/Helium/argon never accept each other\'s evidence', async () => {
   for (const model of ['gemini-carbon', 'models/gemini-carbon']) {
     const { p, state } = fixture([event(frame('ok', { mode: 8, attribution: 'Used 4 Carbon High model' })), end()]);
     const result = await p.runTurn('a', request({ model }));
@@ -91,10 +126,10 @@ test('gemini-carbon requires resolved mode 8 plus Carbon attribution, and Carbon
     const { p } = fixture([event(frame('ok', info)), end()]);
     await rejects(p.runTurn('a', request({ model: 'gemini-carbon' })), 'MODEL_DOWNGRADE_REJECTED');
   }
-  // Neon, Hydrogen and the retired gemini-argon alias (which is Neon) refuse Carbon evidence, even with a matching mode.
+  // Neon, Helium and the retired gemini-argon alias (which is Neon) refuse Carbon evidence, even with a matching mode.
   for (const [model, info] of [
     ['gemini-neon', { mode: 3, attribution: 'Used 4 Carbon High model' }], ['gemini-neon', { mode: 8 }],
-    ['gemini-hydrogen', { mode: 1, attribution: 'Used 4 Carbon High model' }], ['gemini-hydrogen', { mode: 8 }],
+    ['gemini-helium', { mode: 1, attribution: 'Used 4 Carbon High model' }], ['gemini-helium', { mode: 8 }],
     ['gemini-argon', { mode: 8 }], ['gemini-argon', { mode: 3, attribution: 'Used 4 Carbon High model' }],
   ]) {
     const { p } = fixture([event(frame('ok', info)), end()]);
@@ -307,12 +342,38 @@ test('gemini-carbon enforces mode 8 plus Carbon attribution across incremental a
   assert.equal(deltas.filter(d => d.content).map(d => d.content).join(''), 'hello world');
 });
 
-test('gemini-hydrogen enforces field 30 Hydrogen attribution across buffered, incremental and error paths', async () => {
+test('FAST accepts Helium only with mode 1 and rejects unverified native operations without salvage', async () => {
+  const good = frame('ok', {mode: 1, attribution: 'Used Helium High model'});
+  const fast = request({model:'gemini-helium'});
+  assert.equal((await fixture([event(good), end()]).p.runTurn('a', fast)).resolvedModeCategory, 1);
+  for (const [mode, attribution] of [[6,'Used Helium High model'], [1,'Used auto model selection'], [1,'Used HeliumFake High model']]) {
+    await rejects(fixture([event(frame('x', {mode, attribution})),end()]).p.runTurn('a',fast), 'MODEL_DOWNGRADE_REJECTED');
+  }
+  for (const field of [6, 8]) {
+    const extra = m(1003,m(1,m(field,m(2,m(1,Buffer.from('gmail'))))));
+    const p = fixture([event(frame('partial', {complete:false})),event(extra),end()]).p;
+    await assert.rejects(p.runTurn('a',request(),()=>{},{incremental:true}), err =>
+      err.code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' && err.unverifiedOutput && !err.partialResult);
+  }
+});
+
+test('all wire modes disable personal context independently of temporary chat, without selecting an Agent feature', async () => {
+  const {buildClientGenerate} = await import('../robin-current.mjs');
+  const {parse} = await import('../protobuf.mjs');
+  for (const flags of [{}, {temporaryChat:true,smartModelSelection:true}, {disableNativeTools:false}, {musicGeneration:true}, {videoGeneration:true}]) {
+    const f = parse(buildClientGenerate({userText:'test',...flags}));
+    assert.deepEqual(f.filter(x=>x.number===39).map(x=>x.payload[0]), [1]);
+    assert.deepEqual(f.filter(x=>x.number===26).map(x=>x.payload[0]), flags.musicGeneration ? [21] : []);
+    assert.equal(f.find(x=>x.number===55).payload[0], 0);
+  }
+});
+
+test('gemini-helium enforces field 30 Helium attribution across buffered, incremental and error paths', async () => {
   for (const attribution of ['Used 4 Hydrogen High model', 'Used 4 Hydrogen model']) {
     const deltas = [];
     const { p } = fixture([event(frame('ok', { mode: 1, attribution })), end()]);
-    const result = await p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput: true });
-    assert.equal(result.model, 'gemini-hydrogen');
+    const result = await p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput: true });
+    assert.equal(result.model, 'gemini-helium');
     assert.equal(result.attribution, attribution);
     assert.equal(deltas.filter(d => d.content).map(d => d.content).join(''), 'ok');
   }
@@ -331,14 +392,14 @@ test('gemini-hydrogen enforces field 30 Hydrogen attribution across buffered, in
       });
       const deltas = [];
       await assert.rejects(
-        p.runTurn('a', request({ model: 'gemini-hydrogen', tools }), item => deltas.push(item), { incrementalOutput }),
+        p.runTurn('a', request({ model: 'gemini-helium', tools }), item => deltas.push(item), { incrementalOutput }),
         error => error.code === 'MODEL_DOWNGRADE_REJECTED' && error.status === 502 && error.unverifiedOutput === true && error.partialResult === undefined,
       );
       assert.equal(secondFrameRead, false);
       assert.deepEqual(deltas.filter(d => d.content || d.call), []);
     }
   }
-  // Delayed attribution withholds incremental text until Hydrogen attribution arrives.
+  // Delayed attribution withholds incremental text until Helium attribution arrives.
   const stages = [];
   const delayed = fixture([], {
     openTurn: () => ({
@@ -352,12 +413,12 @@ test('gemini-hydrogen enforces field 30 Hydrogen attribution across buffered, in
     }),
   });
   const deltas = [];
-  const ok = await delayed.p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput: true });
+  const ok = await delayed.p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput: true });
   assert.deepEqual(stages, ['']);
   assert.equal(ok.content, 'hello world');
   assert.equal(deltas.filter(d => d.content).map(d => d.content).join(''), 'hello world');
 
-  // Stream reset before Hydrogen attribution never flushes or attaches partialResult.
+  // Stream reset before Helium attribution never flushes or attaches partialResult.
   const resetDeltas = [];
   const resetFixture = fixture([], {
     openTurn: () => ({
@@ -369,19 +430,19 @@ test('gemini-hydrogen enforces field 30 Hydrogen attribution across buffered, in
     }),
   });
   await assert.rejects(
-    resetFixture.p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => resetDeltas.push(item), { incrementalOutput: true }),
+    resetFixture.p.runTurn('a', request({ model: 'gemini-helium' }), item => resetDeltas.push(item), { incrementalOutput: true }),
     error => error.code === 'NATIVE_STREAM_RESET' && error.unverifiedOutput === true && error.partialResult === undefined,
   );
   assert.deepEqual(resetDeltas.filter(d => d.content || d.call), []);
 
   // Duplicate or invalid wire type on field 30 fails with INVALID_NATIVE_RESPONSE.
   const dupAttr = m(1003, m(1, Buffer.concat([m(30, Buffer.from('Used 4 Hydrogen model')), m(30, Buffer.from('Used 4 Hydrogen High model')), v(41, 1), v(9, 1)])));
-  await rejects(fixture([event(dupAttr), end()]).p.runTurn('a', request({ model: 'gemini-hydrogen' })), 'INVALID_NATIVE_RESPONSE');
+  await rejects(fixture([event(dupAttr), end()]).p.runTurn('a', request({ model: 'gemini-helium' })), 'INVALID_NATIVE_RESPONSE');
   const badAttrWire = m(1003, m(1, Buffer.concat([v(30, 1), v(41, 1), v(9, 1)])));
-  await rejects(fixture([event(badAttrWire), end()]).p.runTurn('a', request({ model: 'gemini-hydrogen' })), 'INVALID_NATIVE_RESPONSE');
+  await rejects(fixture([event(badAttrWire), end()]).p.runTurn('a', request({ model: 'gemini-helium' })), 'INVALID_NATIVE_RESPONSE');
 });
 
-test('gemini-hydrogen ignores unresolved legacy thinking heartbeats while failing closed on resolved/text/completed non-Hydrogen frames', async () => {
+test('gemini-helium ignores unresolved legacy thinking heartbeats while failing closed on resolved/text/completed non-Helium frames', async () => {
   const interleavedEvents = () => [
     event(frame(null, { mode: null, attribution: 'Used Legacy model', complete: false })),
     event(frame('', { mode: 0, attribution: 'Used Legacy model', complete: false })),
@@ -398,7 +459,7 @@ test('gemini-hydrogen ignores unresolved legacy thinking heartbeats while failin
   for (const incrementalOutput of [false, true]) {
     const deltas = [];
     const { p } = fixture(interleavedEvents());
-    const result = await p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput });
+    const result = await p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput });
     assert.equal(result.content, 'hello world');
     assert.equal(result.resolvedModeCategory, 1);
     assert.equal(result.attribution, 'Used 4 Hydrogen High model');
@@ -435,7 +496,7 @@ test('gemini-hydrogen ignores unresolved legacy thinking heartbeats while failin
       event(frame('', { mode: 0, attribution: 'Used Legacy model', complete: false })),
       end(),
     ]);
-    await rejects(p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput }), 'INCOMPLETE_NATIVE_RESPONSE');
+    await rejects(p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput }), 'INCOMPLETE_NATIVE_RESPONSE');
     assert.deepEqual(deltas.filter(d => d.content || d.call), []);
   }
 
@@ -444,7 +505,7 @@ test('gemini-hydrogen ignores unresolved legacy thinking heartbeats while failin
       event(frame(null, { mode: 1, attribution: 'Used 4 Hydrogen High model', complete: false })),
       event(frame('ok', { mode: 0, attribution: 'Used 4 Hydrogen High model', complete: true })),
       end(),
-    ]).p.runTurn('a', request({ model: 'gemini-hydrogen' })),
+    ]).p.runTurn('a', request({ model: 'gemini-helium' })),
     'MISSING_NATIVE_MODE_EVIDENCE',
   );
 
@@ -462,7 +523,7 @@ test('gemini-hydrogen ignores unresolved legacy thinking heartbeats while failin
       const deltas = [];
       const { p } = fixture(badEvents);
       await assert.rejects(
-        p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput }),
+        p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput }),
         error => error.code === 'MODEL_DOWNGRADE_REJECTED' && error.status === 502 && error.unverifiedOutput === true && error.partialResult === undefined,
       );
       assert.deepEqual(deltas.filter(d => d.content || d.call), []);
@@ -477,7 +538,7 @@ test('gemini-hydrogen ignores unresolved legacy thinking heartbeats while failin
       end(),
     ]);
     await assert.rejects(
-      p.runTurn('a', request({ model: 'gemini-hydrogen' }), item => deltas.push(item), { incrementalOutput }),
+      p.runTurn('a', request({ model: 'gemini-helium' }), item => deltas.push(item), { incrementalOutput }),
       error => error.code === 'MODEL_DOWNGRADE_REJECTED' && error.status === 502 && error.unverifiedOutput === true && error.partialResult === undefined,
     );
     const emitted = deltas.filter(d => d.content).map(d => d.content).join('');
@@ -520,9 +581,40 @@ test('F7: GrpcMessageReader assembles fragmented, zero-length, and 1 MiB frames 
   assert.equal(bigOut[0][bigPayload.length - 1], 0x61);
   assert.ok(elapsedMs < 200, `expected linear O(n) 1 MiB frame assembly, took ${elapsedMs.toFixed(2)}ms`);
 
-  // Error boundaries remain intact: compressed flag, budget overflow, truncated stream.
-  const badComp = new GrpcMessageReader();
-  assert.throws(() => badComp.push(Buffer.from([1, 0, 0, 0, 1, 0x41])), /Compressed/);
+  // Compressed (gzip) gRPC messages decode inside the same frame budget; unknown
+  // flag bytes, empty compressed frames, malformed gzip and oversized decompressed
+  // payloads still fail closed.
+  const gzPayload = Buffer.from('hello-gzip-grpc');
+  const gz = zlib.gzipSync(gzPayload);
+  const gzFramed = Buffer.concat([Buffer.from([1, 0, 0, 0, gz.length]), gz]);
+  const gzReader = new GrpcMessageReader();
+  assert.deepEqual(gzReader.push(gzFramed.subarray(0, 3)), []);
+  assert.deepEqual(gzReader.push(gzFramed.subarray(3)), [gzPayload]);
+  const badFlag = new GrpcMessageReader();
+  assert.throws(() => badFlag.push(Buffer.from([2, 0, 0, 0, 1, 0x41])), /flag/);
+  // Empty compressed payload is malformed, never an empty frame.
+  const emptyGzip = new GrpcMessageReader();
+  assert.throws(() => emptyGzip.push(Buffer.from([1, 0, 0, 0, 0])), /empty/i);
+  // Compressed length fits the frame budget while decoded output exceeds it (ERR_BUFFER_TOO_LARGE).
+  const bomb = zlib.gzipSync(Buffer.alloc(64));
+  assert.ok(bomb.length <= 32 && 64 > 32, `fixture gzip length ${bomb.length} must fit a 32-byte frame budget`);
+  const bombReader = new GrpcMessageReader({ maxBytes: 32 });
+  assert.throws(() => bombReader.push(Buffer.concat([Buffer.from([1, 0, 0, 0, bomb.length]), bomb])), error => error?.code === 'ERR_BUFFER_TOO_LARGE');
+  // Malformed gzip bytes fail closed.
+  const malformedGzip = new GrpcMessageReader();
+  assert.throws(() => malformedGzip.push(Buffer.concat([Buffer.from([1, 0, 0, 0, 4]), Buffer.from([1, 2, 3, 4])])));
+  // Mixed frames reset the compressed flag between messages.
+  const mixedReader = new GrpcMessageReader();
+  assert.deepEqual(mixedReader.push(Buffer.concat([gzFramed, frameGrpcMessage(Buffer.from('plain')), gzFramed])), [gzPayload, Buffer.from('plain'), gzPayload]);
+  // Per-push decoded output budget stops a batch of compressed frames before decoding past the budget.
+  const gz60 = zlib.gzipSync(Buffer.alloc(60));
+  const gz60Framed = Buffer.concat([Buffer.from([1, 0, 0, 0, gz60.length]), gz60]);
+  assert.ok(gz60.length <= 32, `fixture gzip length ${gz60.length} must fit a 32-byte frame budget`);
+  const batchReader = new GrpcMessageReader({ maxBytes: 32, maxDecodedBytes: 100 });
+  assert.equal(batchReader.push(gz60Framed).length, 1);
+  assert.throws(() => batchReader.push(Buffer.concat([gz60Framed, gz60Framed])), error => error?.code === 'ERR_BUFFER_TOO_LARGE');
+
+  // Error boundaries remain intact: budget overflow, truncated stream.
   const smallBudget = new GrpcMessageReader({ maxBytes: 8 });
   assert.throws(() => smallBudget.push(frameGrpcMessage(Buffer.alloc(9))), RangeError);
   const trunc = new GrpcMessageReader();
@@ -665,7 +757,7 @@ test('Batch 3A: incremental preCallContent scales linearly across 800 deferred f
     clientType: 21,
     languageCode: 'en',
     interfaceLanguageCode: 'en',
-    clientVersion: '1.135.1.1291',
+    clientVersion: '1.159.4.1815',
     clientInstanceId: '00000000-0000-4000-8000-000000000000',
     triggerType: 1,
     uiSource: 1,

@@ -1,6 +1,6 @@
 // Bounded admin diagnostics. Upstream error headers are text, never executable HTML.
 import { NATIVE_RESPONSE_LIMITS } from './native-response-limits.mjs';
-import { NATIVE_MODELS } from '../openai-contract.mjs';
+import { NATIVE_MODELS, canonicalModel } from '../openai-contract.mjs';
 const bounded = (value, min, max) =>
   Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
 // Fixed protocol reason strings only; arbitrary GOAWAY opaque data is never retained.
@@ -87,8 +87,8 @@ export function safeAccountError(value) {
       typeof value.code === "string" && /^[A-Z0-9_]{1,80}$/.test(value.code)
         ? value.code
         : "NATIVE_TURN_FAILED",
-    ...(NATIVE_MODELS.includes(value.model) || value.model === "gemini-argon" || value.model === "gemini-flash"
-      ? { model: value.model }
+    ...(NATIVE_MODELS.includes(canonicalModel(value.model)) || value.model === "gemini-flash"
+      ? { model: canonicalModel(value.model) }
       : {}),
     nativeEvidence,
   };

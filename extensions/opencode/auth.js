@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   startLoopbackLogin as defaultStartLoopbackLogin,
   refreshNativeCredential as defaultRefreshNativeCredential,
@@ -14,7 +15,7 @@ import {
   sortQuotaUsageRows,
 } from '../../src/gateway/quota.mjs';
 import { ContinuationCache } from '../../src/gateway/continuation-cache.mjs';
-import { parseOptInBooleanEnv } from '../../src/gateway/continuation-turn.mjs';
+import { parseOptInBooleanEnv, parseOptOutBooleanEnv } from '../../src/gateway/continuation-turn.mjs';
 import { resolveOAuthConfig, computeExpiresAtMs } from '../pi/auth.js';
 import { PROVIDER_ID, VIRTUAL_BASE_URL } from './models.js';
 import { createOpenCodeFetch, DEFAULT_OPENCODE_TIMEOUT_MS } from './fetch.js';
@@ -27,6 +28,14 @@ const SUBSCRIPTION_PLAN_LABELS = Object.freeze({
   ultra: 'AI Ultra',
   ultra_neon: 'Ultra/Neon',
 });
+
+// Single source of truth for the Gemini History privacy disclosure. User-facing only:
+// never sent to the model, never an AI-callable tool, never triggers an account/history lookup.
+export const GEMINI_HISTORY_PRIVACY_URL = 'https://myactivity.google.com/product/gemini';
+export const GEMINI_HISTORY_PRIVACY_NOTICE =
+  'Privacy notice: explicit Gemini models (Neon, Helium, Carbon) require Gemini History ON and run as ordinary Google Gemini chats, so prompts, source code, file contents, and tool results may be saved in your Google account. Use a dedicated Google account for coding agents. Turning Gemini History off at https://myactivity.google.com/product/gemini causes Google to force Auto model selection for explicit models. Only Auto / mode-6 requests use temporary chat. This plugin never changes your Google account settings.';
+
+const MAX_NOTIFIED_PRIVACY_IDENTITIES = 64;
 
 function isRetryableQuotaAuthError(error) {
   if (error?.code !== 'QUOTA_AUTH_REJECTED') return false;
@@ -91,7 +100,7 @@ export function resolveOpenCodeStreamThoughts(env = process.env) {
 }
 
 export function resolveOpenCodePrefixCache(env = process.env) {
-  return parseOptInBooleanEnv(env?.GEMINI_OPENCODE_PREFIX_CACHE);
+  return parseOptOutBooleanEnv(env?.GEMINI_OPENCODE_PREFIX_CACHE);
 }
 
 export { DEFAULT_OPENCODE_TIMEOUT_MS };
@@ -148,6 +157,42 @@ export function createOpenCodeAuthHook({
   // Shared single-flight refresh registry keyed by refresh token identity so concurrent
   // loader() and usage() refreshes never race on refresh token rotation or cross-account write-back.
   const inflightRefreshes = new Map();
+
+  // Hashed credential identities that already displayed the History privacy notice in this
+  // plugin instance (bytes only, never raw tokens, never logged or persisted to disk).
+  const notifiedPrivacyIdentities = new Set();
+  function privacyIdentityKey(identity) {
+    if (typeof identity !== 'string' || !identity) return null;
+    return crypto.createHash('sha256').update(identity).digest('hex');
+  }
+  function markPrivacyNoticeShown(identity) {
+    const key = privacyIdentityKey(identity);
+    if (!key) return;
+    if (!notifiedPrivacyIdentities.has(key) && notifiedPrivacyIdentities.size >= MAX_NOTIFIED_PRIVACY_IDENTITIES) {
+      const oldest = notifiedPrivacyIdentities.values().next().value;
+      notifiedPrivacyIdentities.delete(oldest);
+    }
+    notifiedPrivacyIdentities.add(key);
+  }
+  // One-time, best-effort host UI notice for already-connected accounts on first use after an
+  // upgrade. Uses only an explicitly available OpenCode V1 host UI hook (client.tui.showToast)
+  // and never writes stdout/stderr, never awaits on the request path, and never alters output.
+  function notifyPrivacyFirstUse(identity) {
+    const key = privacyIdentityKey(identity);
+    if (!key || notifiedPrivacyIdentities.has(key)) return false;
+    markPrivacyNoticeShown(identity);
+    const toastHost = client?.tui;
+    if (typeof toastHost?.showToast !== 'function') return false;
+    try {
+      const pending = toastHost.showToast({
+        body: { message: GEMINI_HISTORY_PRIVACY_NOTICE, variant: 'warning' },
+      });
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   function clearDisplayTierIfMatches(identity) {
     if (identity === null || displayTierState.identity === identity) {
@@ -278,6 +323,8 @@ export function createOpenCodeAuthHook({
       detectAccountId(scoped.accessToken),
     ]);
     const refresh = scoped.refreshToken || tokens.refreshToken;
+    // The /connect instructions already printed the full privacy notice for this credential.
+    markPrivacyNoticeShown(refresh);
     displayTierState = { identity: refresh, tier };
     return {
       type: 'success',
@@ -303,8 +350,8 @@ export function createOpenCodeAuthHook({
       return {
         url: authUrl,
         instructions: acceptTerms
-          ? 'Open the URL in your browser, complete Google sign-in, then paste the full localhost redirect URL (containing code=...) below. Completing sign-in also accepts native Gemini Terms of Service on your behalf (set GEMINI_OPENCODE_ACCEPT_TERMS=0 to opt out).'
-          : 'Open the URL in your browser, complete Google sign-in, then paste the full localhost redirect URL (containing code=...) below. Native Gemini Terms of Service acceptance is disabled (GEMINI_OPENCODE_ACCEPT_TERMS=0).',
+          ? `Open the URL in your browser, complete Google sign-in, then paste the full localhost redirect URL (containing code=...) below. Completing sign-in also accepts native Gemini Terms of Service on your behalf (set GEMINI_OPENCODE_ACCEPT_TERMS=0 to opt out).\n\n${GEMINI_HISTORY_PRIVACY_NOTICE}`
+          : `Open the URL in your browser, complete Google sign-in, then paste the full localhost redirect URL (containing code=...) below. Native Gemini Terms of Service acceptance is disabled (GEMINI_OPENCODE_ACCEPT_TERMS=0).\n\n${GEMINI_HISTORY_PRIVACY_NOTICE}`,
         method: 'code',
         async callback(pastedUrl) {
           try {
@@ -326,8 +373,8 @@ export function createOpenCodeAuthHook({
     return {
       url: authUrl,
       instructions: acceptTerms
-        ? 'Complete Google sign-in in your browser. OpenCode will detect the localhost callback automatically and accept native Gemini Terms of Service on your behalf (set GEMINI_OPENCODE_ACCEPT_TERMS=0 to opt out).'
-        : 'Complete Google sign-in in your browser. OpenCode will detect the localhost callback automatically. Native Gemini Terms of Service acceptance is disabled (GEMINI_OPENCODE_ACCEPT_TERMS=0).',
+        ? `Complete Google sign-in in your browser. OpenCode will detect the localhost callback automatically and accept native Gemini Terms of Service on your behalf (set GEMINI_OPENCODE_ACCEPT_TERMS=0 to opt out).\n\n${GEMINI_HISTORY_PRIVACY_NOTICE}`
+        : `Complete Google sign-in in your browser. OpenCode will detect the localhost callback automatically. Native Gemini Terms of Service acceptance is disabled (GEMINI_OPENCODE_ACCEPT_TERMS=0).\n\n${GEMINI_HISTORY_PRIVACY_NOTICE}`,
       method: 'auto',
       async callback() {
         try {
@@ -347,6 +394,9 @@ export function createOpenCodeAuthHook({
     if (!initial || initial.type !== 'oauth' || !initial.refresh) {
       return {};
     }
+    // First-use notice for an already signed-in credential (e.g. after upgrading the plugin).
+    // Runs synchronously off stored credential identity only: no network or account lookup.
+    notifyPrivacyFirstUse(initial.refresh);
     const effectiveStreamThoughts =
       typeof provider?.options?.streamThoughts === 'boolean'
         ? provider.options.streamThoughts

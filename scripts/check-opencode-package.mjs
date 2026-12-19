@@ -93,12 +93,15 @@ export async function verifyOpenCodePackageStaging({ baseRoot } = {}) {
     assert.equal(cfg.provider['gemini-app'].options.baseURL, 'https://gemini-app.local/v1');
     assert.deepEqual(
       Object.keys(cfg.provider['gemini-app'].models),
-      ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+      ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto'],
     );
-    for (const id of ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite']) {
+    for (const id of ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite']) {
       assert.ok(Object.keys(cfg.provider['gemini-app'].models[id].variants || {}).length > 0);
     }
-    assert.equal(cfg.provider['gemini-app'].models['gemini-auto'].variants, undefined);
+    // Models without a caller-facing thinking control expose no reasoning variants.
+    for (const id of ['gemini-auto', 'gemini-helium-low']) {
+      assert.equal(cfg.provider['gemini-app'].models[id].variants, undefined);
+    }
     const expectedInputs = ['text', 'image', 'audio', 'video', 'pdf'];
     for (const model of Object.values(cfg.provider['gemini-app'].models)) {
       assert.deepEqual(model.modalities.input, expectedInputs);
@@ -169,7 +172,7 @@ export async function verifyOpenCodePackageStaging({ baseRoot } = {}) {
       assert.match(v2Providers[0].info.settings.baseURL, /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
       assert.deepEqual(
         v2Providers[0].models.map((m) => m.id),
-        ['gemini-neon', 'gemini-carbon', 'gemini-hydrogen', 'gemini-flash-lite', 'gemini-auto'],
+        ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto'],
       );
       for (const m of v2Providers[0].models) {
         assert.equal(m.providerID, 'gemini-app');
@@ -180,7 +183,7 @@ export async function verifyOpenCodePackageStaging({ baseRoot } = {}) {
         assert.deepEqual(m.capabilities.input, expectedInputs);
         assert.ok(Number.isInteger(m.limit.context) && m.limit.context > 0);
         assert.ok(Number.isInteger(m.limit.output) && m.limit.output > 0);
-        if (m.id === 'gemini-auto') assert.deepEqual(m.variants, []);
+        if (['gemini-auto', 'gemini-helium-low'].includes(m.id)) assert.deepEqual(m.variants, []);
         else assert.ok(Array.isArray(m.variants) && m.variants.length > 0);
       }
     } finally {
