@@ -392,12 +392,12 @@ test("custom provider: persistent mismatch rejected; injected observer wrapped i
   }
 });
 
-test("gateway flag off: byte-identical wire options (temporaryChat true, no clientVersion)", async (t) => {
+test("gateway flag off: v1.18.0 explicit-mode wire options (temporaryChat false, no clientVersion)", async (t) => {
   const f = await fixture({ turns: ["Synthetic answer"] });
   t.after(() => f.close());
   const res = await f.api("/v1/chat/completions", { method: "POST", body: chat });
   assert.equal(res.status, 200);
-  assert.equal(f.seen[0].temporaryChat, true);
+  assert.equal(f.seen[0].temporaryChat, false);
   assert.equal(Object.hasOwn(f.seen[0], "clientVersion"), false);
   assert.equal(f.persistentLedger, null);
   const overview = await (await f.admin("overview")).json();
