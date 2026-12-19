@@ -23,7 +23,8 @@ import {
   DEFAULT_MAX_QUEUED_RAW_BYTES,
   DEFAULT_MAX_TOTAL_SOCKETS,
 } from "./admission-queue.mjs";
-import { ContinuationCache, buildContinuationPlan } from "./continuation-cache.mjs";
+import { ContinuationCache, buildContinuationPlan, DEFAULT_CONTINUATION_IDLE_TTL_MS } from "./continuation-cache.mjs";
+import { PersistentConversationLedger, PERSISTENT_LEDGER_RETENTION_MARGIN_MS } from "./persistent-conversation-ledger.mjs";
 import {
   GATEWAY_PRE_OUTPUT_CONTINUATION_FALLBACK_CODES,
   createContinuationTurn,
@@ -395,6 +396,7 @@ export function createGateway({
   allowQuotaFailover = false,
   allowEmptyResponseFailover = false,
   allowAutomaticRecovery = false,
+  allowPersistentChat = false,
   routingAccountIds = null,
   probeHosts = null,
   secureCookies = false,
@@ -417,6 +419,9 @@ export function createGateway({
   toolLimits = undefined,
 } = {}) {
   if (!store) throw new TypeError("store required");
+  if (typeof allowPersistentChat !== "boolean") {
+    throw fault("INVALID_PERSISTENT_CHAT", 400);
+  }
   if (typeof chatStreamThoughts !== "boolean") {
     throw fault("INVALID_CHAT_STREAM_THOUGHTS", 400);
   }
@@ -454,6 +459,20 @@ export function createGateway({
     inFlightTasks = new Set();
   let admission = null;
   const continuationCache = new ContinuationCache(prefixCacheLimits);
+  const persistentRetentionTtlMs = DEFAULT_CONTINUATION_IDLE_TTL_MS + PERSISTENT_LEDGER_RETENTION_MARGIN_MS;
+  let persistentLedger = null;
+  if (allowPersistentChat) {
+    persistentLedger = new PersistentConversationLedger({
+      directory: store.directory,
+      retentionTtlMs: persistentRetentionTtlMs,
+      getAccessToken: (accountId) => accounts.getValidAccessToken(accountId),
+      accountExists: (accountId) => accounts.list().some((a) => a.id === accountId),
+      isLiveConversation: (conversationId) => continuationCache.hasConversation(conversationId),
+      evictConversation: (conversationId) => { continuationCache.evictConversation(conversationId); },
+      ...(deleteConversation ? { deleteConversation } : {}),
+    });
+    persistentLedger.start();
+  }
   const auditEvent = (action, target = null) => {
     audit.unshift({ id: crypto.randomUUID(), at: Date.now(), action, target });
     audit.length = Math.min(audit.length, 200);
@@ -475,6 +494,8 @@ export function createGateway({
     downloadImages,
     ...(deleteConversation ? { deleteConversation } : {}),
     nativeToolRunner: runNativeToolTurn,
+    persistentChat: allowPersistentChat,
+    ...(persistentLedger ? { onConversationObserved: (accountId, conversationId) => persistentLedger.record(accountId, conversationId) } : {}),
     timeoutMs: store.settings().timeoutMs,
     continuation: store.settings().continuation,
     maxSessions: store.settings().maxSessions,
@@ -589,6 +610,7 @@ export function createGateway({
         ...admission.snapshot(),
       },
       prefixCache: continuationCache.snapshot({ enabled: store.settings().prefixCacheEnabled === true }),
+      persistentChat: persistentLedger ? persistentLedger.snapshot() : { enabled: false, size: 0, deleted: 0, failed: 0, dropped: 0, inFlight: 0 },
       quotaRefresh: quotaRefreshJobs.summary(),
       ready: ready(),
       availability: availability(),
@@ -729,6 +751,9 @@ export function createGateway({
     const providerFailures = [];
     let diagnostic = null;
     let continuationTurn = null;
+    const persistentObserved = new Set();
+    let persistentLiveConvId = null;
+    const persistentActive = Boolean(persistentLedger) && !accountTestId && !playground && !canonical.native_search && !canonical.native_youtube;
     let prefixCacheCommitRejection = null;
     res.setHeader("X-Request-ID", id);
     res.setHeader("X-Gemini-Provider-Attempts", "0");
@@ -833,9 +858,15 @@ export function createGateway({
             }),
           });
           observeNative(attemptTiming, 'finish', true);
+          if (persistentActive && Array.isArray(turnResult.persistentConversationIds)) {
+            for (const cid of turnResult.persistentConversationIds) persistentObserved.add(cid);
+          }
           return turnResult;
         }
         catch (error) {
+          if (persistentActive && Array.isArray(error.persistentConversationIds)) {
+            for (const cid of error.persistentConversationIds) persistentObserved.add(cid);
+          }
           observeNative(attemptTiming, 'finish', false);
           // Delivery owns the cross-attempt commit boundary: a held tiny prefix
           // or comment-only SSE keepalive header is still replaceable without splicing output.
@@ -893,6 +924,12 @@ export function createGateway({
       await delivery.complete(result);
       continuationTurn.commit(result, { incomplete: outputIncomplete });
       prefixCacheCommitRejection = continuationTurn.commitRejection;
+      if (persistentActive) {
+        if (result.continuationHandle?.conversationId && continuationTurn.commitRejection === null && !outputIncomplete) {
+          persistentLiveConvId = result.continuationHandle.conversationId;
+          persistentLedger.touch(accountId, persistentLiveConvId);
+        }
+      }
     } catch (error) {
       if (controller.signal.reason?.code === 'REQUEST_DEADLINE') {
         error = Object.assign(fault('NATIVE_TURN_TIMEOUT', 504), { nativeEvidence: error.nativeEvidence });
@@ -947,6 +984,13 @@ export function createGateway({
       if (res.headersSent) status = res.statusCode;
       throw error;
     } finally {
+      if (persistentActive && persistentObserved.size) {
+        // The live-cursor conversation keeps its ledger entry until the sweeper
+        // sees it idle past retention; every other observed id settles now.
+        const toSettle = [...persistentObserved].filter((cid) => cid !== persistentLiveConvId);
+        persistentLedger.settleTurn(toSettle);
+        if (persistentLiveConvId) persistentLedger.settleTurn([persistentLiveConvId]);
+      }
       continuationTurn?.dispose();
       observeNative(diagnostic, 'finish', { status, errorCode, providerAttempts });
       if (grant) {
@@ -2514,6 +2558,7 @@ export function createGateway({
     quotaRefreshJobs,
     provider,
     pool,
+    persistentLedger,
     security,
     overview,
     async listen({
@@ -2543,6 +2588,7 @@ export function createGateway({
     async close() {
       closing = true;
       continuationCache.clear();
+      if (persistentLedger) await persistentLedger.stop();
       admission.close();
       pool.close();
       for (const c of controllers) c.abort(fault('SERVER_SHUTDOWN', 503));

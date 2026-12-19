@@ -92,6 +92,8 @@ See [Operations Guide](docs/OPERATIONS.md#docker--linux-loopback-publishing--lin
 
 **Finish setup in browser:** Open **http://127.0.0.1:18989/admin/** → **Accounts → + Google sign-in** → click **Test** to verify entitlement → **API keys → Create key**.
 
+**Optional persistent chat (GATEWAY_PERSISTENT_CHAT=1):** since 2026-12-18 upstream resolves every temporaryChat request to Auto, so Neon/Carbon/Hydrogen are rejected as downgrades. This opt-in omits isTemporaryChat and sends a current client version for ordinary chat turns only, restoring the requested mode; every conversation the gateway creates is then deleted (right after the turn, or by a background sweep once continuation cursors expire), so nothing is left in account history beyond that window. Privacy trade-off: conversations exist in Google history until deleted, and Google may retain data per its policy. Default off; media, native_search/native_youtube, MCP media tools and account tests keep temporaryChat.
+
 ---
 
 <a id="connect-your-client"></a>

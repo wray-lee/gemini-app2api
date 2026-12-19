@@ -5,6 +5,10 @@ import { lengthDelimited as message, varintField, varint, parse, MAX_MESSAGE_BYT
 import { TextDecoder } from 'node:util';
 
 export const NATIVE_VERSION = '1.135.1.1291';
+// Current macOS Gemini app version (Google Omaha feed, checked 2026-12-19). Used only
+// on the opt-in persistent-chat path: non-temporary turns need a current client
+// version or upstream lands them on the Legacy route.
+export const NATIVE_PERSISTENT_CLIENT_VERSION = '1.159.4.1815';
 export const GATEWAY_USER_AGENT = 'node';
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 function text(value) {

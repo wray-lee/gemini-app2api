@@ -84,6 +84,9 @@ export async function fixture({
   downgradeBackoffScheduleMs = undefined,
   downgradeBackoffJitter = undefined,
   chatStreamThoughts = false,
+  allowPersistentChat = false,
+  deleteConversation = undefined,
+  persistentConversationId = "synthetic-persistent-conversation",
   prefixCacheLimits = undefined,
   toolLimits = undefined,
 } = {}) {
@@ -146,6 +149,8 @@ export async function fixture({
     ...(downgradeBackoffScheduleMs !== undefined ? { downgradeBackoffScheduleMs } : {}),
     ...(downgradeBackoffJitter !== undefined ? { downgradeBackoffJitter } : {}),
     chatStreamThoughts,
+    allowPersistentChat,
+    ...(deleteConversation ? { deleteConversation } : {}),
     ...(prefixCacheLimits !== undefined ? { prefixCacheLimits } : {}),
     ...(toolLimits !== undefined ? { toolLimits } : {}),
     downloadImages,
@@ -188,7 +193,7 @@ export async function fixture({
             };
             yield {
               type: "frame",
-              bytes: m(1014, m(1, m(1, Buffer.from("synthetic-conversation")))),
+              bytes: m(1014, m(1, m(1, Buffer.from(persistentConversationId)))),
             };
             yield { type: "end", httpStatus: 200, grpcStatus: 0 };
           },
@@ -247,6 +252,8 @@ export async function fixture({
     cookie,
     csrf: login.csrf,
     seen,
+    directory,
+    persistentLedger: app.persistentLedger ?? null,
     get cancelled() {
       return cancelled;
     },

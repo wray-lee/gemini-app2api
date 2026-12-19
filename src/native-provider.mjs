@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { parse } from '../native-wire/protobuf.mjs';
-import { decodeClientGenerateResponseFields, decodeContinuationResponse } from '../native-wire/robin-current.mjs';
+import { decodeClientGenerateResponseFields, decodeContinuationResponse, NATIVE_PERSISTENT_CLIENT_VERSION } from '../native-wire/robin-current.mjs';
 import { ProtocolError, protocolError, compileToolPolicy, isCompiledToolPolicy, createToolCallSplitter, validateToolCompletion } from './tool-protocol.mjs';
 import { resolvePromptToolLimits } from './prompt-tool-schema.mjs';
 import { MODEL_ALIASES, MODEL_MODES, MODEL_SPECS, NATIVE_MODELS, PROMPT_MAX_BYTES, CANONICAL_BUILT, canonicalModel, normalizeChatRequest, normalizeResponsesRequest, buildCanonicalPrompt, writeChatResponse, writeResponsesResponse } from './openai-contract.mjs';
@@ -38,7 +38,7 @@ const failWithEvidence = (code, evidence) => {
   throw Object.assign(protocolError(code, 502), { nativeEvidence: evidence });
 };
 const utf8 = new TextDecoder('utf-8', { fatal: true });
-const HYDROGEN_ATTRIBUTION = /\bhydrogen\b/i;
+const HYDROGEN_ATTRIBUTION = /\b(?:hydrogen|helium)\b/i;
 const NEON_ATTRIBUTION = /\bneon\b/i;
 const CARBON_ATTRIBUTION = /\bcarbon\b/i;
 const ASYNC_DEEP_THINK_PLACEHOLDER_RE = /^\s*I'm on it\.\s*Responses with Deep Think can take some time, so check back in a bit\.\s*https?:\/\/googleusercontent\.com\/agentic_processing_chip\/\d+\s*$/i;
@@ -216,7 +216,7 @@ const IDLE_TIMEOUT_SENTINEL = Symbol('IDLE_TIMEOUT_SENTINEL');
 export const EXECUTE_NATIVE_TURN = Symbol('executeNativeTurn');
 
 export class NativeDirectProvider {
-  constructor(authManager, { openTurn, uploadImages = uploadNativeImages, downloadImages = downloadRemoteImages, deleteConversation = undefined, nativeToolRunner = undefined, blobCache = createImageBlobCache(), timeoutMs = 600_000, postCompleteGraceMs = 2_000, postToolIdleMs = 6_000, postOutputIdleMs = 15_000, postOutputToolIdleMs = undefined, maxPostOutputThoughtHoldMs = undefined, modelAlias = 'gemini-neon', continuation = false, allowTextSnapshotReplacement = false, allowAutoModel = false } = {}) {
+  constructor(authManager, { openTurn, uploadImages = uploadNativeImages, downloadImages = downloadRemoteImages, deleteConversation = undefined, nativeToolRunner = undefined, blobCache = createImageBlobCache(), timeoutMs = 600_000, postCompleteGraceMs = 2_000, postToolIdleMs = 6_000, postOutputIdleMs = 15_000, postOutputToolIdleMs = undefined, maxPostOutputThoughtHoldMs = undefined, modelAlias = 'gemini-neon', continuation = false, allowTextSnapshotReplacement = false, allowAutoModel = false, persistentChat = false, onConversationObserved = undefined } = {}) {
     if (!authManager || typeof authManager.getValidAccessToken !== 'function') throw new TypeError('authManager.getValidAccessToken required');
     if (typeof openTurn !== 'function') throw new TypeError('openTurn required');
     if (typeof uploadImages !== 'function') throw new TypeError('uploadImages required');
@@ -235,6 +235,8 @@ export class NativeDirectProvider {
       : validateIdleMs(maxPostOutputThoughtHoldMs, 'maxPostOutputThoughtHoldMs');
     if (continuation !== false) throw protocolError('UNSUPPORTED_CONTINUATION', 400);
     if (typeof allowAutoModel !== 'boolean') throw new TypeError('invalid auto model policy');
+    if (typeof persistentChat !== 'boolean') throw new TypeError('invalid persistent chat policy');
+    if (onConversationObserved !== undefined && typeof onConversationObserved !== 'function') throw new TypeError('invalid conversation observer');
     const resolvedAlias = canonicalModel(modelAlias);
     const allowedModels = allowAutoModel ? [...NATIVE_MODELS, 'gemini-auto'] : NATIVE_MODELS;
     if (!allowedModels.includes(resolvedAlias)) throw protocolError('UNSUPPORTED_MODEL', 400);
@@ -251,6 +253,8 @@ export class NativeDirectProvider {
     if (typeof allowTextSnapshotReplacement !== 'boolean') throw new TypeError('invalid snapshot policy');
     this.allowTextSnapshotReplacement = allowTextSnapshotReplacement;
     this.allowAutoModel = allowAutoModel;
+    this.persistentChat = persistentChat;
+    this.onConversationObserved = onConversationObserved ?? null;
     this.modelAlias = resolvedAlias; this.continuationEnabled = false;
   }
 
@@ -369,6 +373,18 @@ export class NativeDirectProvider {
     // Never seed/capture continuation when a retry appended toolRecoveryInstruction,
     // because the upstream prompt diverges from the client's canonical history.
     const captureContinuation = Boolean((context.captureContinuation === true && !recoveryInstruction) || continuationRequest);
+    // Persistent chat (opt-in): ordinary turns omit isTemporaryChat and use the current
+    // client version so upstream honors the requested mode. Native-search/YouTube turns
+    // are dispatched before EXECUTE_NATIVE_TURN and never reach this path; media, MCP
+    // media tools and account tests keep temporaryChat. Account tests pass accountTest.
+    const persistentTurn = this.persistentChat === true && context.accountTest !== true;
+    const observedConversations = new Set();
+    const observeConversation = (conversationId) => {
+      if (!persistentTurn || !conversationId || typeof conversationId !== 'string') return;
+      if (observedConversations.has(conversationId)) return;
+      observedConversations.add(conversationId);
+      try { this.onConversationObserved?.(accountId, conversationId); } catch {}
+    };
     if (
       continuationRequest &&
       Array.isArray(context.wireMessages) &&
@@ -599,7 +615,8 @@ export class NativeDirectProvider {
         phase = 'open';
         let markOpenHeaders = null;
         try { markOpenHeaders = context.timing?.openStart?.() ?? null; } catch {}
-        turn = openTurn(token, { messages, images: attachments, temporaryChat: true,
+        turn = openTurn(token, { messages, images: attachments, temporaryChat: !persistentTurn,
+          ...(persistentTurn ? { clientVersion: NATIVE_PERSISTENT_CLIENT_VERSION } : {}),
           ...(continuationRequest ? { continuation: continuationRequest.bytes } : {}),
           modeCategory: isAutoModel ? null : modeCategory,
           thinkingLevel: isAutoModel ? null : body.thinking_level,
@@ -761,7 +778,7 @@ export class NativeDirectProvider {
             fail('NATIVE_RESPONSE_LIMIT');
           }
           phase = 'decode';
-          if (captureContinuation) {
+          if (captureContinuation || persistentTurn) {
             const decoded1014 = decodeContinuationHandle(event.bytes);
             const ext1014 = decoded1014.handle;
             if (decoded1014.reason) {
@@ -786,7 +803,8 @@ export class NativeDirectProvider {
                 convIdConflict = true;
               }
               observed1014ConvId = ext1014.conversationId;
-              capturedContinuation = ext1014;
+              if (captureContinuation) capturedContinuation = ext1014;
+              observeConversation(ext1014.conversationId);
             }
           }
           const info = frameInfo(event.bytes, { includeThoughts, preferWrappedThought: thoughtWrapped12_1_1 });
@@ -803,7 +821,9 @@ export class NativeDirectProvider {
               convIdConflict = true;
             }
             observed1003ConvId = info.conversationId;
+            observeConversation(info.conversationId);
           }
+          if (persistentTurn && !captureContinuation && info?.conversationId) observeConversation(info.conversationId);
           if (continuationRequest && !continuationVerified && info && ((info.text !== null && info.text.length > 0) || info.completed === true)) {
             try { turn?.cancel(); } catch {}
             fail('CONTINUATION_STALE_HANDLE', 502);
@@ -1177,6 +1197,7 @@ export class NativeDirectProvider {
         thinkingLevel: observedThinking,
         continued: Boolean(continuationRequest),
         ...(cleanWireComplete ? { continuationHandle: { conversationId: capturedContinuation.conversationId, bytes: Buffer.from(capturedContinuation.bytes) } } : {}),
+        ...(persistentTurn ? { persistentConversationIds: [...observedConversations] } : {}),
         ...(!cleanWireComplete && withheldHandleRejection ? { continuationHandleRejection: withheldHandleRejection } : {}),
       };
       const effort = body.reasoning_effort ?? body.reasoning?.effort;
@@ -1232,6 +1253,7 @@ export class NativeDirectProvider {
         }
       }
       const safe = safeFailure(error);
+      if (persistentTurn && observedConversations.size) safe.persistentConversationIds = [...observedConversations];
       if (!modeVerified) safe.unverifiedOutput = true;
       note('provider_failure', { code: safe.code });
       let transport = {};
