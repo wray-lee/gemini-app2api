@@ -2657,6 +2657,11 @@ dialog details > summary { cursor: pointer; min-height: 36px; display: list-item
   .page-heading .actions { width: 100%; }
   .page-heading .actions > button,
   .page-heading .actions > .button { width: 100%; }
+  #prefix-cache-history-note .actions > .button {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
   .sign-in-controls #add-account { margin-left: auto; }
 
   .refresh-strip { gap: 8px 12px; padding: 9px 12px; }

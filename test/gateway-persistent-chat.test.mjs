@@ -266,13 +266,14 @@ test("gateway flag on: ordinary chat omits temporaryChat at provider, ledger rec
     deleteConversation: async (token, cid) => { deletions.push([token, cid]); return { ok: true }; },
   });
   t.after(() => f.close());
+  // Disable prefix cache (ON by default since v1.18.0) so no live cursor holds the conversation.
+  f.store.updateSettings({ prefixCacheEnabled: false });
   const res = await f.api("/v1/chat/completions", { method: "POST", body: chat });
   assert.equal(res.status, 200);
   assert.equal(f.seen[0].temporaryChat, false);
   assert.equal(f.seen[0].clientVersion, NATIVE_PERSISTENT_CLIENT_VERSION);
   assert.ok(f.persistentLedger, "ledger exposed");
   for (let i = 0; i < 20 && !deletions.length; i++) await tick();
-  // prefix cache off by default: no live cursor, settle deletes immediately
   assert.ok(deletions.some(([, c]) => c === "synthetic-persistent-conversation"), "settle deleted observed conversation");
   const overview = await (await f.admin("overview")).json();
   assert.equal(overview.persistentChat.enabled, true);

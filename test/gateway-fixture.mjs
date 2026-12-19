@@ -42,6 +42,7 @@ export const textFrame = (
       : mode === 8
         ? "Used 4 Carbon High model"
         : null,
+  conversationId = "synthetic-conversation",
 ) =>
   m(
     1003,
@@ -49,7 +50,7 @@ export const textFrame = (
       1,
       Buffer.concat([
         m(1, m(2, m(1, Buffer.from(text)))),
-        m(2, m(1, Buffer.from("synthetic-conversation"))),
+        m(2, m(1, Buffer.from(conversationId))),
         v(9, 1),
         v(11, 0),
         ...(typeof attribution === "string"
@@ -199,6 +200,7 @@ export async function fixture({
                       : frameMode === 8
                         ? "Used 4 Carbon High model"
                         : null,
+                persistentConversationId,
               ),
             };
             yield {
