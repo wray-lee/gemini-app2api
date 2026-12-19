@@ -19,7 +19,7 @@ import {
 import { buildGatewayPoolQuotaSummary, formatGatewayPoolQuotaSummary } from '../src/gateway/mcp-core.mjs';
 import { joinGatewayEndpoint, parseGatewayPoolQuotaSummary } from '../extensions/mcp/gateway-client.js';
 import { createMcpToolHandlers } from '../extensions/mcp/tools.js';
-import { renderAccountAppHtml } from '../extensions/mcp/account-app.js';
+import { ACCOUNT_APP_I18N, ACCOUNT_APP_LOCALES, renderAccountAppHtml } from '../extensions/mcp/account-app.js';
 
 const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -379,10 +379,21 @@ test('Gateway Mode routes ask_gemini, search, youtube, image, music, video, and 
         return;
       }
       if (jsonBody?.native_youtube) {
+        const text = JSON.stringify(jsonBody.messages || []);
+        const missingEvidence = text.includes('MISSING_YT_EVIDENCE');
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
           model: jsonBody.model || 'gemini-helium',
-          native_youtube: { conversationCleanedUp: true },
+          native_youtube: missingEvidence
+            ? { conversationCleanedUp: true }
+            : {
+                provider: 'gemini',
+                evidence: 'upstream_final_tool_invocation',
+                youtubeToolReported: true,
+                youtubeToolStatusCount: 1,
+                youtubeFinalInvocationCount: 1,
+                conversationCleanedUp: true,
+              },
           choices: [{ message: { content: 'Video summary content.' } }],
         }));
         return;
@@ -578,11 +589,18 @@ test('Gateway Mode routes ask_gemini, search, youtube, image, music, video, and 
   assert.match(searchRes.content[0].text, /https:\/\/example\.com\/news/);
   assert.equal(searchRes._meta.citations, 1);
 
-  // 6. gemini_youtube forwards native_youtube and preserves conversationCleanedUp
+  // 6. gemini_youtube forwards native_youtube, verifies invocation evidence, and preserves conversationCleanedUp
   const ytRes = await handlers.callTool('gemini_youtube', { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' });
   assert.equal(ytRes.isError, undefined);
   assert.equal(ytRes.content[0].text, 'Video summary content.');
   assert.equal(ytRes._meta.conversationCleanedUp, true);
+
+  const ytUnverified = await handlers.callTool('gemini_youtube', {
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    prompt: 'MISSING_YT_EVIDENCE',
+  });
+  assert.equal(ytUnverified.isError, true);
+  assert.match(ytUnverified.content[0].text, /GATEWAY_UNSUPPORTED_ENDPOINT/);
 
   // 7. gemini_generate_image preloads local reference image & saves to local output_path (never sending paths over HTTP)
   const imgOut = path.join(dir, 'generated.png');
@@ -989,7 +1007,7 @@ test('MCP App UI supports Direct <-> Gateway switching, Save & Test, masked key,
     subscriptionTier: 'pro',
     tierLabel: 'Google AI Pro',
     tierConfirmed: true,
-    availableModels: ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite', 'gemini-auto'],
+    availableModels: ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto'],
     eligibleModels: ['gemini-neon', 'gemini-helium'],
     autoResolvedModel: 'gemini-neon',
     quotaIncluded: false,
@@ -1593,6 +1611,7 @@ test('Dual-review final hardening: OAuth action guard, quota mode-switch race, G
     ['gemini_account_ui_action', { action: 'logout', expected_account_epoch: 3 }, { clientSupportsMcpApps: true }],
     ['gemini_account_ui_action', { action: 'accept_terms', confirmed: true, expected_account_epoch: 3 }, { clientSupportsMcpApps: true }],
     ['gemini_account_ui_action', { action: 'complete_callback', callback_url: 'http://127.0.0.1/cb' }, { clientSupportsMcpApps: true }],
+    ['gemini_account_ui_action', { action: 'check_history' }, { clientSupportsMcpApps: true }],
   ]) {
     const res = await handlers.callTool(toolName, toolArgs, opts);
     assert.equal(res.isError, true, `${toolName}(${toolArgs.action}) must be rejected in Gateway mode`);
@@ -1706,4 +1725,72 @@ test('buildGatewayPoolQuotaSummary excludes disabled accounts from totals, tiers
   assert.equal(allDisabled.totalAccounts, 0);
   assert.equal(allDisabled.snapshotCount, 0);
   assert.deepEqual(allDisabled.tiers, []);
+});
+
+test('Gateway mode never reads or writes a private Google account’s Gemini History and only points at the Gateway admin', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-gw-history-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const featureSettings = createMcpFeatureSettingsStore({ settingsPath: path.join(tmpDir, 'settings.json'), profile: 'antigravity' });
+  featureSettings.setGatewayConfig({ url: 'http://127.0.0.1:18989', mode: CONNECTION_MODE_GATEWAY });
+
+  const calls = { credential: 0, fetch: 0, update: 0 };
+  const handlers = createMcpToolHandlers({
+    authManager: {
+      status: () => ({
+        signedIn: true,
+        accountEpoch: 2,
+        accountEmail: 'direct-protected@example.com',
+        subscriptionTier: 'pro',
+        subscriptionRpc: 'GetUserStatus',
+      }),
+      getValidCredential: async () => { calls.credential += 1; return { access: 'tok-direct', accountEpoch: 2 }; },
+    },
+    featureSettings,
+    fetchGoogleHistory: async () => { calls.fetch += 1; return true; },
+    updateGoogleHistory: async () => { calls.update += 1; },
+    fetchGoogleUsageInfo: async () => ({ payload: Buffer.from('usage') }),
+    fetchGoogleSubscription: async () => ({ payload: Buffer.from('sub') }),
+    decodeUsageInfo: () => ({ usageRows: [] }),
+    decodeSubscription: () => ({ tier: 'pro' }),
+    gatewayFetch: async () => new Response('{}', { status: 503, headers: { 'content-type': 'application/json' } }),
+    env: {},
+  });
+  t.after(() => handlers.dispose());
+
+  const app = { clientSupportsMcpApps: true };
+
+  // 1. check_history and set_history are refused in Gateway mode with Admin Panel guidance, without touching Google.
+  const check = await handlers.callTool('gemini_account_ui_action', { action: 'check_history' }, app);
+  assert.equal(check.isError, true);
+  assert.match(check.content[0].text, /GATEWAY_MODE_ACTIVE/);
+  assert.match(check.content[0].text, /Admin Panel/);
+
+  const setRes = await handlers.callTool('gemini_account_ui_action', { action: 'set_history', enabled: true, confirmed: true, expected_account_epoch: 2, expected_server_instance_id: check.structuredContent.serverInstanceId }, app);
+  assert.equal(setRes.isError, true);
+  assert.match(setRes.content[0].text, /GATEWAY_MODE_ACTIVE/);
+
+  assert.deepEqual(calls, { credential: 0, fetch: 0, update: 0 }, 'Gateway mode must not load Direct credentials or call Google History RPCs');
+  assert.equal(JSON.stringify([check, setRes]).includes('direct-protected@example.com'), false, 'Gateway-mode history results must not leak the preserved Direct account');
+
+  // 2. History state stays empty/unknown in Gateway mode across panel actions.
+  const poll = await handlers.callTool('gemini_account_ui_action', { action: 'poll' }, app);
+  assert.equal(poll.isError, undefined);
+  assert.deepEqual(poll.structuredContent.history, { checked: false, enabled: null, checkedAt: null });
+  assert.deepEqual(calls, { credential: 0, fetch: 0, update: 0 });
+
+  // 3. Corrupt settings fail closed for check_history too (no Google access).
+  fs.writeFileSync(path.join(tmpDir, 'settings.json'), '{corrupt', 'utf8');
+  const corruptRes = await handlers.callTool('gemini_account_ui_action', { action: 'check_history' }, app);
+  assert.equal(corruptRes.isError, true, 'check_history must fail closed on corrupt settings');
+  assert.match(corruptRes.content[0].text, /SETTINGS_CORRUPT/);
+  assert.deepEqual(calls, { credential: 0, fetch: 0, update: 0 });
+
+  // 4. Gateway-mode panel copy points at the Gateway admin in all three locales and ships inside the app resource.
+  const html = renderAccountAppHtml();
+  const gatewayCopy = ACCOUNT_APP_I18N.historyGatewayBody;
+  for (const loc of ACCOUNT_APP_LOCALES) {
+    assert.match(gatewayCopy[loc], /Gateway/, `gateway history copy must name the Gateway (${loc})`);
+    assert.match(gatewayCopy[loc], /Accounts/, `gateway history copy must point at Admin Panel Accounts (${loc})`);
+    assert.ok(html.includes(gatewayCopy[loc]), `gateway history copy must ship in the MCP App resource (${loc})`);
+  }
 });

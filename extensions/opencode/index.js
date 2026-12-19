@@ -1,9 +1,14 @@
 import { PROVIDER_ID, mergeOpenCodeConfig, filterOpenCodeModels } from './models.js';
 import { createOpenCodeAuthHook, parseOpenCodeTimeoutMs } from './auth.js';
+import { notifyUpdate } from '../../src/gateway/update-check.mjs';
 
 export function createGeminiAppOpenCodePlugin(deps = {}) {
   return async function GeminiAppOpenCodePlugin(input = {}, options = {}) {
     const hostTimeoutMs = parseOpenCodeTimeoutMs(options?.timeoutMs);
+    const tui = (deps.client ?? input?.client)?.tui;
+    if (typeof tui?.showToast === 'function') {
+      notifyUpdate('opencode', message => tui.showToast({body:{message, variant:'info'}}), deps.env);
+    }
     const { auth, getSubscriptionTier } = createOpenCodeAuthHook({
       client: input?.client,
       ...deps,

@@ -14,11 +14,11 @@ test('Helium is advertised, independently unverified, and selectable without hid
     await page.keyboard.press('Escape');
     await expect(page.locator('#account-drawer')).toBeHidden();
     await page.evaluate(() => { location.hash = 'models'; });
-    await expect(page.locator('#client-model option')).toHaveText(['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-flash-lite']);
+    await expect(page.locator('#client-model option')).toHaveText(['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite']);
     await page.locator('#client-model').selectOption('gemini-helium');
     await expect(page.locator('#client-snippet')).toContainText('"gemini-helium"');
     expect(f.seen).toHaveLength(0);
-    await page.evaluate(() => { location.hash = 'playground'; }); await page.locator('#playground-model').selectOption('gemini-helium'); await page.locator('#playground-prompt').fill('Synthetic Helium');
+    await page.evaluate(() => { location.hash = 'playground'; }); await page.locator('#playground-model').selectOption('gemini-helium'); await page.locator('#playground-prompt').fill('Synthetic Hydrogen');
     await page.locator('#playground-review').click(); expect(f.seen).toHaveLength(0);
     await page.locator('#dialog-confirm').click(); await expect(page.locator('#playground-output')).toHaveText('Synthetic answer');
     expect(f.seen).toHaveLength(1); expect(f.seen[0].modeCategory).toBe(1);

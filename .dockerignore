@@ -24,6 +24,7 @@
 !native-wire/
 !native-wire/consumer-tool-codec.mjs
 !native-wire/protobuf.mjs
+!native-wire/robin-assets.mjs
 !native-wire/robin-current.mjs
 !native-wire/robin-video.mjs
 !native-wire/oauth-loopback.mjs

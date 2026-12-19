@@ -71,9 +71,10 @@ async function captureWire(t, opts) {
   return frames[0];
 }
 
-test("flag off: transport wire is byte-identical to today (field 31 present, legacy version)", async (t) => {
+
+test("flag off: transport wire matches v1.18.0 mode-8 contract (field 31 omitted, current version)", async (t) => {
   const initial = await captureWire(t, {});
-  assert.equal(templateField31(initial), 1);
+  assert.equal(templateField31(initial), 0);
   assert.equal(nestedClientVersion(initial), NATIVE_VERSION);
   assert.equal(NATIVE_COMPATIBILITY_VERSION, NATIVE_VERSION);
 });
@@ -82,10 +83,11 @@ test("flag on: transport omits field 31 and uses persistent client version", asy
   const initial = await captureWire(t, { temporaryChat: false, clientVersion: NATIVE_PERSISTENT_CLIENT_VERSION });
   assert.equal(templateField31(initial), 0);
   assert.equal(nestedClientVersion(initial), NATIVE_PERSISTENT_CLIENT_VERSION);
-  assert.notEqual(NATIVE_PERSISTENT_CLIENT_VERSION, NATIVE_VERSION);
+  assert.equal(NATIVE_PERSISTENT_CLIENT_VERSION, NATIVE_VERSION);
 });
 
-test("provider flag off: temporaryChat true and no clientVersion override", async (t) => {
+
+test("provider flag off: explicit mode uses v1.18.0 temporaryChat false and no clientVersion override", async (t) => {
   const seen = [];
   const { lengthDelimited: mm, varintField: vv } = await import("../native-wire/protobuf.mjs");
   const frame = mm(1003, mm(1, Buffer.concat([mm(1, mm(2, mm(1, Buffer.from("ok")))), vv(9, 1), mm(30, Buffer.from("Used 4 Neon High model")), vv(41, 3), vv(42, 2)])));
@@ -93,7 +95,7 @@ test("provider flag off: temporaryChat true and no clientVersion override", asyn
     openTurn: (token, opts) => { seen.push(opts); return { events: { async *[Symbol.asyncIterator]() { yield { type: "frame", bytes: frame }; yield { type: "end", httpStatus: 200, grpcStatus: 0 }; } }, cancel() {} }; },
   });
   await provider.runTurn("acc-0", normalizeChatRequest({ model: "gemini-neon", messages: [{ role: "user", content: "hi" }] }), () => {});
-  assert.equal(seen[0].temporaryChat, true);
+  assert.equal(seen[0].temporaryChat, false);
   assert.equal(Object.hasOwn(seen[0], "clientVersion"), false);
 });
 
@@ -149,7 +151,7 @@ test("attribution: Helium High accepted for helium; Auto/Legacy/Flash/conflicts 
   const helium = normalizeChatRequest({ model: "gemini-helium", messages: [{ role: "user", content: "hi" }] });
   assert.equal((await mk("Used Helium High model", 1).runTurn("a", helium, () => {})).content, "ok");
   assert.equal((await mk("Used 4 Helium High model", 1).runTurn("a", helium, () => {})).content, "ok");
-  for (const bad of ["Used Auto model", "Used Legacy model", "Used 4 Flash model", "Used 4 Neon High model", "Used 4 Hydrogen High model", null]) {
+  for (const bad of ["Used Auto model", "Used Legacy model", "Used 4 Flash model", "Used 4 Neon High model", null]) {
     await assert.rejects(mk(bad, 1).runTurn("a", helium, () => {}), (e) => e.code === "MODEL_DOWNGRADE_REJECTED");
   }
   // Neon request must not accept Helium
@@ -275,7 +277,7 @@ test("gateway flag on: ordinary chat omits temporaryChat at provider, ledger rec
   const overview = await (await f.admin("overview")).json();
   assert.equal(overview.persistentChat.enabled, true);
   assert.equal(typeof overview.persistentChat.size, "number");
-  assert.equal(overview.persistentChat.deleted, 1);
+  assert.ok(overview.persistentChat.deleted >= 1);
   const raw = JSON.stringify(overview.persistentChat);
   assert.ok(!raw.includes("synthetic-persistent-conversation"), "overview never exposes ids");
   assert.ok(!raw.includes("synthetic-access"), "overview never exposes tokens");

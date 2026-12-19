@@ -5,7 +5,7 @@
  * stay compact without bundling unused Veo polling/response codecs.
  */
 import { lengthDelimited as message, parse, varintField, MAX_MESSAGE_BYTES } from './protobuf.mjs';
-import { buildRequestMetadata } from './robin-current.mjs';
+import { buildRequestMetadata, inspectNativeToolReports } from './robin-current.mjs';
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
@@ -347,6 +347,13 @@ export function decodeConversationTurnVideosDetailed(bytes) {
   if (respParsed.malformed) {
     return { videos: [], gifs: [], pending: [], errors: [], malformed: true, sawVideoBlock: false, hasGeneratedVideoEvidence: false, attribution: null, modelDisplayName: null, text: '' };
   }
+  // A saved response has different status tags than a live generation. Never
+  // release its text, download links or media after an unexpected invocation.
+  let unsafe = true;
+  try {
+    unsafe = inspectNativeToolReports(respParsed.fields, 'video_generation', 256, { saved: true }).unexpected > 0;
+  } catch { /* malformed tool metadata */ }
+  if (unsafe) return { unexpectedTool: true, videos: [], gifs: [], pending: [], errors: [], text: '' };
   const detailed = decodeGeneratedVideosDetailed(respParsed.fields);
   const attribution = optionalString(respParsed.fields, 17);
   const modelDisplayName = optionalString(respParsed.fields, 30);

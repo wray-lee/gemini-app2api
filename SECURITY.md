@@ -16,6 +16,7 @@ The gateway entry point is `src/gateway-server.mjs`.
 - Default logs contain metadata only — never prompts, replies, tool arguments/results, OAuth URLs, credentials or raw upstream errors. Diagnostics exports omit account labels, keys and identities.
 - Tools are model requests interpreted by the caller. Validate execution privileges at the caller too: the gateway is not a sandbox, approval system or tool executor. Prompt protocols cannot guarantee model compliance.
 - The gateway never performs background history compaction or sends extra summary requests; full validated input is forwarded directly to the requested model.
+- **Personal / self-hosted boundary:** Explicit models (`gemini-neon`, `gemini-carbon`, `gemini-helium`, `gemini-helium-low`) persist turns in the signed-in Google account's Gemini History, which is visible to the Google account owner. API keys do not isolate users sharing a Google account; run self-hosted with dedicated Google accounts, turn off Memory, and configure Google's native auto-delete expiry at `https://myactivity.google.com/product/gemini`.
 
 ## Reporting vulnerabilities
 

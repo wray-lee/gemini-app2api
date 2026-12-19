@@ -13,6 +13,29 @@
  * - Emits safe numeric/enum phase diagnostics (zero prompt/image/URL/account data)
  */
 import { fault } from './oauth-client-defaults.mjs';
+import { inspectNativeToolReports } from '../../native-wire/robin-current.mjs';
+
+// The public image/music alias selects the product and pool tier, not a chat model.
+export function autoMediaModel(id, routingModel) {
+  return Object.freeze({ id, routingModel, modeCategory: null, thinkingLevel: null, smartModelSelection: true });
+}
+
+// Stop before releasing any media or terminal text. A rejected generation may
+// already have consumed quota, so never replay it on a different account.
+export function checkMediaTools(fields, mode, markCommitted, hasImage = false) {
+  try {
+    const reports = inspectNativeToolReports(fields, mode, 256, { hasImage });
+    if (!fields.some(f => f.number === 7) && !reports.unexpected) {
+      // The only permitted typed image status is provisional analysis progress.
+      // It commits this attempt but never authorizes returning analysis text.
+      const requiresImage = mode === 'image_generation' && reports.events.length > 0;
+      if (requiresImage) markCommitted();
+      return requiresImage;
+    }
+  } catch { /* malformed tool evidence is not a valid asset */ }
+  markCommitted();
+  throw fault('UNSUPPORTED_NATIVE_TOOL_REPORT', 502);
+}
 
 export const DEFAULT_MEDIA_POST_COMPLETE_GRACE_MS = 2_000;
 export const DEFAULT_MEDIA_POST_ASSET_IDLE_MS = 15_000;
@@ -56,6 +79,7 @@ export function createMediaDiagnostics({ now = Date.now } = {}) {
   let wireEnded = false;
   let exitReason = null;
   let generationCommitted = false;
+  let imageDimensions = null;
 
   const elapsed = () => Math.max(0, Math.round(now() - startedAt));
 
@@ -86,6 +110,18 @@ export function createMediaDiagnostics({ now = Date.now } = {}) {
       if (phase !== 'post_complete' && phase !== 'download' && phase !== 'download_auth_refresh') {
         phase = 'post_asset';
       }
+    },
+    recordImageDimensions(asset, downloaded) {
+      // Copy numbers only, never an asset, image URL, prompt, or image ID.
+      const size = value => {
+        const w = value?.width, h = value?.height;
+        return [w, h].every(n => Number.isInteger(n) && n > 0 && n <= 65535) ? [w, h] : null;
+      };
+      imageDimensions = {
+        reported: size(asset.imageSize), display: size(asset.displaySize),
+        download: size(asset.downloadSize), request: size(asset), delivered: size(downloaded),
+        distinctDownloadUrl: asset.distinctDownloadUrl === true,
+      };
     },
     recordModelCompleted() {
       if (!modelCompleted) {
@@ -118,6 +154,7 @@ export function createMediaDiagnostics({ now = Date.now } = {}) {
         modelCompleted,
         wireEnded,
         ...(exitReason ? { exitReason } : {}),
+        ...(imageDimensions ? { imageDimensions } : {}),
         generationCommitted,
       };
     },

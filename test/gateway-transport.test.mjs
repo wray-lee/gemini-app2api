@@ -100,11 +100,12 @@ test("product transport sends exactly three native frames and half-closes prompt
   assert.equal(number(field(template, 48)), 3);
   assert.equal(number(field(template, 55)), 0);
   assert.equal(number(field(template, 56)), 0);
+  assert.equal(field(template, 31), undefined, "explicit modes must omit temporaryChat (upstream forces Auto when field 31 is set)");
   assert.equal(field(initial, 1009), undefined);
   assert.equal(field(initial, 1013), undefined);
   const metadata = field(initial, 1);
   assert.deepEqual(field(template, 13), metadata, "outer and generate metadata must match");
-  assert.equal(NATIVE_COMPATIBILITY_VERSION, "1.135.1.1291");
+  assert.equal(NATIVE_COMPATIBILITY_VERSION, "1.159.4.1815");
   assert.equal(NATIVE_COMPATIBILITY_VERSION, NATIVE_VERSION);
   assert.equal(GATEWAY_USER_AGENT, "node");
   assert.equal(field(field(metadata, 3), 1).toString(), NATIVE_COMPATIBILITY_VERSION);

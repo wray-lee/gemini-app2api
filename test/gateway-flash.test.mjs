@@ -11,13 +11,33 @@ import { buildConsumerToolInitial } from '../native-wire/consumer-tool-codec.mjs
 import { parse, lengthDelimited as m, varintField as v } from '../native-wire/protobuf.mjs';
 import { fixture, tools, responseTools, toolBlock } from './gateway-fixture.mjs';
 const HELIUM = 'gemini-helium';
-const input = { model: HELIUM, messages: [{ role: 'user', content: 'Synthetic Helium request' }] };
+const HELIUM_LOW = 'gemini-helium-low';
+const input = { model: HELIUM, messages: [{ role: 'user', content: 'Synthetic Hydrogen request' }] };
 const only = (bytes, n) => { const values = parse(bytes).filter(f => f.number === n); assert.equal(values.length, 1); return values[0]; };
 async function setup(t, options = {}) { const f = await fixture({ accountCount: 1, allowFailover: false, ...options }); t.after(f.close); return f; }
 
+test('Hydrogen is an input alias only; both APIs and account verification use one Helium identity', async t => {
+  const f = await setup(t, { turns: [{ text:'Helium ok', mode:1, attribution:'Used Helium High model' }, { text:'Hydrogen ok', mode:1, attribution:'Used 4 Hydrogen model' }] });
+  const catalog = (await (await f.api('/v1/models')).json()).data.map(m => m.id);
+  assert.ok(catalog.includes(HELIUM)); assert.ok(!catalog.includes('gemini-hydrogen'));
+  for (const [route, payload] of [['chat/completions',{model:'gemini-hydrogen', messages:input.messages}],['responses',{model:'models/gemini-hydrogen',input:'hello'}]]) {
+    const r = await f.api('/v1/' + route, {method:'POST',body:payload});
+    assert.equal(r.status,200); assert.equal((await r.json()).model,HELIUM);
+    assert.equal(f.seen.at(-1).modeCategory,1);
+  }
+  const a = f.app.pool.snapshotAccounts()[0];
+  assert.equal(a.modelStates[HELIUM].state,'verified');
+  assert.equal(a.modelTelemetry[HELIUM].requests,2);
+  assert.equal(a.modelStates['gemini-hydrogen'],undefined);
+  const legacy = {providerStates:{'gemini-hydrogen':{state:'verified',mode:1,attributionVerified:true,checkedAt:Date.now()}}};
+  assert.equal(modelStates(legacy)[HELIUM].state,'verified');
+  legacy.providerStates[HELIUM] = {state:'unverified'};
+  assert.equal(modelStates(legacy)[HELIUM].state,'unverified');
+});
+
 test('Neon=3/Carbon=8/Helium=1/Lite=6 with temporary gemini-argon alias; retired gemini-flash is rejected; defaults and numeric/effort controls stay explicit', async t => {
-  assert.deepEqual(NATIVE_MODELS, ['gemini-neon', 'gemini-carbon', HELIUM, 'gemini-flash-lite']);
-  assert.deepEqual(MODEL_MODES, { 'gemini-neon': 3, 'gemini-carbon': 8, [HELIUM]: 1, 'gemini-flash-lite': 6 });
+  assert.deepEqual(NATIVE_MODELS, ['gemini-neon', 'gemini-carbon', HELIUM, HELIUM_LOW, 'gemini-flash-lite']);
+  assert.deepEqual(MODEL_MODES, { 'gemini-neon': 3, 'gemini-carbon': 8, [HELIUM]: 1, [HELIUM_LOW]: 1, 'gemini-flash-lite': 6 });
   assert.equal(normalizeChatRequest(input).thinking_level, 2);
   assert.equal(normalizeChatRequest({ messages: input.messages }).model, 'gemini-neon');
   assert.equal(normalizeChatRequest({ model: 'gemini-argon', messages: input.messages }).model, 'gemini-neon');
@@ -26,23 +46,20 @@ test('Neon=3/Carbon=8/Helium=1/Lite=6 with temporary gemini-argon alias; retired
   assert.equal(normalizeChatRequest({ ...input, model: 'models/' + HELIUM, reasoning_effort: 'low' }).thinking_level, 1);
   assert.equal(normalizeResponsesRequest({ model: HELIUM, input: 'Synthetic', reasoning: { effort: 'medium' } }).body.model, HELIUM);
   assert.throws(() => normalizeChatRequest({ ...input, model: 'gemini-flash' }), { code: 'UNSUPPORTED_MODEL', status: 400 });
-  // Retired hydrogen name: no alias, rejected everywhere before upstream.
-  assert.throws(() => normalizeChatRequest({ ...input, model: 'gemini-hydrogen' }), { code: 'UNSUPPORTED_MODEL', status: 400 });
-  assert.throws(() => normalizeChatRequest({ ...input, model: 'models/gemini-hydrogen' }), { code: 'UNSUPPORTED_MODEL', status: 400 });
-  assert.throws(() => normalizeResponsesRequest({ model: 'gemini-hydrogen', input: 'Synthetic' }), { code: 'UNSUPPORTED_MODEL', status: 400 });
   assert.throws(() => normalizeChatRequest({ ...input, model: 'models/gemini-flash' }), { code: 'UNSUPPORTED_MODEL', status: 400 });
   assert.throws(() => normalizeResponsesRequest({ model: 'gemini-flash', input: 'Synthetic' }), { code: 'UNSUPPORTED_MODEL', status: 400 });
-  assert.equal(normalizeChatRequest({ ...input, native_search: true }).model, HELIUM);
+  assert.equal(normalizeChatRequest({ ...input, native_search: true }).model, 'gemini-auto');
   assert.equal(normalizeChatRequest({ ...input, native_search: true, reasoning_effort: 'none' }).thinking_level, 0);
   assert.equal(normalizeChatRequest({ ...input, native_search: true, reasoning_effort: 'low' }).thinking_level, 1);
   assert.equal(normalizeResponsesRequest({ model: HELIUM, input: 'Synthetic', native_search: true, reasoning: { effort: 'low' } }).body.thinking_level, 1);
-  assert.equal(normalizeResponsesRequest({ model: 'gemini-argon', input: 'Synthetic', native_search: true }).body.model, 'gemini-neon');
+  assert.equal(normalizeResponsesRequest({ model: 'gemini-argon', input: 'Synthetic', native_search: true }).body.model, 'gemini-auto');
   assert.throws(() => normalizeChatRequest({ ...input, native_search: true, thinking_level: 3 }), { code: 'NATIVE_DEEP_THINK_UNSUPPORTED', status: 422 });
   assert.throws(() => normalizeChatRequest({ ...input, native_search: true, thinking_level: 4 }), { code: 'UNSUPPORTED_NATIVE_SEARCH_MODE', status: 400 });
   assert.throws(() => normalizeResponsesRequest({ model: HELIUM, input: 'Synthetic', native_search: true, thinking_level: 4 }), { code: 'UNSUPPORTED_NATIVE_SEARCH_MODE', status: 400 });
   assert.throws(() => normalizeChatRequest({ ...input, model: 'gemini-flash-lite', native_search: true }), { code: 'UNSUPPORTED_NATIVE_SEARCH_MODE', status: 400 });
   assert.throws(() => normalizeResponsesRequest({ model: 'gemini-carbon', input: 'Synthetic', native_search: true }), { code: 'UNSUPPORTED_NATIVE_SEARCH_MODE', status: 400 });
-  assert.throws(() => normalizeResponsesRequest({ model: 'gemini-auto', input: 'Synthetic', native_search: true }, { allowAutoModel: true }), { code: 'UNSUPPORTED_NATIVE_SEARCH_MODE', status: 400 });
+  assert.equal(normalizeResponsesRequest({ model: 'gemini-auto', input: 'Synthetic', native_search: true }).body.model, 'gemini-auto');
+  assert.throws(() => normalizeResponsesRequest({ model: 'gemini-auto', input: 'Synthetic', native_search: false }), { code: 'UNSUPPORTED_MODEL', status: 400 });
   for (const thinking of [0, 1, 2, 3, 4]) {
     const initial = buildConsumerToolInitial({ userText: 'Synthetic', modeCategory: 1, thinkingLevel: thinking });
     const request = only(only(only(initial, 1000).payload, 1001).payload, 1).payload;
@@ -51,7 +68,7 @@ test('Neon=3/Carbon=8/Helium=1/Lite=6 with temporary gemini-argon alias; retired
     assert.deepEqual([...only(request, 15).payload], [1]); // no native tool activation
   }
   const f = await setup(t);
-  for (const model of ['gemini-flash', 'models/gemini-flash', 'gemini-hydrogen', 'models/gemini-hydrogen']) {
+  for (const model of ['gemini-flash', 'models/gemini-flash']) {
     for (const [path, body] of [
       ['/v1/chat/completions', { model, messages: input.messages }],
       ['/v1/chat/completions', { model, stream: true, messages: input.messages }],
@@ -73,12 +90,13 @@ test('all four Helium HTTP formats forward FAST and preserve requested/resolved 
   assert.equal(models.data.some(m => m.id === 'gemini-flash'), false);
   assert.equal(models.data.find(m => m.id === 'gemini-neon').context_window, 256000); // advisory client budget
   assert.equal(models.data.find(m => m.id === HELIUM).context_window, 256000); // advisory client budget
+  assert.equal(models.data.find(m => m.id === HELIUM_LOW).context_window, 128000); // lower free-tier safety budget
   assert.equal(models.data.find(m => m.id === 'gemini-carbon').context_window, 256000); // advisory client budget, same as Neon
-  assert.ok(models.data.filter(m => !['gemini-neon', 'gemini-carbon', HELIUM].includes(m.id)).every(m => !Object.hasOwn(m, 'context_window')));
+  assert.ok(models.data.filter(m => !['gemini-neon', 'gemini-carbon', HELIUM, HELIUM_LOW].includes(m.id)).every(m => !Object.hasOwn(m, 'context_window')));
   const before = (await (await f.admin('accounts')).json()).accounts[0];
   assert.equal(before.modelStates[HELIUM].state, 'unverified'); assert.equal(f.seen.length, 0);
   for (const api of ['chat', 'responses']) for (const stream of [false, true]) {
-    const body = api === 'chat' ? { ...input, stream, reasoning_effort: 'medium' } : { model: HELIUM, input: 'Synthetic Helium', stream, reasoning: { effort: 'medium' } };
+    const body = api === 'chat' ? { ...input, stream, reasoning_effort: 'medium' } : { model: HELIUM, input: 'Synthetic Hydrogen', stream, reasoning: { effort: 'medium' } };
     const response = await f.api(api === 'chat' ? '/v1/chat/completions' : '/v1/responses', { method: 'POST', body });
     assert.equal(response.status, 200);
     // SSE headers are committed with the first incremental output, before final
@@ -143,10 +161,10 @@ test('Helium refuses other resolved modes and legacy/missing field-30 attributio
     }
   }
   assert.equal((await (await f.admin('accounts')).json()).accounts[0].modelStates[HELIUM].state, 'unverified');
-  assert.equal(verifiedState(HELIUM, { model: HELIUM, resolvedModeCategory: 6, attribution: 'Used 4 Helium High model' }), null);
+  assert.equal(verifiedState(HELIUM, { model: HELIUM, resolvedModeCategory: 6, attribution: 'Used 4 Hydrogen High model' }), null);
   assert.equal(verifiedState(HELIUM, { model: HELIUM, resolvedModeCategory: 1 }), null);
   assert.equal(verifiedState(HELIUM, { model: HELIUM, resolvedModeCategory: 1, attribution: 'Used 3.5 Flash model' }), null);
-  assert.equal(verifiedState(HELIUM, { model: HELIUM, resolvedModeCategory: 1, attribution: 'Used 4 Helium High model' }).mode, 1);
+  assert.equal(verifiedState(HELIUM, { model: HELIUM, resolvedModeCategory: 1, attribution: 'Used 4 Hydrogen High model' }).mode, 1);
   assert.equal(modelStates({ providerStates: { [HELIUM]: { state: 'verified', checkedAt: Date.now(), mode: 1 } } })[HELIUM].state, 'unverified');
   assert.equal(modelStates({ providerStates: { [HELIUM]: { state: 'verified', checkedAt: Date.now(), mode: 1, attributionVerified: true } } })[HELIUM].state, 'verified');
 });

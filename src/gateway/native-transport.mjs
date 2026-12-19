@@ -19,7 +19,7 @@ import {
   NATIVE_PERSISTENT_CLIENT_VERSION,
 } from "../../native-wire/robin-current.mjs";
 import { fault } from "./oauth-client-defaults.mjs";
-import { PROMPT_MAX_BYTES } from "../openai-contract.mjs";
+import { PROMPT_MAX_BYTES, temporaryChatForMode } from "../openai-contract.mjs";
 import { NATIVE_RESPONSE_LIMITS as RESPONSE_LIMITS } from './native-response-limits.mjs';
 import { observeNative } from './native-diagnostic.mjs';
 import { connectHttp2, resolveOutboundUserAgent } from './outbound-proxy.mjs';
@@ -106,7 +106,7 @@ export function openDirectTurn(
     modeCategory = 3,
     thinkingLevel = 2,
     smartModelSelection = false,
-    temporaryChat = true,
+    temporaryChat,
     clientVersion,
     continuation,
     timeoutMs = 180000,
@@ -147,13 +147,14 @@ export function openDirectTurn(
   const text = messages[0].content;
   if (Buffer.byteLength(text, "utf8") > PROMPT_MAX_BYTES) throw fault("PROMPT_TOO_LARGE", 413);
   const textBytes = Buffer.from(text, "utf8");
+  const effectiveTemporaryChat = temporaryChat ?? temporaryChatForMode(modeCategory);
   const initial = buildConsumerToolInitial({
     userText: text,
     images,
     modeCategory,
     thinkingLevel,
     smartModelSelection,
-    temporaryChat,
+    temporaryChat: effectiveTemporaryChat,
     continuation,
     allowNativeTools,
     nativeToolMode,
@@ -202,7 +203,7 @@ export function openDirectTurn(
     received = 0,
     queued = 0;
   const items = [],
-    reader = new GrpcMessageReader({ maxBytes: RESPONSE_LIMITS.frameBytes });
+    reader = new GrpcMessageReader({ maxBytes: RESPONSE_LIMITS.frameBytes, maxDecodedBytes: RESPONSE_LIMITS.queuedBytes });
   let itemHead = 0;
   const detachSocketListeners = () => {
     const current = socket;

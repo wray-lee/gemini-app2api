@@ -1,8 +1,13 @@
 import { startLoopbackLogin as defaultStartLoopbackLogin, refreshNativeCredential as defaultRefreshNativeCredential } from '../../native-wire/oauth-loopback.mjs';
 import { acceptGoogleMainTerms as defaultAcceptGoogleMainTerms } from '../../src/gateway/terms.mjs';
-import { fetchGoogleSubscription as defaultFetchGoogleSubscription } from '../../src/gateway/subscription-transport.mjs';
+import { fetchGoogleHistory as defaultFetchGoogleHistory, fetchGoogleSubscription as defaultFetchGoogleSubscription } from '../../src/gateway/subscription-transport.mjs';
 import { decodeSubscription as defaultDecodeSubscription } from '../../src/gateway/subscription.mjs';
+import { FREE_TIER_MODELS } from '../../src/openai-contract.mjs';
 import { DEFAULT_OAUTH_PROFILE } from '../../src/gateway/oauth-client-defaults.mjs';
+
+// Warning shown on login only when the signed-in account explicitly has Gemini History OFF.
+export const GEMINI_HISTORY_OFF_WARNING =
+  'Warning: Gemini Apps Activity (History) is OFF on this account. Google forces Auto model selection when History is off, so explicit models (gemini-neon, gemini-helium, gemini-carbon) will fail until turned on at https://myactivity.google.com/product/gemini.';
 
 const FLEXIBLE_API_SCOPE = 'https://www.googleapis.com/auth/flexible-api';
 const FALLBACK_REFRESH_SCOPES = [
@@ -50,6 +55,7 @@ export function createGeminiOAuthAuth({
   acceptGoogleMainTerms = defaultAcceptGoogleMainTerms,
   fetchGoogleSubscription,
   fetchGoogleUsageInfo,
+  fetchGoogleHistory = defaultFetchGoogleHistory,
   decodeSubscription = defaultDecodeSubscription,
   defaultProfile = DEFAULT_OAUTH_PROFILE,
   env = process.env,
@@ -172,9 +178,18 @@ export function createGeminiOAuthAuth({
         type: 'progress',
         message:
           subscriptionTier === 'free'
-            ? 'Detected Gemini Free account (gemini-auto enabled).'
+            ? `Detected Gemini Free account (${FREE_TIER_MODELS.join(' and ')} enabled).`
             : `Detected Gemini subscription tier: ${subscriptionTier}.`,
       });
+    }
+
+    try {
+      const historyEnabled = await fetchGoogleHistory(scoped.accessToken, { signal: outerSignal, timeoutMs: 3000 });
+      if (historyEnabled === false) {
+        interaction?.notify?.({ type: 'progress', message: GEMINI_HISTORY_OFF_WARNING });
+      }
+    } catch (error) {
+      if (outerSignal?.aborted) throw error;
     }
 
     return {

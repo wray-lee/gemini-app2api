@@ -30,6 +30,17 @@ export function resolveOptInBoolean(explicitConfig, envValue) {
   return parseOptInBooleanEnv(envValue);
 }
 
+export function parseOptOutBooleanEnv(value) {
+  if (typeof value !== "string") return true;
+  const raw = value.trim().toLowerCase();
+  return raw !== "0" && raw !== "false";
+}
+
+export function resolveOptOutBoolean(explicitConfig, envValue) {
+  if (typeof explicitConfig === "boolean") return explicitConfig;
+  return parseOptOutBooleanEnv(envValue);
+}
+
 /**
  * Request-scoped coordinator around ContinuationCache shared by Gateway and
  * standalone plugins. Owns plan evaluation, lease acquisition/release,

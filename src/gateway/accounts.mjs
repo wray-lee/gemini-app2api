@@ -1,7 +1,9 @@
 import { acceptGoogleMainTerms, termsFailureCode, safeTerms, safeTermsEvidence } from "./terms.mjs";
 import { fetchGoogleUsageInfo } from "./quota-transport.mjs";
 import { decodeUsageInfo, safeQuota, quotaFailureCode, mergeQuotaObservation } from "./quota.mjs";
-import { fetchGoogleSubscription } from "./subscription-transport.mjs";
+import {
+  fetchGoogleHistory, updateGoogleHistory, fetchGoogleMemory, updateGoogleMemory, fetchGoogleSubscription,
+} from "./subscription-transport.mjs";
 import { decodeSubscription, safeSubscription, subscriptionFailureCode } from "./subscription.mjs";
 import crypto from "node:crypto";
 import {
@@ -11,6 +13,7 @@ import {
 import { fault } from "./state.mjs";
 import { ensureConnectAttemptTimeout } from "./native-transport.mjs";
 import { identifyGoogleAccount, validateIdentity } from "./oauth-identity.mjs";
+import { providerStateKey } from "../openai-contract.mjs";
 import { safeAccountError } from "./native-evidence.mjs";
 import {
   ACCOUNT_MODELS,
@@ -23,6 +26,8 @@ export class Accounts {
   #termsEntries = new Map();
   #quotaEntries = new Map();
   #subscriptionEntries = new Map();
+  #historyChecks = new WeakMap();
+  #memoryChecks = new WeakMap();
   constructor(
     store,
     {
@@ -34,6 +39,10 @@ export class Accounts {
       onChange = () => {},
       quotaFetch = fetchGoogleUsageInfo,
       subscriptionFetch = fetchGoogleSubscription,
+      historyFetch = fetchGoogleHistory,
+      historyUpdate = updateGoogleHistory,
+      memoryFetch = fetchGoogleMemory,
+      memoryUpdate = updateGoogleMemory,
       termsAccept = acceptGoogleMainTerms,
       termsTimeoutMs = 35000,
       refreshRetryDelayMs = 150,
@@ -50,6 +59,10 @@ export class Accounts {
     this.onChange = onChange;
     this.quotaFetch = quotaFetch;
     this.subscriptionFetch = subscriptionFetch;
+    this.historyFetch = historyFetch;
+    this.historyUpdate = historyUpdate;
+    this.memoryFetch = memoryFetch;
+    this.memoryUpdate = memoryUpdate;
     this.subscriptionPending = new Map();
     this.subscriptionAttempts = new Map();
     this.subscriptionControllers = new Map();
@@ -194,20 +207,25 @@ export class Accounts {
         providerStates: account.providerStates,
       };
     account.lastError = error;
+    // Persist under the shared wire-identity key so gemini-helium and gemini-helium-low can never
+    // hold contradictory evidence for the same mode-1 Helium request.
+    const stateKey = providerStateKey(error.model);
+    // modelState() still reads a legacy `gemini-hydrogen` snapshot as the canonical Helium record;
+    // a downgrade must tombstone the canonical key whenever either record claims verification,
+    // otherwise the legacy verification revives once lastError is overwritten.
+    const verifiedUnderSharedIdentity =
+      account.providerStates?.[stateKey]?.state === "verified" ||
+      (stateKey === "gemini-helium" && account.providerStates?.["gemini-hydrogen"]?.state === "verified");
     const rejection = rejectedState(error);
     if (rejection && error.model)
       account.providerStates = {
         ...account.providerStates,
-        [error.model]: rejection,
+        [stateKey]: rejection,
       };
-    else if (
-      error.code === "MODEL_DOWNGRADE_REJECTED" &&
-      error.model &&
-      account.providerStates?.[error.model]?.state === "verified"
-    )
+    else if (error.code === "MODEL_DOWNGRADE_REJECTED" && error.model && verifiedUnderSharedIdentity)
       account.providerStates = {
         ...account.providerStates,
-        [error.model]: { state: "unverified" },
+        [stateKey]: { state: "unverified" },
       };
     try {
       this.store.save();
@@ -222,7 +240,7 @@ export class Accounts {
     const state = verifiedState(model, result);
     if (!state) return false;
     const account = this.record(id), previous = { providerStates: account.providerStates, quota: account.quota };
-    account.providerStates = { ...account.providerStates, [model]: state };
+    account.providerStates = { ...account.providerStates, [providerStateKey(model)]: state };
     const observation = result?.quotaObservation;
     if (observation && observation.source === "official" && observation.status === "ok") {
       const clean = safeQuota({ ...observation, observedModel: model });
@@ -671,6 +689,133 @@ export class Accounts {
     this.quotaPending.set(id, task);
     this.#trackBackground(task);
     return this.#awaitSingleFlight(entry, signal, 'QUOTA_CANCELLED');
+  }
+  // Read-only diagnostic check for bard_activity_enabled (no chat contents, no writes).
+  async checkHistory(id, { signal } = {}) {
+    const account = this.record(id);
+    if (!account.enabled) throw fault('ACCOUNT_DISABLED', 409);
+    if (!account.refreshToken || account.status === 'auth_error') throw fault('ACCOUNT_LOGIN_REQUIRED', 401);
+    const deadline = AbortSignal.timeout(15000);
+    const stop = AbortSignal.any([this.shutdownController.signal, deadline, ...(signal ? [signal] : [])]);
+    const cancelled = () => deadline.aborted ? fault('HISTORY_CHECK_TIMEOUT', 504) : fault('HISTORY_CHECK_CANCELLED', 499);
+    const valid = () => !stop.aborted && account.enabled && this.store.data.accounts.includes(account);
+    if (!valid()) throw cancelled();
+    const previous = this.#historyChecks.get(account);
+    if (previous?.busy) throw fault('PREFERENCE_BUSY', 409);
+    const now = this.now();
+    if (now - (previous?.last ?? -Infinity) < 30000) throw fault('HISTORY_CHECK_THROTTLED', 429);
+    const check = { busy: true, last: now };
+    this.#historyChecks.set(account, check);
+    const bounded = task => this.#raceShutdown(this.#trackBackground(task), cancelled, stop);
+    try {
+      const token = await this.#raceShutdown(this.getValidAccessToken(id), cancelled, stop);
+      if (!valid()) throw cancelled();
+      const enabled = await bounded(this.historyFetch(token, { signal: stop }));
+      if (!valid()) throw cancelled();
+      return { enabled: typeof enabled === 'boolean' ? enabled : null, checkedAt: new Date(this.now()).toISOString() };
+    } catch (error) {
+      if (!valid()) throw cancelled();
+      if (error?.status === 504) throw fault('HISTORY_CHECK_TIMEOUT', 504);
+      throw fault('HISTORY_CHECK_FAILED', error?.status === 429 ? 429 : 502);
+    } finally {
+      check.busy = false;
+    }
+  }
+  // Read-only check for enable_personal_context_gemini (field 78, Gemini App Memory switch).
+  async checkMemory(id, { signal } = {}) {
+    const account = this.record(id);
+    if (!account.enabled) throw fault('ACCOUNT_DISABLED', 409);
+    if (!account.refreshToken || account.status === 'auth_error') throw fault('ACCOUNT_LOGIN_REQUIRED', 401);
+    const deadline = AbortSignal.timeout(15000);
+    const stop = AbortSignal.any([this.shutdownController.signal, deadline, ...(signal ? [signal] : [])]);
+    const cancelled = () => deadline.aborted ? fault('MEMORY_CHECK_TIMEOUT', 504) : fault('MEMORY_CHECK_CANCELLED', 499);
+    const valid = () => !stop.aborted && account.enabled && this.store.data.accounts.includes(account);
+    if (!valid()) throw cancelled();
+    const previous = this.#memoryChecks.get(account);
+    if (previous?.busy) throw fault('PREFERENCE_BUSY', 409);
+    const now = this.now();
+    if (now - (previous?.last ?? -Infinity) < 30000) throw fault('MEMORY_CHECK_THROTTLED', 429);
+    const check = { busy: true, last: now };
+    this.#memoryChecks.set(account, check);
+    const bounded = task => this.#raceShutdown(this.#trackBackground(task), cancelled, stop);
+    try {
+      const token = await this.#raceShutdown(this.getValidAccessToken(id), cancelled, stop);
+      if (!valid()) throw cancelled();
+      const enabled = await bounded(this.memoryFetch(token, { signal: stop }));
+      if (!valid()) throw cancelled();
+      return { enabled: typeof enabled === 'boolean' ? enabled : null, checkedAt: new Date(this.now()).toISOString() };
+    } catch (error) {
+      if (!valid()) throw cancelled();
+      if (error?.status === 504) throw fault('MEMORY_CHECK_TIMEOUT', 504);
+      throw fault('MEMORY_CHECK_FAILED', error?.status === 429 ? 429 : 502);
+    } finally {
+      check.busy = false;
+    }
+  }
+  // Explicit confirmed write + read-back verification for bard_activity_enabled (field 5)
+  // and enable_personal_context_gemini (field 78).
+  updateHistory(id, options = {}) {
+    return this.#updatePreference(id, {
+      code: 'HISTORY',
+      confirmError: 'HISTORY_CONFIRMATION_REQUIRED',
+      checks: this.#historyChecks,
+      fetchFn: this.historyFetch,
+      updateFn: this.historyUpdate,
+      ...options,
+    });
+  }
+  updateMemory(id, options = {}) {
+    return this.#updatePreference(id, {
+      code: 'MEMORY',
+      confirmError: 'MEMORY_CONFIRMATION_REQUIRED',
+      checks: this.#memoryChecks,
+      fetchFn: this.memoryFetch,
+      updateFn: this.memoryUpdate,
+      ...options,
+    });
+  }
+  async #updatePreference(id, { code, confirmError, checks, fetchFn, updateFn, enabled, confirmed, signal, onDispatch } = {}) {
+    if (typeof enabled !== 'boolean') throw fault(`INVALID_${code}_SETTING`, 400);
+    if (confirmed !== true) throw fault(confirmError, 400);
+    const account = this.record(id);
+    if (!account.enabled) throw fault('ACCOUNT_DISABLED', 409);
+    if (!account.refreshToken || account.status === 'auth_error') throw fault('ACCOUNT_LOGIN_REQUIRED', 401);
+    const deadline = AbortSignal.timeout(30000);
+    const stop = AbortSignal.any([this.shutdownController.signal, deadline, ...(signal ? [signal] : [])]);
+    const cancelled = () => deadline.aborted ? fault(`${code}_UPDATE_TIMEOUT`, 504) : fault(`${code}_UPDATE_CANCELLED`, 499);
+    const valid = () => !stop.aborted && account.enabled && this.store.data.accounts.includes(account);
+    if (!valid()) throw cancelled();
+    const previous = checks.get(account);
+    if (previous?.busy) throw fault('PREFERENCE_BUSY', 409);
+    const check = { busy: true, last: previous?.last ?? -Infinity };
+    checks.set(account, check);
+    const bounded = task => this.#raceShutdown(this.#trackBackground(task), cancelled, stop);
+    let dispatched = false;
+    try {
+      const token = await this.#raceShutdown(this.getValidAccessToken(id), cancelled, stop);
+      if (!valid()) throw cancelled();
+      onDispatch?.();
+      dispatched = true;
+      await bounded(updateFn(token, enabled, { signal: stop }));
+      if (!valid()) throw cancelled();
+      const verified = await bounded(fetchFn(token, { signal: stop }));
+      if (!valid()) throw cancelled();
+      if (verified !== enabled) throw fault(`${code}_UPDATE_UNCONFIRMED`, 502);
+      const checkedAt = new Date(this.now()).toISOString();
+      check.last = this.now();
+      return { enabled: verified, checkedAt, verified: true };
+    } catch (error) {
+      if (dispatched) {
+        if (error?.code === `${code}_UPDATE_UNCONFIRMED`) throw error;
+        if (error?.status === 429) throw fault(`${code}_UPDATE_FAILED`, 429);
+        throw fault(`${code}_UPDATE_UNCONFIRMED`, 502);
+      }
+      if (!valid()) throw cancelled();
+      if (error?.status === 504) throw fault(`${code}_UPDATE_TIMEOUT`, 504);
+      throw fault(`${code}_UPDATE_FAILED`, error?.status === 429 ? 429 : 502);
+    } finally {
+      check.busy = false;
+    }
   }
   async refreshSubscription(id, { signal } = {}) {
     if (this.closed || this.subscriptionClosed || signal?.aborted) throw fault("SUBSCRIPTION_CANCELLED", 499);

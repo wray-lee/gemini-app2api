@@ -47,6 +47,7 @@ Use `gemini-app` (installed via `npm i -g gemini-app-cli` or run with `npx -y ge
   gemini-app video -r frame.png -a 16:9 -o animated.mp4 "Gentle camera push-in with drifting mist"
   gemini-app video -a 9:16 -o vertical.mp4 --thumbnail thumb.jpg "Neon rain falling on a cyberpunk alley"
   ```
+- **Check the Gemini History setting** (read-only, only when requested): `gemini-app history status --json`. Reads only the account's `bard_activity_enabled` flag (not past conversations). When History is `OFF`, Google forces Auto and explicit models fail. The CLI never modifies Google account settings.
 - **Check models, auth status, or remaining quota**:
   ```bash
   gemini-app models --json

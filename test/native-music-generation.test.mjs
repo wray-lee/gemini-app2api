@@ -8,8 +8,8 @@ import { lengthDelimited as m, varintField as v, parse } from '../native-wire/pr
 import {
   buildRequestMetadata,
   buildClientGenerate,
-  decodeGeneratedMusicDetailed,
 } from '../native-wire/robin-current.mjs';
+import { decodeGeneratedMusicDetailed } from '../native-wire/robin-assets.mjs';
 import { buildConsumerToolInitial } from '../native-wire/consumer-tool-codec.mjs';
 import { normalizeGeminiGenerateMusicArgs } from '../src/gateway/mcp-core.mjs';
 import {
@@ -71,7 +71,7 @@ function makeMusicResponseFrame({
   mp3Filename = 'cruising_into_july.mp3',
   mp4Filename = 'cruising_into_july.mp4',
   text = 'Track ready!\n\nhttp://googleusercontent.com/generated_music_content/0',
-  includeBlock = true,
+  includeBlock = true, toolReport = Buffer.alloc(0),
 } = {}) {
   const options = [];
   if (mp4Url) {
@@ -110,7 +110,7 @@ function makeMusicResponseFrame({
     m(5, Buffer.concat(treeNodes)),
   ]);
   const clientResp = Buffer.concat([
-    m(1, modelResp),
+    m(1, modelResp), toolReport,
     v(9, 1),
     s(30, attribution),
     v(41, 1),
@@ -260,6 +260,24 @@ test('native wire codec encodes Lyria music generation capabilities, feature mod
   const wrongWireDecoded = decodeGeneratedMusicDetailed(parse(wrongWireResp));
   assert.equal(wrongWireDecoded.malformed, true);
   assert.equal(wrongWireDecoded.hasGeneratedTrackEvidence, false);
+});
+
+test('Lyria uses temporary Auto, and foreign reports prevent asset delivery and retries', async () => {
+  const req = normalizeMusicGenerationRequest({ prompt:'test' });
+  let downloads = 0;
+  const run = id => runNativeMusicGeneration('test',req,{
+    openTurn: (_,opts) => {
+      assert.equal(opts.temporaryChat,true);assert.equal(opts.smartModelSelection,true);
+      assert.equal(opts.modeCategory,null);assert.equal(opts.thinkingLevel,null);
+      return {cancel(){},events:(async function*(){
+        yield {type:'frame',bytes:makeMusicResponseFrame({toolReport:m(8,m(2,s(1,id)))})};
+        yield {type:'end',httpStatus:200,grpcStatus:0};
+      })()};
+    },
+    downloadMusic:async()=>{downloads++;return {data:makeValidMp3Bytes(),format:'mp3',mimeType:'audio/mpeg'};},
+  });
+  await run('music_gen');await assert.rejects(run('gmail'),{code:'UNSUPPORTED_NATIVE_TOOL_REPORT',generationCommitted:true});
+  assert.equal(downloads,1);
 });
 
 test('music request normalization, origin allowlist, and container validation fail closed', async () => {

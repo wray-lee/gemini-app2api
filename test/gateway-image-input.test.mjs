@@ -173,7 +173,7 @@ function inspectWire(frames, expected, mode = 3) {
   assert.equal(frames.length, 3);
   const initial = field(frames[0], 1000), template = field(field(initial, 1001), 1), query = field(template, 1);
   assert.equal(scalar(field(template, 47)), mode); assert.equal(scalar(field(template, 48)), 2);
-  assert.equal(scalar(field(template, 15)), 1); assert.equal(scalar(field(template, 31)), 1);
+  assert.equal(scalar(field(template, 15)), 1); assert.equal(field(template, 31), undefined, 'explicit modes must omit temporaryChat (upstream forces Auto when field 31 is set)');
   assert.equal(scalar(field(template, 55)), 0); assert.equal(scalar(field(template, 56)), 0);
   const attachments = parse(query).filter(x => x.number === 3);
   assert.equal(attachments.length, expected.length);

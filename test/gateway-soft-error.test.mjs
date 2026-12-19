@@ -8,7 +8,7 @@ import { lengthDelimited as m, varintField as v } from '../native-wire/protobuf.
 import { fixture, tools, responseTools, toolBlock } from './gateway-fixture.mjs';
 const phrase = 'I seem to be encountering an error. Can I try something else for you?';
 const secondPhrase = "I'm having a hard time fulfilling your request. Can I help you with something else instead?";
-const heliumPhrase = 'I encountered an error doing what you asked. Could you try again?';
+const hydrogenPhrase = 'I encountered an error doing what you asked. Could you try again?';
 const request = { model: 'gemini-argon', messages: [{ role: 'user', content: 'Continue the actual task using the permitted tools.' }], tools };
 const frame = (text, { complete = true, mode = 3, extra = [], completeness } = {}) => m(1003, m(1, Buffer.concat([
   m(1, Buffer.concat([m(1, Buffer.from('synthetic-private-response-id')), m(2, m(1, Buffer.from(text))), ...(completeness === undefined ? [] : [v(19, completeness)])])),
@@ -22,23 +22,23 @@ const evidence = extra => ({ phase: 'validate', upstreamHttpStatus: 200, grpcSta
   nativeRefusalPresent: false, nativeStructuredOutputPresent: false, outputFailureReason: 'generic_error_offer', outputFailureSource: 'exact_text_signature', outputToolCalls: 0, ...extra });
 
 test('only the observed complete whole-answer failure signature is matched', () => {
-  for (const matched of [phrase, secondPhrase, heliumPhrase]) assert.equal(softErrorReason(matched, request), 'generic_error_offer');
+  for (const matched of [phrase, secondPhrase, hydrogenPhrase]) assert.equal(softErrorReason(matched, request), 'generic_error_offer');
   assert.equal(softErrorReason(' \n'+phrase.replace('. Can', '.\n\tCan')+'\n', request), 'generic_error_offer');
-  assert.equal(softErrorReason(' \n'+heliumPhrase.replace('. Could', '.\n\tCould')+'\n ', request), 'generic_error_offer');
+  assert.equal(softErrorReason(' \n'+hydrogenPhrase.replace('. Could', '.\n\tCould')+'\n ', request), 'generic_error_offer');
   for (const text of [
     'An error occurred in line 3; here is the fix.', 'The server said: '+phrase, '"'+phrase+'"', '```text\n'+phrase+'\n```',
     'Something went wrong.', 'I cannot help with that request.',
     'I encountered an error doing what you asked.', 'Could you try again?',
     'I encountered an error doing what you asked. Can you try again?',
-    'The model replied: '+heliumPhrase, '"'+heliumPhrase+'"', '```text\n'+heliumPhrase+'\n```',
-    ' '.repeat(1000)+heliumPhrase,
+    'The model replied: '+hydrogenPhrase, '"'+hydrogenPhrase+'"', '```text\n'+hydrogenPhrase+'\n```',
+    ' '.repeat(1000)+hydrogenPhrase,
   ]) assert.equal(softErrorReason(text, request), null, text);
   assert.equal(softErrorReason(phrase, request, 1), null);
-  assert.equal(softErrorReason(heliumPhrase, request, 1), null);
+  assert.equal(softErrorReason(hydrogenPhrase, request, 1), null);
 });
 
 test('literal user/system instructions and a latest caller result are conservatively exempt', async () => {
-  for (const targetPhrase of [phrase, heliumPhrase]) {
+  for (const targetPhrase of [phrase, hydrogenPhrase]) {
     const variants = [
       { ...request, messages: [{ role: 'user', content: 'Return exactly this text: '+targetPhrase }] },
       { ...request, messages: [{ role: 'system', content: 'The literal requested output is '+targetPhrase }, ...request.messages] },
@@ -71,7 +71,7 @@ test('completed requested-model soft error is rejected without emitting any answ
 });
 
 test('a valid caller tool plus text is not mistaken for a tool-free soft error', async () => {
-  for (const targetPhrase of [phrase, heliumPhrase]) {
+  for (const targetPhrase of [phrase, hydrogenPhrase]) {
     const result = await provider(targetPhrase+'\n'+toolBlock).runTurn('synthetic', request);
     assert.equal(result.calls.length, 1); assert.equal(result.calls[0].function.name, 'fixture_lookup');
     assert.ok(result.content.includes(targetPhrase.slice(0, 12)));
@@ -170,11 +170,11 @@ test('successful native verification retains bounded diagnostics without treatin
 
 test('gemini-helium recovers from the observed try-again soft-error across JSON and SSE without leaking boilerplate', async () => {
   for (const route of ['chat/completions', 'responses']) for (const stream of [false, true]) {
-    const f = await fixture({ turns: [heliumPhrase, toolBlock], allowFailover: false, allowAutomaticRecovery: true });
+    const f = await fixture({ turns: [hydrogenPhrase, toolBlock], allowFailover: false, allowAutomaticRecovery: true });
     try {
       const body = route === 'responses' ? { model: 'gemini-helium', input: request.messages[0].content, tools: responseTools, stream }
         : { ...request, model: 'gemini-helium', stream };
-      const r = await f.api('/v1/'+route, { method: 'POST', body, headers: { 'X-Session-ID': 'soft-error-helium' } });
+      const r = await f.api('/v1/'+route, { method: 'POST', body, headers: { 'X-Session-ID': 'soft-error-hydrogen' } });
       assert.equal(r.status, 200);
       if (!stream) {
         assert.equal(r.headers.get('x-gemini-provider-attempts'), '2');
@@ -196,7 +196,7 @@ test('gemini-helium recovers from the observed try-again soft-error across JSON 
 });
 
 test('committed SSE output is never replayed or spliced with a second answer on soft-error or mid-stream interruption', async () => {
-  const paddedSoftError = '\u3000'.repeat(700) + heliumPhrase;
+  const paddedSoftError = '\u3000'.repeat(700) + hydrogenPhrase;
   for (const route of ['chat/completions', 'responses']) {
     const f = await fixture({ turns: [paddedSoftError, 'SECOND_TURN_MUST_NOT_SPLICE'], allowFailover: true, allowAutomaticRecovery: true });
     try {
@@ -224,7 +224,7 @@ test('committed SSE output is never replayed or spliced with a second answer on 
         if (opened > 1) {
           return {
             events: (async function* () {
-              yield { type: 'frame', bytes: m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from('SECOND_TURN_MUST_NOT_SPLICE')))), v(9, 1), m(30, Buffer.from('Used 4 Helium High model')), v(41, 1), v(42, 2)]))) };
+              yield { type: 'frame', bytes: m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from('SECOND_TURN_MUST_NOT_SPLICE')))), v(9, 1), m(30, Buffer.from('Used 4 Hydrogen High model')), v(41, 1), v(42, 2)]))) };
               yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
             })(),
             cancel() {},
@@ -232,7 +232,7 @@ test('committed SSE output is never replayed or spliced with a second answer on 
         }
         return {
           events: (async function* () {
-            yield { type: 'frame', bytes: m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from('Delivered prefix. '.repeat(130))))), v(9, 0), v(11, 0), m(30, Buffer.from('Used 4 Helium High model')), v(31, 0), v(41, 1), v(42, 2)]))) };
+            yield { type: 'frame', bytes: m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from('Delivered prefix. '.repeat(130))))), v(9, 0), v(11, 0), m(30, Buffer.from('Used 4 Hydrogen High model')), v(31, 0), v(41, 1), v(42, 2)]))) };
             throw Object.assign(Error('Synthetic reset'), { code: 'NATIVE_STREAM_RESET' });
           })(),
           cancel() {},

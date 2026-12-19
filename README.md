@@ -22,7 +22,7 @@ Use your eligible Google Gemini accounts in **Antigravity**, **Pi**, **OpenClaw*
 [![License: MIT](https://img.shields.io/badge/license-MIT-64748B)](LICENSE)
 [![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ShawTim)
 
-**English** · [繁體中文](README.zh.md) · [简体中文](README.zh-CN.md) · [Quick Start](#quick-start) · [Connect Client](#connect-your-client) · [Models & Quota](#quota-consumption) · [API Reference](docs/API_SUPPORT.md) · [Operations](docs/OPERATIONS.md)
+**English** · [繁體中文](README.zh.md) · [简体中文](README.zh-CN.md) · [Quick Start](#quick-start) · [Account privacy](#account-privacy) · [Connect Client](#connect-your-client) · [Models & Quota](#quota-consumption) · [API Reference](docs/API_SUPPORT.md) · [Operations](docs/OPERATIONS.md)
 
 </div>
 
@@ -33,6 +33,19 @@ Use your eligible Google Gemini accounts in **Antigravity**, **Pi**, **OpenClaw*
 
 <a id="quick-start"></a>
 ## Quick Start
+
+<a id="account-privacy"></a>
+### Before signing in: personal use & account privacy
+
+**Recommended for personal, self-hosted use on dedicated Google accounts.** Explicit models (**Neon (default), Carbon, Helium**) and opt-in **YouTube analysis** require **Gemini History ON** and run as regular (non-temporary) chats, so prompts, code, tool results, and attachments are saved in that Google account’s History and **visible to the Google account owner**. API keys do **not** isolate users sharing the same Google account, and neither `store: false` nor disabling the prefix cache changes Google’s retention. (**Auto, Search, Image, Music, and Video/GIF** stay temporary chat.)
+
+Check **every account** in your pool (including failover accounts):
+
+1. **Keep History ON & set auto-delete:** Explicit models fail if History is off. Keep it on (you can toggle History with explicit confirmation in Admin Panel or MCP App, or manage it + Google’s native **auto-delete** at [Google Gemini Activity](https://myactivity.google.com/product/gemini); no automatic/background changes; [Google retention notice](https://support.google.com/gemini/answer/13278892?hl=en)).
+2. **Turn off Memory & personal instructions:** Turn off **Memory** (1-click in Admin Panel / MCP App, or under **Settings → [Personal Intelligence](https://support.google.com/gemini/answer/16598625?hl=en)**) and disable personal **Instructions for Gemini** you don’t want on API calls.
+3. **Disconnect personal apps:** Remove Gmail, Drive, Calendar, and Photos under **Customize → Connectors** ([guide](https://support.google.com/gemini/answer/13695044?hl=en)); enable `native_youtube` only for trusted callers.
+
+Keep secrets out of prompts, keep Admin private, and disable `/mcp` if unused. Note: `native_search: true` always runs on `gemini-auto`. See [Security](SECURITY.md).
 
 ### Path A — Standalone Native Plugins & CLI (No Server Required)
 
@@ -106,7 +119,8 @@ See [Operations Guide](docs/OPERATIONS.md#docker--linux-loopback-publishing--lin
 | **Base URL** | `http://127.0.0.1:18989/v1` *(or `http://gateway:18989/v1` inside Compose / your HTTPS proxy URL)* |
 | **MCP Endpoint** | `http://127.0.0.1:18989/mcp` *(Streamable HTTP; toggleable in Admin **Settings**; stdio bridge via `bin/gemini-gateway mcp`)* |
 | **API Key** | Client key from **API keys** *(authenticates both `/v1/*` and `/mcp`)* |
-| **Models** | `gemini-neon` *(flagship Pro; `gemini-argon` aliases here)*, `gemini-carbon` *(Gemini 4 Carbon; eligible Google AI Pro / Ultra accounts)*, `gemini-helium` *(fast)*, `gemini-flash-lite` ([reference mapping](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)) |
+| **Models** | `gemini-neon` *(flagship Pro; `gemini-argon` aliases here)*, `gemini-carbon` *(Gemini 4 Carbon; eligible Google AI Pro / Ultra accounts)*, `gemini-helium` *(fast)*, `gemini-helium-low` *(fast, fixed low thinking — the Free-tier selectable explicit mode)*, `gemini-flash-lite` ([reference mapping](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)) |
+
 | **Endpoints** | `GET /v1/models` · `POST /v1/chat/completions` · `POST /v1/responses` · `POST /v1/images/generations` · `POST /v1/music/generations` · `POST /v1/videos/generations` · `POST /mcp` ([full contract](docs/API_SUPPORT.md)) |
 
 ```sh
@@ -164,10 +178,21 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
 |---|---|---:|---|
 | **`gemini-neon`** | Gemini 4 Neon flagship Pro reasoning & coding (`gemini-argon` aliases here) | `PRO` (`3`) | `256,000` |
 | **`gemini-carbon`** | Gemini 4 Carbon (Gemini app mode 8); available on eligible Google AI Pro and Ultra accounts (excluded on Free and Plus; actual access is account-dependent). The `256,000` value is the same advisory value as Neon (same app path) and has not been needle-tested for Carbon | `ULTRA` (`8`) | `256,000` |
-| **`gemini-helium`** | Gemini 4 Helium fast reasoning | `FAST` (`1`) | `256,000` |
-| **`gemini-flash-lite`** | High-throughput lightweight tasks | `6` | — |
+| **`gemini-helium`** | FAST (legacy ID: `gemini-hydrogen`) | `FAST` (`1`) | `256,000` |
+| **`gemini-helium-low`** | Same FAST request as Helium pinned to thinking level `1`; **no thinking control** (caller `thinking_level` / `reasoning_effort` / `reasoning.effort` is ignored, not rejected). Selectable on Free-tier accounts together with `gemini-auto`. Persists turns in the Google account's Gemini history and is prefix-cache eligible, exactly like `gemini-helium`. `native_search` / `native_youtube` are not available on it | `FAST` (`1`) | `128,000` |
+| **`gemini-flash-lite`** | Mode 6 compatibility ID; Google may return Auto | `6` | — |
 
-Helium performance and quota consumption have not been benchmarked by this fork.
+**Free-tier accounts** may select only `gemini-auto` and `gemini-helium-low` in every extension (default stays `gemini-auto`). Pi and OpenClaw restrict their selectable model list to those two IDs; OpenCode, MCP, and the CLI additionally resolve any other explicit model request on a confirmed Free account to `gemini-auto`. The gateway pool also never routes the published `gemini-helium` chat model (thinking level `2`) to a confirmed Free account, and returns `400 MODEL_REQUIRES_PAID_PLAN` when the pool has no paid account. Thinking effort is not selectable for either Free-tier ID: `gemini-auto` (smart selection) sends no thinking level, `gemini-helium-low` always sends `1`.
+
+Empirical `GetUsageInfo` observations on Gemini AI Pro accounts (`neon_pro_policy`; not official Google SLA figures):
+
+| Workload | `gemini-helium` | `gemini-neon` | Neon Multiple |
+|---|---|---|---:|
+| Massive code review + rewrite (`thinking=2`) | `~0.12%` weekly (`~76s`) | `~0.25%` weekly (`~198s`) | `~2.0×` |
+| Multi-tool agent `tool_call` step (`thinking=2`) | `~0.024%` weekly (`~8s`) | `~0.037%` weekly (`~14s`) | `~1.56×` |
+| Standard ~14 KB plan (`thinking=0`) | `~0.017%` weekly (`~28s`) | `~0.086%` weekly (`~36s`) | `~5.1×` |
+| Est. 5-hour single-account capacity | `~40` rewrites / `~210` tool steps | `~20` rewrites / `~135` tool steps | — |
+
 
 ---
 

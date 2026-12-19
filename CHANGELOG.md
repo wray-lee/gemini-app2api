@@ -2,6 +2,35 @@
 
 Release notes for Gemini App2API.
 
+## 1.18.0 — 2026-12-20
+
+### `gemini-helium` & `gemini-helium-low`, Upstream Explicit-Mode Fix, Confirmed Gemini History & Memory Controls, RAM Prefix Cache Admin Page, and Opt-In Version Checks (Fixes #54, #55, #56; includes #50, #51) (`pi-gemini-app@0.1.33`, `openclaw-gemini-app@0.1.29`, `opencode-gemini-app@0.1.25`, `mcp-gemini-app@0.1.24`, `gemini-app-cli@0.1.18`, `agy-gemini-app@0.2.6`)
+
+> **Important Upstream Behaviour Change (Gemini History Required for Explicit Models)**: Google upstream now forces Auto model selection (`mode 6`) whenever `temporaryChat` is set OR the Google account's **Gemini Apps Activity (History)** is turned off. Starting in `v1.18.0`, explicit models (`gemini-neon`, `gemini-helium`, `gemini-helium-low`, `gemini-carbon`) no longer send `temporaryChat` so upstream honors the requested model instead of returning `502 MODEL_DOWNGRADE_REJECTED` (`#54`, `#55`). Because turns on explicit models are saved in Gemini History, we recommend dedicated accounts / self-hosted setups and now expose confirmed in-app History ON/OFF controls plus a Google My Activity auto-delete link.
+
+- **`gemini-helium` Primary & `gemini-helium-low` Free-Tier FAST Model (#55, #56 — thanks `@hiolkl`, `@HashemShepard`)** (`src/openai-contract.mjs`, `src/native-provider.mjs`, `src/gateway/*`, `extensions/{pi,openclaw,opencode,mcp,cli}/*`):
+  - Promoted `gemini-helium` as the canonical FAST model ID (keeping `gemini-hydrogen` as a compatibility alias) with strict FAST/Helium attribution verification.
+  - Added **`gemini-helium-low`**: the same FAST (mode `1`) wire request pinned to thinking level `1` with advisory `128000` context budget and `reasoning: false` (caller `thinking_level` / `reasoning_effort` hints are ignored, not rejected; `native_search` / `native_youtube` stay disallowed).
+  - Kept published `gemini-helium` (`thinking_level: 2`, `256k`) off confirmed Free accounts (`HELIUM_EXCLUDED_TIERS = ['free']`, `publishedModelRoutingAllowed()`); Free-only Gateway pools now fail fast with `400 MODEL_REQUIRES_PAID_PLAN` naming `gemini-helium-low`, while standalone extensions list `FREE_TIER_MODELS = ['gemini-auto', 'gemini-helium-low']` (default `gemini-auto`).
+  - Shared one `providerStates` verification record per wire identity (`providerStateKey()`) and unified `MODEL_ATTRIBUTION` / `ATTRIBUTION_TESTS` in `src/openai-contract.mjs`.
+- **Explicit-Mode Routing Fix, Veo Temporary Chat, Auto Search & Confirmed Gemini History / Memory Controls (#54 — thanks `@Alex-955`)** (`src/gateway/{subscription-transport,accounts,app,native-video-generation}.mjs`, `src/admin-v2/app.js`, `extensions/mcp/{tools,account-app}.js`, `extensions/{pi,openclaw,opencode,cli}/*`):
+  - Stopped sending `temporaryChat` for explicit models (`gemini-neon`, `gemini-helium`, `gemini-helium-low`, `gemini-carbon`) so single-turn requests no longer silently downgrade to Auto (`#54`, `#55`).
+  - Moved **Veo MP4 & GIF** video generation (`startNativeVideoGeneration` and `pollNativeVideoTurn`) to `temporaryChat: true` so video generation works even with Gemini History off and requires no post-turn `DeleteConversation` cleanup.
+  - **`native_search` with named models**: requests naming `gemini-neon` / `gemini-argon` / `gemini-helium` / `gemini-hydrogen` now run as `gemini-auto` and return the grounded answer with citations instead of failing with `502 MODEL_DOWNGRADE_REJECTED`.
+  - **Confirmed Gemini History & Memory Controls**: added read-only `fetchGoogleHistory` / `fetchGoogleMemory` diagnostics with `History OFF` warnings across Admin, CLI, Pi, and MCP, plus explicit confirmed toggles — Gateway Admin per-account & bulk `Turn on all (N)` (`PATCH /admin/api/accounts/:id/history`, CSRF + Same-Origin + `confirmed: true` + read-back verification + `continuationCache` eviction), Admin/MCP confirmed Memory OFF control (`set_memory`), and MCP App / `agy-gemini-app` Direct-OAuth 2-step confirmed `set_history` toggle (app-only, blocked in Gateway mode).
+- **RAM-Only Prefix Cache Admin Page & Default-ON Prefix Caching** (`src/admin-v2/app.js`, `src/gateway/{continuation-cache,app}.mjs`, `README*.md`):
+  - Enabled prefix caching by default and added a dedicated **Prefix Cache** page in Admin Panel showing live stats, bounded commit-rejection reasons, per-account **Clear**, and a direct Google My Activity auto-delete link.
+  - Updated READMEs (EN / zh-HK / zh-CN) and plugin docs with concise dedicated-account & self-hosting guidance.
+- **Opt-In Version Checks (Notify Only, Never Installs)** (`src/gateway/update-check.mjs`, `src/gateway/app.mjs`, `src/admin-v2/app.js`, `extensions/{pi,openclaw,opencode,mcp,cli}/*`, `docs/OPERATIONS.md`):
+  - Added read-only public release metadata checks (GitHub `releases/latest` for Gateway; npm `latest` for extensions) with `credentials: 'omit'`, `redirect: 'error'`, 5s timeout, 256 KiB cap, 24h cache / 60s manual cooldown, and strict `MAJOR.MINOR.PATCH` parsing.
+  - Exposed **Settings → Gateway updates** (`POST /admin/api/updates/check`) in Admin Panel, **Bridge runtime updates** (`check_updates`) in the MCP panel, `gemini-app check-update [--json]` in CLI, and opt-in `GEMINI_APP_CHECK_UPDATES=1` notifications across Pi, OpenClaw, OpenCode, and MCP.
+- **Image, Routing, Promotion & Compatibility Fixes (#50, #51 — thanks `@WhiteBr1ck`)** (`src/image-input.mjs`, `src/prompt-tool-schema.mjs`, `src/gateway/*`, `extensions/*`, `scripts/probe-*.mjs`):
+  - Stripped harmless trailing metadata from valid PNG/JPEG/WebP containers and shared a validated image cache helper (`#50`).
+  - Added bounded startup env overrides for aggregate prompt tool declaration limits (`#51`).
+  - Redeemed full-size images while preserving validated previews when upscale is unavailable; kept confirmed Jio promotions off Carbon and high-resolution image routes.
+  - Hardened `/mcp` to be session-less, prioritized prefix-cache cursor accounts with session-affinity fallback, hardened retry identity pinning, `native_youtube` verification, OpenCode SSE bypass accounting, and excluded disabled accounts from `gemini_quota` pool summaries.
+  - Added read-only upstream diagnostic probe scripts (`npm run probe:history-tempchat`, `npm run probe:account-models`).
+
 ## 1.17.1 — 2026-12-17
 
 ### Prefix Cache `store: false` Support, Configurable Capacity & Bypass Reasons, Image `detail: high/low`, OpenCode V1 Options & 600s Timeout, HTTP/2 GOAWAY/PING Hardening, and Admin Login Security (Fixes #46, #47, #48, #49) (`pi-gemini-app@0.1.32`, `openclaw-gemini-app@0.1.28`, `opencode-gemini-app@0.1.24`, `mcp-gemini-app@0.1.23`, `gemini-app-cli@0.1.17`, `agy-gemini-app@0.2.5`)

@@ -73,7 +73,7 @@ export const defaults = Object.freeze({
   allowRemoteImages: false,
   mcpEnabled: true,
   nativeYoutubeEnabled: false,
-  prefixCacheEnabled: false,
+  prefixCacheEnabled: true,
   queueWaitMs: 0,
   queueMaxPending: 16,
   downgradeBackoffRetries: 0,

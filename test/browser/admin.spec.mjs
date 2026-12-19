@@ -1765,8 +1765,8 @@ test("overview and account drawer render bilingual metadata-only model telemetry
   await expect(panel).toBeVisible();
   await expect(panel).toContainText("Model Traffic & Reliability");
   await expect(panel).toContainText("Metadata only · Zero prompt logging");
-  const heliumCard = panel.locator('[data-telemetry-model="gemini-helium"]');
-  await expect(heliumCard).toContainText("1/1 ok");
+  const hydrogenCard = panel.locator('[data-telemetry-model="gemini-helium"]');
+  await expect(hydrogenCard).toContainText("1/1 ok");
   const argonCard = panel.locator('[data-telemetry-model="gemini-neon"]');
   await expect(argonCard).toContainText("Soft error");
   await expect(argonCard).toContainText("1");
@@ -1803,9 +1803,12 @@ test("overview and account drawer render bilingual metadata-only model telemetry
   // Scroll drawer body and confirm re-render on in-drawer action preserves scrollTop and focus.
   const drawerTestBtn = drawer.locator('[data-action="test-model"][data-id="acc-0"][data-model="gemini-helium"]');
   await drawerTestBtn.focus();
+  // Scroll the models section into view (not to the very bottom): the focused Test button must
+  // stay visible, so the preserved scrollTop must come through unchanged.
   await page.evaluate(() => {
     const body = document.getElementById("drawer-body");
-    body.scrollTop = body.scrollHeight;
+    const button = document.querySelector('#account-drawer [data-action="test-model"][data-id="acc-0"][data-model="gemini-helium"]');
+    body.scrollTop += button.getBoundingClientRect().top - body.getBoundingClientRect().top - 40;
   });
   const scrollBefore = await page.evaluate(() => document.getElementById("drawer-body").scrollTop);
   expect(scrollBefore).toBeGreaterThan(60);
@@ -1993,4 +1996,112 @@ test("account reconnect sends target accountId with acceptTerms=false, preserves
   expect(state.loginPosts[2]).toEqual({ acceptTerms: false, accountId: "acc-broken" });
   await expect(cardReconnect).toHaveCount(0);
   await expect(page.locator('[data-account-card="acc-broken"] [data-action="open-drawer"]')).toBeFocused();
+});
+
+test("Prefix cache page shows live per-account counts, clears single account and all with confirmation, links Google Gemini Activity auto-delete, and renders cleanly across languages", async ({ page, context }) => {
+  await context.route("https://**", (r) => r.abort());
+  const pcState = {
+    enabled: true,
+    entries: 5,
+    available: 4,
+    leased: 1,
+    maxEntries: 128,
+    maxEntriesPerOwner: 8,
+    idleTtlMs: 1500000,
+    maxAgeMs: 3600000,
+    maxTurnsPerConversation: 64,
+    hits: 21,
+    misses: 7,
+    seeds: 7,
+    fallbacks: 0,
+    bypasses: 2,
+    evictions: 1,
+    savedWireBytes: 262144,
+    commitRejections: {},
+    accounts: [
+      { accountId: "acc-0", entries: 3, available: 2, leased: 1, turns: 12 },
+      { accountId: "acc-1", entries: 2, available: 2, leased: 0, turns: 5 },
+    ],
+  };
+  const clearCalls = [];
+  await page.route("**/admin/api/prefix-cache", (r) =>
+    r.fulfill({ status: 200, json: pcState }),
+  );
+  await page.route("**/admin/api/prefix-cache/clear", async (r) => {
+    const body = r.request().postDataJSON();
+    clearCalls.push({ body, csrf: r.request().headers()["x-csrf-token"] || "" });
+    if (body.scope === "account") {
+      const target = pcState.accounts.find((a) => a.accountId === body.accountId);
+      const cleared = target ? target.entries : 0;
+      if (target) {
+        target.entries = 0;
+        target.available = 0;
+        target.leased = 0;
+        target.turns = 0;
+      }
+      pcState.entries = pcState.accounts.reduce((s, a) => s + a.entries, 0);
+      pcState.available = pcState.accounts.reduce((s, a) => s + a.available, 0);
+      pcState.leased = pcState.accounts.reduce((s, a) => s + a.leased, 0);
+      return r.fulfill({ status: 200, json: { ok: true, scope: "account", accountId: body.accountId, cleared, prefixCache: pcState } });
+    }
+    const cleared = pcState.entries;
+    pcState.entries = 0;
+    pcState.available = 0;
+    pcState.leased = 0;
+    pcState.accounts.forEach((a) => { a.entries = 0; a.available = 0; a.leased = 0; a.turns = 0; });
+    return r.fulfill({ status: 200, json: { ok: true, scope: "all", cleared, prefixCache: pcState } });
+  });
+
+  await login(page);
+  await page.locator("#shortcut-prefix-cache").click();
+  await expect(page.locator('[data-page="prefix-cache"]')).toBeVisible();
+  await expect(page.locator("#prefix-cache-metrics")).toContainText("5 / 128");
+  await expect(page.locator('[data-prefix-cache-entries="acc-0"]')).toHaveText("3");
+  await expect(page.locator('[data-prefix-cache-entries="acc-1"]')).toHaveText("2");
+
+  // External link to Google Gemini Activity for auto-delete expiry.
+  const activityLink = page.locator("#prefix-cache-google-activity-link");
+  await expect(activityLink).toHaveAttribute("href", "https://myactivity.google.com/product/gemini");
+  await expect(activityLink).toHaveAttribute("target", "_blank");
+  await expect(activityLink).toHaveAttribute("rel", "noopener noreferrer");
+
+  // Clear single account (acc-0) with confirmation dialog.
+  await page.locator('[data-action="clear-prefix-cache-account"][data-id="acc-0"]').click();
+  await expect(page.locator("#action-dialog")).toBeVisible();
+  await page.locator("#dialog-confirm").click();
+  await expect(page.locator("#action-dialog")).toBeHidden();
+  expect(clearCalls[0].body).toEqual({ scope: "account", accountId: "acc-0" });
+  expect(clearCalls[0].csrf).toBeTruthy();
+  await expect(page.locator('[data-prefix-cache-entries="acc-0"]')).toHaveText("0");
+  await expect(page.locator('[data-prefix-cache-entries="acc-1"]')).toHaveText("2");
+  await expect(page.locator("#prefix-cache-metrics")).toContainText("2 / 128");
+  await expect(page.locator('[data-action="clear-prefix-cache-account"][data-id="acc-0"]')).toBeDisabled();
+
+  // Clear all remaining handles.
+  await page.locator("#prefix-cache-clear-all").click();
+  await expect(page.locator("#action-dialog")).toBeVisible();
+  await page.locator("#dialog-confirm").click();
+  await expect(page.locator("#action-dialog")).toBeHidden();
+  expect(clearCalls[1].body).toEqual({ scope: "all" });
+  await expect(page.locator('[data-prefix-cache-entries="acc-1"]')).toHaveText("0");
+  await expect(page.locator("#prefix-cache-clear-all")).toBeDisabled();
+
+  // Trilingual & forbidden-word & zero-overflow check (dark + light, desktop + mobile).
+  const forbidden = /\bCached\b|\bStale\b|Google reported|Google 回報|快取|過時/i;
+  for (const langBtn of ["#lang-zh-HK", "#lang-zh-CN", "#lang-en"]) {
+    await page.locator(langBtn).click();
+    await expect(page.locator("body")).not.toContainText(forbidden);
+  }
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 860 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+  await page.locator("#theme-toggle").click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  // Settings link navigates back to #prefix-cache.
+  await page.locator('[data-route="settings"]').click();
+  await expect(page.locator("#settings-prefix-cache-link")).toBeVisible();
+  await page.locator("#settings-prefix-cache-link").click();
+  await expect(page.locator('[data-page="prefix-cache"]')).toBeVisible();
 });

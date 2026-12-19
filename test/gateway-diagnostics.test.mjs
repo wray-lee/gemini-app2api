@@ -14,6 +14,48 @@ const chat = {
   model: "gemini-argon",
   messages: [{ role: "user", content: "SYNTHETIC_PRIVATE_PROMPT" }],
 };
+test('Update checks use fixed public endpoints, stable releases, bounded responses and a single-flight cache', async () => {
+  const { createUpdateChecker, installedVersion } = await import('../src/gateway/update-check.mjs');
+  for (const product of ['gateway','mcp','pi','cli','opencode','openclaw']) assert.match(installedVersion(product), /^\d+\.\d+\.\d+$/);
+  assert.throws(() => createUpdateChecker('constructor'), TypeError);
+  let calls = 0, now = 0;
+  const check = createUpdateChecker('gateway', { current: '1.9.9', now: () => now, request: async (url, init) => {
+    assert.equal(url,'https://api.github.com/repos/ShawTim/gemini-app2api/releases/latest');
+    assert.equal(init.redirect, 'error'); assert.equal(init.credentials,'omit');
+    assert.deepEqual(Object.keys(init.headers).sort(), ['accept','user-agent']);
+    calls++;
+    return Response.json({ tag_name:'v1.10.0', draft:false, prerelease:false, body:'UNTRUSTED', html_url:'http://example.invalid' });
+  }});
+  const [a,b] = await Promise.all([check(),check()]);
+  assert.deepEqual(a, {current:'1.9.9',latest:'1.10.0',available:true,checkedAt:0});
+  assert.deepEqual(a,b); assert.equal(calls,1);
+  now=60000; await check(); assert.equal(calls,1);
+  await check({manual:true}); assert.equal(calls,2);
+  now+=86400000; await check(); assert.equal(calls,3);
+  for (const sample of [ {tag_name:'v2.0.0',prerelease:true,draft:false}, {tag_name:'v2.1.0; data',prerelease:false,draft:false}, {tag_name:'v2.0.0',prerelease:false,draft:true} ]) {
+    const r = await createUpdateChecker('gateway',{request:async()=>Response.json(sample)})();
+    assert.equal(r.available,null);
+  }
+  const npm = async request => createUpdateChecker('mcp',{current:'1.0.1',request})();
+  const result=await npm(async url=>{assert.equal(url,'https://registry.npmjs.org/mcp-gemini-app/latest'); return Response.json({name:'mcp-gemini-app',version:'1.0.0'});});
+  assert.equal(result.available,false);
+  for (const request of [async()=>Response.json({name:'wrong',version:'99.0.0'}), async()=>new Response('x'.repeat(262145)),async()=>{throw Error('offline');}]) {
+    assert.equal((await npm(request)).available,null);
+  }
+});
+
+test('Update checks require authenticated same-origin admin action and reject remote input', async t => {
+  let calls = 0;
+  const f = await fixture({checkUpdates:async ({manual})=>{calls++;return {available:manual};}});t.after(f.close);
+  const post={ method:'POST',body:{manual:true} };
+  for (const send of [f.request,f.api]) assert.ok((await send('/admin/api/updates/check',post)).status>=400);
+  assert.equal((await f.admin('updates/check',{method:'POST',body:{url:'https://example.invalid'}})).status,400);
+  assert.equal((await f.admin('updates/check',{method:'POST',body:{manual:'true'}})).status,400);
+  assert.equal(calls,0);
+  assert.equal((await (await f.admin('updates/check',post)).json()).available,true);
+  assert.equal(calls,1); assert.equal(f.seen.length,0);
+});
+
 test("safe native evidence is a bounded fixed whitelist", () => {
   const result = safeNativeEvidence({
     phase: "PRIVATE",
@@ -682,17 +724,14 @@ test("cross-branch HTTP native_search citations and NATIVE_SEARCH_NOT_OBSERVED r
     serialized,
     /SECRET_SEARCH_PROMPT|Grounded answer doc|Ungrounded text|secret-source\.example|SECRET_HTML_TITLE|SECRET_SOURCE_TITLE|SECRET_SNIPPET/,
   );
-  const neon = overview.modelTelemetry.byModel["gemini-neon"];
-  assert.equal(neon.requests, 2);
-  assert.equal(neon.successes, 1);
-  assert.equal(neon.failures, 1);
-  assert.equal(neon.errorCounts.protocol, 1);
-  assert.equal(neon.outputBytes, Buffer.byteLength(groundedText));
-  assert.equal(overview.accounts[0].modelTelemetry["gemini-neon"].errorCounts.protocol, 1);
+  // Search runs as Auto, so neither the answer nor the failure counts as Neon usage.
+  assert.equal(overview.modelTelemetry.byModel["gemini-neon"].requests, 0);
+  assert.equal(overview.accounts[0].modelTelemetry["gemini-neon"].errorCounts.protocol, 0);
 });
 
 test("ModelTelemetry classifies native-search metadata, decoder, limit, and thinking mismatch codes as protocol regardless of message text", async t => {
   const protocolCodes = [
+    "NATIVE_SEARCH_NOT_OBSERVED",
     "MALFORMED_SEARCH_METADATA",
     "METADATA_INPUT_TOO_LARGE",
     "METADATA_INVALID_WIRE_TYPE",
@@ -716,10 +755,6 @@ test("ModelTelemetry classifies native-search metadata, decoder, limit, and thin
   const f = await fixture({ allowFailover: false, accountCount: 1 });
   t.after(f.close);
   const s = (n, value) => m(n, Buffer.from(value));
-  const thinkingMismatchFrame = m(
-    1003,
-    m(1, Buffer.concat([m(1, Buffer.concat([s(1, "resp-1"), m(2, s(1, "answer"))])), s(30, "Used 4 Neon High model"), v(9, 1), v(41, 3), v(42, 1)])),
-  );
   const invalidUtf8MetadataFrame = m(
     1003,
     m(
@@ -748,7 +783,7 @@ test("ModelTelemetry classifies native-search metadata, decoder, limit, and thin
       ]),
     ),
   );
-  const frames = [thinkingMismatchFrame, invalidUtf8MetadataFrame, tooManyToolStatusFrame];
+  const frames = [invalidUtf8MetadataFrame, tooManyToolStatusFrame];
   let idx = 0;
   f.app.provider.openTurn = () => {
     const bytes = frames[idx++];
@@ -761,7 +796,7 @@ test("ModelTelemetry classifies native-search metadata, decoder, limit, and thin
     };
   };
 
-  for (const expectedCode of ["NATIVE_THINKING_MISMATCH", "METADATA_INVALID_UTF8", "NATIVE_TOOL_STATUS_LIMIT"]) {
+  for (const expectedCode of ["METADATA_INVALID_UTF8", "NATIVE_TOOL_STATUS_LIMIT"]) {
     const res = await f.api("/v1/chat/completions", {
       method: "POST",
       body: {
@@ -776,11 +811,10 @@ test("ModelTelemetry classifies native-search metadata, decoder, limit, and thin
   }
 
   const overview = await (await f.admin("overview")).json();
+  // Search runs as Auto, so its failures do not count against the named model.
   const neon = overview.modelTelemetry.byModel["gemini-neon"];
-  assert.equal(neon.requests, 3);
-  assert.equal(neon.failures, 3);
-  assert.equal(neon.errorCounts.protocol, 3);
-  assert.equal(neon.errorCounts.other, 0);
+  assert.equal(neon.requests, 0);
+  assert.equal(neon.failures, 0);
 });
 
 test("HTTP transport protocol failures NATIVE_FRAME_REJECTED, NATIVE_INVALID_STATUS, and NATIVE_RECEIVE_LIMIT increment telemetry protocol counter", async (t) => {

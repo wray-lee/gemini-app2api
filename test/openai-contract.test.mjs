@@ -45,7 +45,7 @@ test('gemini-carbon is a native model on Chat and Responses, the unsupported-mod
     invalid(() => normalizeChatRequest({ model, messages: [user] }), 'UNSUPPORTED_MODEL', 'model');
     invalid(() => normalizeResponsesRequest({ model, input: 'hello' }), 'UNSUPPORTED_MODEL', 'model');
   }
-  assert.match(errorPayload({ code: 'UNSUPPORTED_MODEL', status: 400 }).error.message, /supported models are gemini-neon, gemini-carbon, gemini-helium, gemini-flash-lite \(alias: gemini-argon -> gemini-neon\)/);
+  assert.match(errorPayload({ code: 'UNSUPPORTED_MODEL', status: 400 }).error.message, /supported models are gemini-neon, gemini-carbon, gemini-helium, gemini-helium-low, gemini-flash-lite \(alias: gemini-argon -> gemini-neon\)/);
 });
 
 test('Chat rejects unsupported keys, invalid images/roles/types/settings and ambiguous tool results', () => {
@@ -207,7 +207,7 @@ function sdkFixture() {
     openTurn: (_token, options) => {
       const hasResult = canonical.messages.at(-1).role === 'tool';
       const output = hasResult ? 'Based on caller: ' + canonical.messages.at(-1).content : canonical.tools.length ? '```tool_call\n{"name":"lookup","arguments":{"key":"fixture"}}\n```' : 'Hello 世界';
-      const bytes = m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from(output)))), ...(options.modeCategory === 1 ? [m(30, Buffer.from('Used 4 Helium High model'))] : options.modeCategory === 3 ? [m(30, Buffer.from('Used 4 Neon High model'))] : options.modeCategory === 8 ? [m(30, Buffer.from('Used 4 Carbon High model'))] : []), v(41, options.modeCategory), v(42, options.thinkingLevel), v(9, 1)])));
+      const bytes = m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from(output)))), ...(options.modeCategory === 1 ? [m(30, Buffer.from('Used 4 Hydrogen High model'))] : options.modeCategory === 3 ? [m(30, Buffer.from('Used 4 Neon High model'))] : options.modeCategory === 8 ? [m(30, Buffer.from('Used 4 Carbon High model'))] : []), v(41, options.modeCategory), v(42, options.thinkingLevel), v(9, 1)])));
       return { events: { async *[Symbol.asyncIterator]() { yield { type: 'frame', bytes }; yield { type: 'end', httpStatus: 200, grpcStatus: 0 }; } }, cancel() {} };
     },
   });

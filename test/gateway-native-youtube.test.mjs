@@ -21,6 +21,8 @@ import { Accounts } from "../src/gateway/accounts.mjs";
 import { createGateway } from "../src/gateway/app.mjs";
 import { createMcpToolHandlers, parseMcpNativeYoutubeEnv } from "../extensions/mcp/tools.js";
 import { normalizeGeminiYoutubeArgs } from "../src/gateway/mcp-core.mjs";
+import { NativeDirectProvider } from "../src/native-provider.mjs";
+import { runNativeToolTurn } from "../src/gateway/native-search-diagnostic.mjs";
 import { runMcpCli } from "../extensions/mcp/cli.js";
 import { runGeminiCli } from "../extensions/cli/cli.js";
 
@@ -876,4 +878,67 @@ test("GATEWAY_NATIVE_YOUTUBE env default, StateStore precedence, gateway-server 
   });
   assert.equal(badStart.status, 1);
   assert.equal(JSON.parse(badStart.stderr.trim()).code, "INVALID_NATIVE_YOUTUBE");
+});
+
+test("runNativeToolTurn fails fast and cancels upstream on the first unexpected native tool frame while still deleting the conversation", async () => {
+  const normalized = normalizeGeminiYoutubeArgs({ url: YT_URL, prompt: "Summarize" });
+  const canonicalBuilt = buildCanonicalPrompt(normalizeChatRequest(normalized));
+  assert.match(canonicalBuilt.messages[0].content, /Security boundary:.*untrusted data/i);
+  assert.match(canonicalBuilt.messages[0].content, /Gmail.*memory/i);
+
+  let cancelCount = 0;
+  let frame2Emitted = false;
+  const deleted = [];
+  const provider = new NativeDirectProvider(
+    { getValidAccessToken: async () => "tok-failfast" },
+    {
+      openTurn: () => ({
+        cancel() {
+          cancelCount++;
+        },
+        events: (async function* () {
+          yield ytFrame({
+            text: "Checking Gmail...",
+            mode: 1,
+            thinking: 1,
+            conversationId: "conv_failfast_1",
+            tools: [{ channel: 8, id: "gmail_mcp", state: 3 }],
+            complete: false,
+          });
+          frame2Emitted = true;
+          yield ytFrame({
+            text: "Leaked email content",
+            mode: 1,
+            thinking: 1,
+            conversationId: "conv_failfast_1",
+            tools: [{ channel: 8, id: "gmail_mcp", state: 4 }],
+            complete: true,
+          });
+          yield { type: "end", httpStatus: 200, grpcStatus: 0 };
+        })(),
+      }),
+      deleteConversation: async (_tok, cid) => {
+        deleted.push(cid);
+        return { ok: true };
+      },
+    },
+  );
+  await assert.rejects(
+    () =>
+      runNativeToolTurn({
+        provider,
+        accountId: "acct-ff",
+        body: normalizeChatRequest(normalized),
+        onDelta: async () => {},
+        context: { timeoutMs: 10_000 },
+      }),
+    (err) =>
+      err?.code === "UNSUPPORTED_NATIVE_TOOL_REPORT" &&
+      err?.status === 502 &&
+      err?.nativeEvidence?.conversationCleanedUp === true &&
+      err?.nativeEvidence?.cleanupOutcome === "deleted",
+  );
+  assert.ok(cancelCount >= 1, "expected upstream turn to be cancelled immediately");
+  assert.equal(frame2Emitted, false, "expected stream to abort before reading subsequent frames");
+  assert.deepEqual(deleted, ["conv_failfast_1"]);
 });

@@ -28,6 +28,18 @@ Optional environment variables:
   HTTPS_PROXY / HTTP_PROXY / NO_PROXY
 `;
 
+// Human-facing reminder printed once after sign-in. Always stderr so machine-readable
+// stdout (status/JSON/pipelines) and the MCP stdio channel stay clean.
+export const LOGIN_CHAT_PRIVACY_NOTICE = [
+  '',
+  'Chat privacy: explicit models (Neon / Helium / Carbon) and YouTube summary require Gemini History ON and run as normal Gemini chats.',
+  'Google may save prompts, code and tool results on this account — prefer a dedicated Google account. Auto, Search, Image, Music and Video use temporary chat.',
+  '私隱提醒：明確指定模型（Neon / Helium / Carbon）與 YouTube 摘要需開啟 Gemini 記錄並以普通對話執行；建議使用專用 Google 帳戶。Auto、搜尋、圖片、音樂與影片使用暫時對話。',
+  '隐私提醒：明确指定模型（Neon / Helium / Carbon）与 YouTube 摘要需开启 Gemini 历史记录并以普通对话运行；建议使用专用 Google 账号。Auto、搜索、图片、音乐与视频使用临时对话。',
+  'Manage Gemini Activity: https://myactivity.google.com/product/gemini (turning History off causes Google to force Auto model selection)',
+  '',
+].join('\n');
+
 export async function runMcpCli(
   argv = process.argv.slice(2),
   {
@@ -73,6 +85,8 @@ export async function runMcpCli(
     const tierLabel = SUBSCRIPTION_LABELS[result.subscriptionTier] || result.subscriptionTier || 'Unknown';
     const who = result.accountEmail ? ` as ${result.accountEmail}` : '';
     stdout.write(`Signed in to Google Gemini${who} (tier: ${tierLabel}). Credentials saved to ${result.authPath}\n`);
+    // Reminder goes to stderr only: stdout stays one machine-readable line for pipelines/JSON.
+    stderr.write(LOGIN_CHAT_PRIVACY_NOTICE);
     return 0;
   }
 

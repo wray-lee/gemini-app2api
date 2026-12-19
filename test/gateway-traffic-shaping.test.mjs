@@ -177,7 +177,7 @@ test("queueing ON: cross-model non-HoL wakeup lets idle helium account bypass bl
     return {
       events: {
         async *[Symbol.asyncIterator]() {
-          yield { type: "frame", bytes: textFrame("Helium fast", 1, 2) };
+          yield { type: "frame", bytes: textFrame("Hydrogen fast", 1, 2) };
         },
       },
       cancel() {},
@@ -198,11 +198,11 @@ test("queueing ON: cross-model non-HoL wakeup lets idle helium account bypass bl
 
   // Now send a gemini-helium request: must run IMMEDIATELY on idle acc-1 without waiting for Carbon!
   const t0 = Date.now();
-  const heliumRes = await sendChat(f, { model: "gemini-helium", messages: [{ role: "user", content: "helium bypass" }] });
-  const heliumElapsed = Date.now() - t0;
-  assert.equal(heliumRes.status, 200);
-  assert.equal((await heliumRes.json()).choices[0].message.content, "Helium fast");
-  assert.ok(heliumElapsed < 1000, `Helium should not be HoL-blocked by Carbon waiter, took ${heliumElapsed}ms`);
+  const hydrogenRes = await sendChat(f, { model: "gemini-helium", messages: [{ role: "user", content: "hydrogen bypass" }] });
+  const hydrogenElapsed = Date.now() - t0;
+  assert.equal(hydrogenRes.status, 200);
+  assert.equal((await hydrogenRes.json()).choices[0].message.content, "Hydrogen fast");
+  assert.ok(hydrogenElapsed < 1000, `Hydrogen should not be HoL-blocked by Carbon waiter, took ${hydrogenElapsed}ms`);
 
   // Release Carbon turns cleanly.
   carbonGates[0].release();
@@ -467,15 +467,15 @@ test("reason-8 downgrade backoff ON: recovers on single account, paces queued re
   const slot2Gate = gateControl();
   let neonCallTimestamps = [];
   let downgradeTriggeredAt = 0;
-  let heliumRanDuringPacing = false;
+  let hydrogenRanDuringPacing = false;
   let neonTurnCount = 0;
   f.app.provider.openTurn = (_token, options) => {
     if (options.modeCategory === 1) {
-      heliumRanDuringPacing = true;
+      hydrogenRanDuringPacing = true;
       return {
         events: {
           async *[Symbol.asyncIterator]() {
-            yield { type: "frame", bytes: textFrame("Helium ok", 1, 2) };
+            yield { type: "frame", bytes: textFrame("Hydrogen ok", 1, 2) };
           },
         },
         cancel() {},
@@ -521,10 +521,10 @@ test("reason-8 downgrade backoff ON: recovers on single account, paces queued re
   // Meanwhile a helium request on the same acc-0 MUST NOT be blocked by neon's pacing!
   const hydroRes = await sendChat(f, {
     model: "gemini-helium",
-    messages: [{ role: "user", content: "helium bypass" }],
+    messages: [{ role: "user", content: "hydrogen bypass" }],
   });
   assert.equal(hydroRes.status, 200);
-  assert.equal(heliumRanDuringPacing, true);
+  assert.equal(hydrogenRanDuringPacing, true);
 
   const [res1, res3] = await Promise.all([r1, r3]);
   assert.equal(res1.status, 200);

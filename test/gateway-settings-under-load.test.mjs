@@ -93,8 +93,8 @@ test('legacy compaction keys stay inert during settings saves and explicit Heliu
   assert.equal(Object.hasOwn(restored.settings(), 'contextCompaction'), false);
   assert.deepEqual(fs.readFileSync(f.store.file), bytes, 'loading legacy state must not rewrite it');
   stub(f, gate);
-  const pending = send(f, 'explicit_helium_settings', 'gemini-helium');
-  await until(() => f.seen.length === 1, 'explicit Helium turn');
+  const pending = send(f, 'explicit_hydrogen_settings', 'gemini-helium');
+  await until(() => f.seen.length === 1, 'explicit Hydrogen turn');
   assert.equal(f.seen[0].modeCategory, 1);
   // Authentication legitimately updates key lastUsedAt before the settings save.
   const accounts = structuredClone(f.store.data.accounts), keys = structuredClone(f.store.data.keys);
@@ -108,7 +108,7 @@ test('legacy compaction keys stay inert during settings saves and explicit Heliu
   const done = await pending; assert.equal(done.status, 200); noCompaction(done, f); await done.text();
   assert.equal(f.app.overview().requests[0].cancellationSource, undefined);
   await until(() => f.app.overview().metrics.active === 0);
-  const after = await send(f, 'explicit_helium_settings');
+  const after = await send(f, 'explicit_hydrogen_settings');
   assert.equal(after.status, 200); noCompaction(after, f); await after.text();
   assert.deepEqual(f.seen.map(x => x.modeCategory), [1, 3]); fullHistory(f);
 });

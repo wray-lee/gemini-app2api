@@ -1,10 +1,10 @@
 import crypto from "node:crypto";
 import { TextDecoder } from "node:util";
 import { parse } from "../../native-wire/protobuf.mjs";
-import { NativeDirectProvider, EXECUTE_NATIVE_TURN } from "../native-provider.mjs";
+import { NativeDirectProvider, EXECUTE_NATIVE_TURN, INSPECTED_TOOL_REPORTS } from "../native-provider.mjs";
 import {
   CANONICAL_BUILT,
-  MODEL_MODES,
+  MODEL_MODES, canonicalModel,
   PROMPT_MAX_BYTES,
   DEFAULT_NATIVE_SEARCH_PROMPT_MAX_BYTES,
   NATIVE_YOUTUBE_PROMPT_MAX_BYTES,
@@ -14,7 +14,7 @@ import {
   isNativeToolThinkingPromotionAllowed,
   buildCanonicalPrompt,
 } from "../openai-contract.mjs";
-import { attachmentKindForMime } from "../../native-wire/robin-current.mjs";
+import { attachmentKindForMime, inspectNativeToolReports } from "../../native-wire/robin-current.mjs";
 import { protocolError } from "../tool-protocol.mjs";
 import { decodeNativeSearchMetadata } from "./native-search-metadata.mjs";
 import {
@@ -69,45 +69,7 @@ function one(fields, n, wire = 2) {
     throw Object.assign(new Error(), { code: "INVALID_NATIVE_RESPONSE" });
   return found[0];
 }
-const MAX_THOUGHT_SUMMARY_BYTES = 16384;
 const rawAnswerDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-// Gemini 4 Neon emits non-tool thought-summary entries on field 6/8 when answering
-// without invoking a tool: strictly { 1: <utf8 text>, 6: { 1: <identical utf8 text> } }
-// with no field-2 ToolInvocation. Recognize only that exact benign shape in google mode.
-function isThoughtSummaryStatus(statusFields) {
-  if (!Array.isArray(statusFields) || statusFields.length !== 2) return false;
-  const label = statusFields.find((field) => field.number === 1 && field.wire === 2);
-  const wrapper = statusFields.find((field) => field.number === 6 && field.wire === 2);
-  if (
-    !label ||
-    !wrapper ||
-    label.payload.length === 0 ||
-    label.payload.length > MAX_THOUGHT_SUMMARY_BYTES ||
-    wrapper.payload.length > label.payload.length + 16
-  ) {
-    return false;
-  }
-  try {
-    const text = strictUtf8.decode(label.payload);
-    if (
-      !text.trim() ||
-      !Buffer.from(text, "utf8").equals(label.payload) ||
-      /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/u.test(text) ||
-      !/[^\s\p{Cf}]/u.test(text)
-    ) {
-      return false;
-    }
-    const wrapped = parse(wrapper.payload);
-    return (
-      wrapped.length === 1 &&
-      wrapped[0].number === 1 &&
-      wrapped[0].wire === 2 &&
-      wrapped[0].payload.equals(label.payload)
-    );
-  } catch {
-    return false;
-  }
-}
 
 /** Bounded diagnostic over the same validation path as product native turns.
  * Requires explicit model completion and stable response identity for whole-text updates.
@@ -125,9 +87,11 @@ export async function runNativeSearchDiagnostic({
   timeoutMs = 180000,
   maxPromptBytes,
   allowNativeTools = false,
+  failFastUnexpectedTool = false,
   timing,
   executeTurn,
 } = {}) {
+  model = canonicalModel(model);
   const isYoutubeMode = toolMode === "youtube_tool";
   const effectiveMaxPromptBytes =
     maxPromptBytes === undefined
@@ -160,7 +124,6 @@ export async function runNativeSearchDiagnostic({
     return fail("INVALID_DIAGNOSTIC_INPUT");
   if (signal?.aborted) return fail("NATIVE_TURN_ABORTED");
 
-  const expectedToolId = isYoutubeMode ? "youtube_tool" : "google";
   const metadataFrames = [];
   const matchedToolEvents = [];
   let toolStatusCount = 0,
@@ -271,64 +234,14 @@ export async function runNativeSearchDiagnostic({
                     throw Object.assign(new Error(), { code: "INVALID_NATIVE_RESPONSE" });
                   }
                 }
-                one(fields, 6);
-                for (const status of fields.filter(
-                  (f) => f.number === 6 || f.number === 8,
-                )) {
-                  if (status.wire !== 2 || ++toolStatusCount > 256)
-                    throw Object.assign(new Error(), {
-                      code: "NATIVE_TOOL_STATUS_LIMIT",
-                    });
-                  const statusFields = parse(status.payload);
-                  const processing = one(statusFields, 2);
-                  if (!processing) {
-                    if (status.number === 8) {
-                      const benignSummary =
-                        toolMode === "google" &&
-                        isThoughtSummaryStatus(statusFields);
-                      if (!benignSummary) otherToolStatusCount++;
-                    }
-                    continue;
-                  }
-                  const toolFields = parse(processing.payload),
-                    idField = one(toolFields, 1),
-                    stateField = one(toolFields, 3, 0);
-                  if (idField?.payload.length > 128)
-                    throw Object.assign(new Error(), {
-                      code: "INVALID_NATIVE_RESPONSE",
-                    });
-                  const decodedToolId = idField
-                    ? strictUtf8.decode(idField.payload)
-                    : null;
-                  const toolId =
-                    decodedToolId !== null && Buffer.from(decodedToolId, "utf8").equals(idField.payload)
-                      ? decodedToolId
-                      : null;
-                  let stateEnum = null;
-                  if (stateField) {
-                    let value = 0n,
-                      shift = 0n;
-                    for (const byte of stateField.payload) {
-                      value |= BigInt(byte & 127) << shift;
-                      shift += 7n;
-                    }
-                    if (value > 2147483647n)
-                      throw Object.assign(new Error(), {
-                        code: "INVALID_NATIVE_RESPONSE",
-                      });
-                    stateEnum = Number(value);
-                  }
-                  if (toolId === expectedToolId)
-                    matchedToolEvents.push({
-                      frameIndex: frameCount,
-                      channel:
-                        status.number === 8
-                          ? "finalToolInvocations"
-                          : "statusUpdate",
-                      stateEnum,
-                    });
-                  else otherToolStatusCount++;
+                const reports = inspectNativeToolReports(fields, toolMode, 256 - toolStatusCount);
+                toolStatusCount += reports.count;
+                otherToolStatusCount += reports.unexpected;
+                if (failFastUnexpectedTool && reports.unexpected > 0) {
+                  try { turn.cancel?.(); } catch {}
+                  throw Object.assign(new Error(), { code: "UNSUPPORTED_NATIVE_TOOL_REPORT" });
                 }
+                for (const event of reports.events) matchedToolEvents.push({ frameIndex: frameCount, ...event });
                 const model = one(fields, 1);
                 if (model) {
                   const modelFields = parse(model.payload);
@@ -384,7 +297,7 @@ export async function runNativeSearchDiagnostic({
         yield event;
       }
     })();
-    return { ...turn, events };
+    return { ...turn, events, [INSPECTED_TOOL_REPORTS]: allowNativeTools };
   };
 
   let report;
@@ -395,6 +308,7 @@ export async function runNativeSearchDiagnostic({
           openTurn: diagnosticTransport,
           timeoutMs,
           allowTextSnapshotReplacement: true,
+          allowAutoModel: model === "gemini-auto",
         }).runTurn(
           "diagnostic",
           {
@@ -412,7 +326,11 @@ export async function runNativeSearchDiagnostic({
       allowNativeTools && isNativeToolThinkingPromotionAllowed(toolMode, model, thinkingLevel)
         ? (result.thinkingLevel === 0 || result.thinkingLevel === 1)
         : result.thinkingLevel === thinkingLevel;
-    if (result.resolvedModeCategory !== expectedMode || !thinkingOk) {
+    const autoSearch = !isYoutubeMode && model === 'gemini-auto';
+    const validSelection = autoSearch
+      ? Number.isInteger(result.resolvedModeCategory) && result.resolvedModeCategory > 0 && result.resolvedModeCategory <= 64
+      : result.resolvedModeCategory === expectedMode && thinkingOk;
+    if (!validSelection) {
       report = fail("NATIVE_THINKING_MISMATCH");
     } else {
       const finalCount = matchedToolEvents.filter(
@@ -505,6 +423,7 @@ export async function runNativeSearchDiagnostic({
   } finally {
     if (isYoutubeMode) {
       let conversationCleanedUp = null;
+      let cleanupOutcome = conversationIdAmbiguous ? "ambiguous_id" : "unknown_id";
       if (capturedToken && observedConversationId && !conversationIdAmbiguous) {
         let cleanupTimer = null;
         try {
@@ -525,14 +444,17 @@ export async function runNativeSearchDiagnostic({
             }),
           ]);
           conversationCleanedUp = cleanup?.ok === true;
+          cleanupOutcome = conversationCleanedUp ? "deleted" : "failed";
         } catch {
           conversationCleanedUp = false;
+          cleanupOutcome = "failed";
         } finally {
           if (cleanupTimer !== null) clearTimeout(cleanupTimer);
         }
       }
       if (report && typeof report === "object") {
         report.conversationCleanedUp = conversationCleanedUp;
+        report.cleanupOutcome = cleanupOutcome;
       }
     }
   }
@@ -563,6 +485,7 @@ export async function runNativeToolTurn({ provider, accountId, body, onDelta, co
     maxPromptBytes: effectiveMaxPromptBytes,
     ...(provider.deleteConversation ? { deleteConversation: provider.deleteConversation } : {}),
     allowNativeTools: true,
+    failFastUnexpectedTool: true,
     timeoutMs: effectiveTimeoutMs,
     signal: context.signal,
     ...(context.timing ? { timing: context.timing } : {}),
@@ -579,6 +502,16 @@ export async function runNativeToolTurn({ provider, accountId, body, onDelta, co
         incremental: false,
       }),
   });
+  const attachYoutubeCleanupEvidence = (error) => {
+    if (!isYoutube) return error;
+    const base = error.nativeEvidence && typeof error.nativeEvidence === "object" ? error.nativeEvidence : {};
+    error.nativeEvidence = {
+      ...base,
+      conversationCleanedUp: report.conversationCleanedUp ?? null,
+      cleanupOutcome: report.cleanupOutcome ?? "unknown_id",
+    };
+    return error;
+  };
   if (!report.ok) {
     const status =
       Number.isInteger(report.errorStatus) && report.errorStatus >= 400 && report.errorStatus <= 599
@@ -591,9 +524,9 @@ export async function runNativeToolTurn({ provider, accountId, body, onDelta, co
         : report.errorCode === "NATIVE_PERMISSION_OR_AUTH" ? 403 : 502;
     const error = protocolError(report.errorCode, status);
     if (report.nativeEvidence) error.nativeEvidence = report.nativeEvidence;
-    throw error;
+    throw attachYoutubeCleanupEvidence(error);
   }
-  if (report.otherToolStatusCount) throw protocolError("UNSUPPORTED_NATIVE_TOOL_REPORT", 502);
+  if (report.otherToolStatusCount) throw attachYoutubeCleanupEvidence(protocolError("UNSUPPORTED_NATIVE_TOOL_REPORT", 502));
   const isAutoSearch = !isYoutube && body.native_search === "auto";
   const hasAmbiguousGoogleTrace =
     report.googleToolStatusCount > 0 ||
@@ -602,7 +535,7 @@ export async function runNativeToolTurn({ provider, accountId, body, onDelta, co
     report.rawSourceCount > 0 ||
     (Array.isArray(report.excludedUrls) && report.excludedUrls.length > 0);
   if (isYoutube) {
-    if (!report.youtubeToolReported) throw protocolError("NATIVE_YOUTUBE_NOT_OBSERVED", 502);
+    if (!report.youtubeToolReported) throw attachYoutubeCleanupEvidence(protocolError("NATIVE_YOUTUBE_NOT_OBSERVED", 502));
   } else if (!report.googleToolReported && (!isAutoSearch || hasAmbiguousGoogleTrace)) {
     throw protocolError("NATIVE_SEARCH_NOT_OBSERVED", 502);
   }

@@ -72,7 +72,7 @@ const frame = ({
       : mode === 3
         ? "Used 4 Neon High model"
         : mode === 1
-          ? "Used 4 Helium model"
+          ? "Used 4 Hydrogen model"
           : null;
   return {
     type: "frame",
@@ -195,8 +195,10 @@ for (const api of ["chat", "responses"])
       assert.equal(r.status, 200);
       assert.equal(f.seen.length, 1);
       assert.equal(f.seen[0].allowNativeTools, true);
-      assert.equal(f.seen[0].modeCategory, 3);
-      assert.equal(f.seen[0].thinkingLevel, 2);
+      assert.equal(f.seen[0].modeCategory, null);
+      assert.equal(f.seen[0].thinkingLevel, null);
+      assert.equal(f.seen[0].smartModelSelection, true);
+      assert.equal(f.seen[0].temporaryChat, true);
       assert.match(f.seen[0].messages[0].content, /Keep source URLs/);
       const raw = await r.text();
       assert.doesNotMatch(
@@ -238,6 +240,34 @@ for (const api of ["chat", "responses"])
       }
       assert.match(raw, /Final source https/);
     });
+test('Search always runs as Auto, named model or not; ordinary model identity cannot silently change', async t => {
+  const f = await setup(t, [frame({ mode: 6, thinking: 1, attribution: 'Used auto model selection' }), end]);
+  for (const api of ['chat', 'responses']) for (const stream of [false,true]) {
+    const r = await f.request(api, body(api,stream,{model:stream?'gemini-auto':undefined, thinking_level:undefined}));
+    const raw = await r.text();
+    assert.equal(r.status,200,raw.slice(0,180));
+    assert.match(raw,/"model":"gemini-auto"/);
+    assert.match(raw,/"googleToolReported":true/);
+    const o=f.seen.at(-1);
+    assert.equal(o.modeCategory,null);assert.equal(o.thinkingLevel,null);
+    assert.equal(o.smartModelSelection,true);assert.equal(o.temporaryChat,true);
+  }
+  const account = f.store.data.accounts[0];
+  const verified = {state:'verified',mode:3,attributionVerified:true,checkedAt:Date.now()};
+  account.providerStates = {'gemini-neon':verified};
+  const named=await f.request('chat',body('chat',false,{model:'gemini-neon'}));
+  assert.equal(named.status,200);assert.equal((await named.json()).model,'gemini-auto');
+  assert.deepEqual(account.providerStates['gemini-neon'],verified);
+  const ordinary=await setup(t,[frame({mode:6,thinking:1,tool:null,attribution:'Used auto model selection'}),end]);
+  const changed=await ordinary.request('chat',{model:'gemini-neon',messages:[{role:'user',content:'plain'}]});
+  assert.equal(changed.status,502);assert.equal((await changed.json()).error.code,'MODEL_DOWNGRADE_REJECTED');
+  for (const extra of [{tool:'gmail'}, {tool:null}, {mode:0}, {clientExtra:[v(11,1)]}]) {
+    const bad=await setup(t,[frame({mode:6,thinking:1,...extra}),end]);
+    const res=await bad.request('chat',body('chat',false,{model:'gemini-auto'}));
+    assert.equal(res.status,502);assert.doesNotMatch(await res.text(),/Final source/);
+  }
+});
+
 test("native opt-in rejects mixed tools/history, invalid modes/types and oversize before transport", async (t) => {
   const f = await setup(t);
   for (const extra of [
@@ -312,7 +342,6 @@ test("missing Google evidence, other tools and reset/permission failures withhol
       "NATIVE_STREAM_RESET",
     ],
     [[frame(), { ...end, grpcStatus: 9 }], "NATIVE_PRECONDITION_REQUIRED"],
-    [[frame({ mode: 6 }), end], "MODEL_DOWNGRADE_REJECTED"],
   ];
   for (const [events, code] of cases)
     for (const api of ["chat", "responses"]) {
@@ -346,7 +375,7 @@ test("native search medium effort keeps requested echo and resolved level 2", as
     assert.equal(response.headers.get("x-requested-thinking-level"), "2");
     assert.equal(response.headers.get("x-thinking-level"), "2");
     assert.equal(response.headers.get("x-reasoning-effort"), "medium");
-    assert.equal(f.seen[0].thinkingLevel, 2);
+    assert.equal(f.seen[0].thinkingLevel, null);
     const data = await response.json();
     assert.equal(data.native_search.googleToolReported, true);
     assert.equal(
@@ -760,197 +789,77 @@ test("decoder-through-HTTP deny-wins blocks citation when forceAccount webSource
   }
 });
 
-test("gemini-helium native_search works across Chat and Responses (JSON + SSE) for thinking levels 0/1/2, 0->1 promotion, and citations", async (t) => {
-  const answer = "Helium docs answer";
+test("native_search naming Neon, Argon, Helium or Hydrogen returns the Auto answer with citations, whatever model upstream reports", async (t) => {
+  const url = "https://docs.example.org/named";
   const citeMeta = [
-    citationMsg({ url: "https://docs.example.org/helium", start: 0, end: 13, title: "Helium Docs" }),
-    webSourceMsg({ url: "https://docs.example.org/helium", sourceTitle: "Helium Docs", forceAccount: false }),
+    citationMsg({ url, start: 0, end: 5, title: "Named Docs" }),
+    webSourceMsg({ url, sourceTitle: "Named Docs", forceAccount: false }),
   ];
-  for (const [effort, reqLevel, resolvedLevel] of [
-    ["medium", 2, 2],
-    ["low", 1, 1],
-    ["none", 0, 1],
-    ["none", 0, 0],
+  for (const [requestedModel, effort, reqLevel] of [
+    ["gemini-neon", "medium", 2],
+    ["gemini-argon", "low", 1],
+    ["gemini-helium", "none", 0],
+    ["gemini-hydrogen", "medium", 2],
   ]) {
-    for (const kind of ["chat", "responses"]) {
-      for (const stream of [false, true]) {
-        const f = await setup(t, [
-          frame({ text: answer, mode: 1, thinking: resolvedLevel, modelExtra: citeMeta }),
-          end,
-        ]);
-        const payload = kind === "chat"
-          ? { model: "gemini-helium", native_search: true, stream, reasoning_effort: effort, messages: [{ role: "user", content: "Latest release?" }] }
-          : { model: "gemini-helium", native_search: true, stream, reasoning: { effort }, input: "Latest release?" };
-        const res = await f.request(kind, payload);
-        assert.equal(res.status, 200);
-        assert.equal(res.headers.get("x-native-mode"), "1");
-        assert.equal(res.headers.get("x-requested-thinking-level"), String(reqLevel));
-        assert.equal(res.headers.get("x-thinking-level"), String(resolvedLevel));
-        assert.equal(res.headers.get("x-reasoning-effort"), effort);
-        if (!stream) {
+    for (const reported of [
+      { mode: 6, thinking: 1, attribution: "Used auto model selection" },
+      { mode: 1, thinking: 2, attribution: "Used 4 Hydrogen model" },
+      { mode: 3, thinking: 0, attribution: "Used 4 Neon High model" },
+      { mode: 6, thinking: 1, attribution: null },
+    ]) {
+      for (const kind of ["chat", "responses"]) {
+        for (const stream of [false, true]) {
+          const label = `${requestedModel} reported as mode ${reported.mode} (${kind}, stream=${stream})`;
+          const f = await setup(t, [frame({ text: "Named docs answer", ...reported, modelExtra: citeMeta }), end]);
+          const res = await f.request(kind, kind === "chat"
+            ? { model: requestedModel, native_search: true, stream, reasoning_effort: effort, messages: [{ role: "user", content: "Latest release?" }] }
+            : { model: requestedModel, native_search: true, stream, reasoning: { effort }, input: "Latest release?" });
           const raw = await res.text();
-          assert.doesNotMatch(raw, /Used 4 Helium model|"attribution"/);
-          const data = JSON.parse(raw);
-          assert.equal(data.model, "gemini-helium");
-          assert.equal(data.native_search.googleToolReported, true);
-          assert.equal(data.native_search.mappedAnnotationCount, 1);
-          const annotations = kind === "chat"
-            ? data.choices[0].message.annotations
-            : data.output[0].content[0].annotations;
-          assert.equal(annotations.length, 1);
-          assert.equal(annotations[0].url_citation?.url ?? annotations[0].url, "https://docs.example.org/helium");
-        } else {
-          const raw = await res.text();
-          assert.doesNotMatch(raw, /Used 4 Helium model|"attribution"/);
-          if (kind === "chat") {
-            const chunks = raw.split("\n").filter((x) => x.startsWith("data: ") && x !== "data: [DONE]").map((x) => JSON.parse(x.slice(6)));
-            const annotatedDelta = chunks.find((x) => Array.isArray(x.choices[0]?.delta?.annotations) && x.choices[0].delta.annotations.length > 0);
-            assert.ok(annotatedDelta, "Chat SSE must emit delta.annotations");
-            assert.equal(annotatedDelta.choices[0].delta.annotations[0].url_citation.url, "https://docs.example.org/helium");
-            const finishChunk = chunks.find((x) => x.choices[0]?.finish_reason === "stop");
-            assert.equal(finishChunk.model, "gemini-helium");
-            assert.equal(finishChunk.native_search.googleToolReported, true);
-          } else {
-            const eventsOut = raw.split("\n").filter((x) => x.startsWith("data: ")).map((x) => JSON.parse(x.slice(6)));
-            assert.ok(eventsOut.some((ev) => ev.type === "response.output_text.annotation.added" && ev.annotation?.url === "https://docs.example.org/helium"));
-            const completed = eventsOut.at(-1);
-            assert.equal(completed.response.model, "gemini-helium");
-            assert.equal(completed.response.native_search.googleToolReported, true);
-          }
+          assert.equal(res.status, 200, `${label}: ${raw.slice(0, 180)}`);
+          assert.equal(res.headers.get("x-native-mode"), String(reported.mode), label);
+          assert.equal(res.headers.get("x-requested-thinking-level"), String(reqLevel), label);
+          assert.equal(res.headers.get("x-thinking-level"), String(reported.thinking), label);
+          assert.equal(res.headers.get("x-reasoning-effort"), effort, label);
+          assert.doesNotMatch(raw, /Used (?:4|auto)|"attribution"/, label);
+          assert.match(raw, /Named docs answer/, label);
+
+          const events = stream
+            ? raw.split("\n").filter((x) => x.startsWith("data: ") && x !== "data: [DONE]").map((x) => JSON.parse(x.slice(6)))
+            : [JSON.parse(raw)];
+          const final = kind === "chat"
+            ? events.find((x) => x.native_search)
+            : stream ? events.at(-1).response : events[0];
+          assert.equal(final.model, "gemini-auto", label);
+          assert.equal(final.native_search.googleToolReported, true, label);
+          assert.equal(final.native_search.mappedAnnotationCount, 1, label);
+          const citedUrls = kind === "chat"
+            ? events.flatMap((x) => (x.choices[0]?.delta ?? x.choices[0]?.message)?.annotations ?? []).map((x) => x.url_citation.url)
+            : final.output[0].content[0].annotations.map((x) => x.url);
+          assert.deepEqual(citedUrls, [url], label);
+          if (kind === "responses" && stream)
+            assert.ok(events.some((x) => x.type === "response.output_text.annotation.added" && x.annotation?.url === url), label);
+
+          const sent = f.seen.at(-1);
+          assert.equal(f.seen.length, 1, label);
+          assert.equal(sent.modeCategory, null, label);
+          assert.equal(sent.thinkingLevel, null, label);
+          assert.equal(sent.smartModelSelection, true, label);
+          assert.equal(sent.temporaryChat, true, label);
+          assert.equal(sent.allowNativeTools, true, label);
         }
-        assert.equal(f.seen.at(-1).modeCategory, 1);
-        assert.equal(f.seen.at(-1).thinkingLevel, reqLevel);
-        assert.equal(f.seen.at(-1).allowNativeTools, true);
       }
     }
   }
 });
 
-test("gemini-neon (and gemini-argon alias) native_search works across Chat and Responses (JSON + SSE) for thinking levels 0/1/2, 0->1 promotion, and citations", async (t) => {
-  const answer = "Neon docs answer";
-  const citeMeta = [
-    citationMsg({ url: "https://docs.example.org/neon", start: 0, end: 9, title: "Neon Docs" }),
-    webSourceMsg({ url: "https://docs.example.org/neon", sourceTitle: "Neon Docs", forceAccount: false }),
-  ];
-  for (const [requestedModel, effort, reqLevel, resolvedLevel, attribution] of [
-    ["gemini-neon", "medium", 2, 2, "Used 4 Neon High model"],
-    ["gemini-neon", "low", 1, 1, "Used 4 Neon model"],
-    ["gemini-neon", "none", 0, 1, "Used 4 Neon model"],
-    ["gemini-neon", "minimal", 0, 0, "Used 4 Neon model"],
-    ["gemini-argon", "low", 1, 1, "Used 4 Neon model"],
-    ["gemini-argon", "none", 0, 1, "Used 4 Neon model"],
-  ]) {
-    for (const kind of ["chat", "responses"]) {
-      for (const stream of [false, true]) {
-        const f = await setup(t, [
-          frame({ text: answer, mode: 3, thinking: resolvedLevel, attribution, modelExtra: citeMeta }),
-          end,
-        ]);
-        const payload = kind === "chat"
-          ? { model: requestedModel, native_search: true, stream, reasoning_effort: effort, messages: [{ role: "user", content: "Latest release?" }] }
-          : { model: requestedModel, native_search: true, stream, reasoning: { effort }, input: "Latest release?" };
-        const res = await f.request(kind, payload);
-        assert.equal(res.status, 200);
-        assert.equal(res.headers.get("x-native-mode"), "3");
-        assert.equal(res.headers.get("x-requested-thinking-level"), String(reqLevel));
-        assert.equal(res.headers.get("x-thinking-level"), String(resolvedLevel));
-        assert.equal(res.headers.get("x-reasoning-effort"), effort);
-        const raw = await res.text();
-        assert.doesNotMatch(raw, /Used 4 Neon(?: High)? model|"attribution"/);
-        if (!stream) {
-          const data = JSON.parse(raw);
-          assert.equal(data.model, "gemini-neon");
-          assert.equal(data.native_search.googleToolReported, true);
-          assert.equal(data.native_search.mappedAnnotationCount, 1);
-          const annotations = kind === "chat"
-            ? data.choices[0].message.annotations
-            : data.output[0].content[0].annotations;
-          assert.equal(annotations.length, 1);
-          assert.equal(annotations[0].url_citation?.url ?? annotations[0].url, "https://docs.example.org/neon");
-        } else if (kind === "chat") {
-          const chunks = raw.split("\n").filter((x) => x.startsWith("data: ") && x !== "data: [DONE]").map((x) => JSON.parse(x.slice(6)));
-          const annotatedDelta = chunks.find((x) => Array.isArray(x.choices[0]?.delta?.annotations) && x.choices[0].delta.annotations.length > 0);
-          assert.ok(annotatedDelta, "Chat SSE must emit delta.annotations");
-          assert.equal(annotatedDelta.choices[0].delta.annotations[0].url_citation.url, "https://docs.example.org/neon");
-          const finishChunk = chunks.find((x) => x.choices[0]?.finish_reason === "stop");
-          assert.equal(finishChunk.model, "gemini-neon");
-          assert.equal(finishChunk.native_search.googleToolReported, true);
-        } else {
-          const eventsOut = raw.split("\n").filter((x) => x.startsWith("data: ")).map((x) => JSON.parse(x.slice(6)));
-          assert.ok(eventsOut.some((ev) => ev.type === "response.output_text.annotation.added" && ev.annotation?.url === "https://docs.example.org/neon"));
-          const completed = eventsOut.at(-1);
-          assert.equal(completed.response.model, "gemini-neon");
-          assert.equal(completed.response.native_search.googleToolReported, true);
-        }
-        assert.equal(f.seen.at(-1).modeCategory, 3);
-        assert.equal(f.seen.at(-1).thinkingLevel, reqLevel);
-        assert.equal(f.seen.at(-1).allowNativeTools, true);
-      }
-    }
-  }
-
-  // Unexpected thinking promotion (e.g. requested 0 -> resolved 2, or requested 1 -> resolved 2) fails closed with 502.
-  for (const [reqLevel, resolvedLevel] of [[0, 2], [1, 2], [1, 0]]) {
-    const f = await setup(t, [
-      frame({ text: "Leaked neon mismatch", mode: 3, thinking: resolvedLevel, attribution: "Used 4 Neon model" }),
-      end,
-    ]);
-    const res = await f.request("chat", {
-      model: "gemini-neon",
-      native_search: true,
-      thinking_level: reqLevel,
-      messages: [{ role: "user", content: "Check level mismatch" }],
-    });
-    assert.equal(res.status, 502, `neon ${reqLevel}->${resolvedLevel}`);
-    const raw = await res.text();
-    assert.equal(JSON.parse(raw).error.code, "NATIVE_THINKING_MISMATCH");
-    assert.doesNotMatch(raw, /Leaked neon mismatch/);
-  }
-});
-
-test("gemini-helium native_search fails closed on wrong mode, wrong attribution, or missing attribution across JSON and SSE", async (t) => {
-  const cases = [
-    { label: "wrong mode 3", frameOpts: { mode: 3, thinking: 2, attribution: "Used 4 Neon High model" } },
-    { label: "mode 1 with Neon attribution", frameOpts: { mode: 1, thinking: 2, attribution: "Used 4 Neon High model" } },
-    { label: "mode 1 with legacy Flash attribution", frameOpts: { mode: 1, thinking: 2, attribution: "Used 3.5 Flash model" } },
-    { label: "mode 1 with missing attribution", frameOpts: { mode: 1, thinking: 2, attribution: null } },
-  ];
-  for (const { label, frameOpts } of cases) {
-    for (const kind of ["chat", "responses"]) {
-      for (const stream of [false, true]) {
-        const f = await setup(t, [
-          frame({
-            text: "Leaked helium text should never be released",
-            ...frameOpts,
-            modelExtra: [
-              citationMsg({ url: "https://docs.example.org/leaked", start: 0, end: 6, title: "Leaked" }),
-            ],
-          }),
-          end,
-        ]);
-        const payload = kind === "chat"
-          ? { model: "gemini-helium", native_search: true, stream, messages: [{ role: "user", content: "Check attribution" }] }
-          : { model: "gemini-helium", native_search: true, stream, input: "Check attribution" };
-        const res = await f.request(kind, payload);
-        assert.equal(res.status, 502, `${label} (${kind}, stream=${stream})`);
-        const raw = await res.text();
-        assert.equal(JSON.parse(raw).error.code, "MODEL_DOWNGRADE_REJECTED", label);
-        assert.doesNotMatch(raw, /Leaked helium text|docs\.example\.org\/leaked/);
-      }
-    }
-  }
-});
-
-test("native_search propagates internal attribution and passive quota without exposing attribution publicly, preserves 429/422 statuses, rotates on quota failover, and requires observed completion", async (t) => {
-  const floatField = (n, val) => { const b = Buffer.alloc(4); b.writeFloatLE(val); return Buffer.concat([Buffer.from([n * 8 + 5]), b]); };
-  const passiveQuotaField = m(20, m(1, Buffer.concat([v(2, 1), v(4, 50), m(5, v(1, 1700000000)), floatField(7, 2), floatField(8, 8)])));
-
+test("native_search keeps attribution private, never verifies the named model, preserves 429/422 statuses, rotates on quota failover, and requires observed completion", async (t) => {
+  // A Search answer comes from Auto, so it says nothing about access to the named model.
   for (const [model, mode, attr] of [
     ["gemini-neon", 3, "Used 4 Neon High model"],
-    ["gemini-helium", 1, "Used 4 Helium model"],
+    ["gemini-helium", 1, "Used 4 Hydrogen model"],
   ]) {
     const f = await setup(t, [
-      frame({ text: `Verified ${model} answer`, mode, thinking: 2, attribution: attr, clientExtra: [passiveQuotaField] }),
+      frame({ text: `Answer for ${model}`, mode, thinking: 2, attribution: attr }),
       end,
     ]);
     const res = await f.request("chat", {
@@ -960,12 +869,8 @@ test("native_search propagates internal attribution and passive quota without ex
     });
     assert.equal(res.status, 200);
     const raw = await res.text();
-    assert.doesNotMatch(raw, /Used 4 (Neon High|Helium) model|"attribution"/);
-    const saved = f.store.data.accounts[0];
-    assert.equal(saved.providerStates?.[model]?.state, "verified");
-    assert.equal(saved.providerStates?.[model]?.mode, mode);
-    assert.equal(saved.providerStates?.[model]?.attributionVerified, true);
-    assert.equal(saved.quota?.budgets?.[0]?.available, 2);
+    assert.doesNotMatch(raw, /Used 4 (Neon High|Hydrogen) model|"attribution"/);
+    assert.equal(f.store.data.accounts[0].providerStates?.[model], undefined);
   }
 
   // Quota downgrade reason 8 -> 429 NATIVE_QUOTA_INSUFFICIENT (relies on errorStatus propagation)
@@ -1054,7 +959,7 @@ test("native_search propagates internal attribution and passive quota without ex
       openTurn: () => {
         const turnEvents = attempts++ === 0
           ? [firstFrame, end]
-          : [frame({ text: "Failover helium answer", mode: 1, thinking: 2 }), end];
+          : [frame({ text: "Failover hydrogen answer", mode: 1, thinking: 2 }), end];
         return { cancel() {}, events: (async function* () { yield* turnEvents; })() };
       },
     });
@@ -1112,6 +1017,7 @@ test("native_search supports static user images across Chat/Responses JSON/SSE w
         images: options.images,
         modeCategory: options.modeCategory,
         thinkingLevel: options.thinkingLevel,
+        smartModelSelection: options.smartModelSelection,
         temporaryChat: options.temporaryChat,
         allowNativeTools: options.allowNativeTools,
         nativeToolMode: options.nativeToolMode,
@@ -1135,9 +1041,9 @@ test("native_search supports static user images across Chat/Responses JSON/SSE w
         events: (async function* () {
           yield frame({
             text: "Found match from image search.",
-            mode: options.modeCategory,
-            thinking: options.thinkingLevel,
-            attribution: options.modeCategory === 3 ? "Used 4 Neon model" : "Used 4 Helium model",
+            mode: 6,
+            thinking: 1,
+            attribution: "Used auto model selection",
             modelExtra: citeMeta,
           });
           yield end;
@@ -1462,7 +1368,7 @@ test("Issues #29 & #30 HTTP integration: field-8 thought summary, [span_N] strip
               text: rawSpanText,
               mode: 1,
               thinking: 1,
-              attribution: "Used 4 Helium model",
+              attribution: "Used 4 Hydrogen model",
               statuses: [googleFinalStatus],
               modelExtra: [
                 citationMsg({ url: "https://example.org/release", start: citeStartByte, end: citeEndByte, title: "Release Notes" }),
@@ -1524,7 +1430,7 @@ test("Issues #29 & #30 HTTP integration: field-8 thought summary, [span_N] strip
   assert.equal((await badRes.json()).error.code, "UNSUPPORTED_NATIVE_TOOL_REPORT");
 
   // #29: Helium level 1 strips [span_N] markers cleanly and aligns url_citation offsets across Chat & Responses (JSON & SSE)
-  scenario = "helium_span_markers";
+  scenario = "hydrogen_span_markers";
   const expectedCiteStart = expectedCleanText.indexOf("updated API.");
   const expectedCiteEnd = expectedCleanText.length;
 
@@ -1621,7 +1527,7 @@ test("Issues #29 & #30 HTTP integration: field-8 thought summary, [span_N] strip
               text: jsonText,
               mode: 1,
               thinking: 1,
-              attribution: "Used 4 Helium model",
+              attribution: "Used 4 Hydrogen model",
               complete: true,
             }),
           };
@@ -1663,7 +1569,7 @@ test("Issues #29 & #30 HTTP integration: field-8 thought summary, [span_N] strip
                 text: cumulativeSnapshots[i],
                 mode: 1,
                 thinking: 1,
-                attribution: "Used 4 Helium model",
+                attribution: "Used 4 Hydrogen model",
                 complete: i === cumulativeSnapshots.length - 1,
               }),
             };

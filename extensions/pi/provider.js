@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import { createGeminiOAuthAuth } from './auth.js';
 import { createGeminiStreamHandler, resolvePiPrefixCache, resolvePiStreamThoughts } from './stream.js';
-import { MODEL_SPECS } from '../../src/openai-contract.mjs';
+import { FREE_TIER_MODELS, MODEL_SPECS } from '../../src/openai-contract.mjs';
 import { fetchGoogleUsageInfo as defaultFetchGoogleUsageInfo } from '../../src/gateway/quota-transport.mjs';
-import { fetchGoogleSubscription as defaultFetchGoogleSubscription } from '../../src/gateway/subscription-transport.mjs';
+import { fetchGoogleHistory as dfltHistoryRead, fetchGoogleSubscription as defaultFetchGoogleSubscription } from '../../src/gateway/subscription-transport.mjs';
 import { decodeUsageInfo as defaultDecodeUsageInfo, sortQuotaUsageRows } from '../../src/gateway/quota.mjs';
 import { decodeSubscription as defaultDecodeSubscription, isModelExcludedForTier } from '../../src/gateway/subscription.mjs';
 
@@ -26,7 +26,12 @@ export function filterGeminiModels(models, credential) {
       ? credential.subscriptionTier
       : undefined;
   if (tier === 'free') {
-    return models.filter((m) => m.provider !== PROVIDER_ID || m.id === 'gemini-auto');
+    // With no saved choice Pi starts on the first listed model, so list ours in FREE_TIER_MODELS
+    // order (default first). Other providers keep their positions.
+    const own = FREE_TIER_MODELS.flatMap((id) => models.filter((m) => m.provider === PROVIDER_ID && m.id === id));
+    return models
+      .filter((m) => m.provider !== PROVIDER_ID || FREE_TIER_MODELS.includes(m.id))
+      .map((m) => (m.provider === PROVIDER_ID ? own.shift() : m));
   }
   return models.filter((m) => m.provider !== PROVIDER_ID || !isModelExcludedForTier(m.id, tier));
 }
@@ -56,12 +61,33 @@ export const MODELS = Object.freeze(
   })),
 );
 
+export const geminiHistoryLabel = (v) => (v === true ? 'ON' : v === false ? 'OFF' : 'Unknown');
+
+// Code-only errors: upstream text is never surfaced.
+const historyCode = (err, fallback) =>
+  typeof err?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(err.code) ? err.code : fallback;
+
+const historyStatusLine = (v) =>
+  `Gemini History: ${geminiHistoryLabel(v)}` +
+  (v === true
+    ? " — explicit models work normally (chats may be saved to this account's Gemini history; use a dedicated account)."
+    : v === false
+      ? ' — Google forces Auto model selection while History is off, so explicit models (gemini-neon, gemini-helium, gemini-carbon) will fail until turned on at https://myactivity.google.com/product/gemini.'
+      : ' — no explicit Gemini Apps Activity setting returned.');
+
+const deliverNotice = (ctx, msg, level = 'info', { stderr } = {}) => {
+  if (ctx?.hasUI !== false && typeof ctx?.ui?.notify === 'function') {
+    try { ctx.ui.notify(msg, level); return true; } catch { return false; }
+  }
+  try { stderr.write(msg + '\n'); return true; } catch { return false; }
+};
+
 export function formatQuotaDisplay(usageInfo, subscriptionInfo) {
   const tier = subscriptionInfo?.tier;
   const label = tier && tier !== 'unknown' ? SUBSCRIPTION_LABELS[tier] || tier : null;
   const header = label
     ? tier === 'free'
-      ? `Gemini Subscription: ${label} (available model: gemini-auto)`
+      ? `Gemini Subscription: ${label} (available models: ${FREE_TIER_MODELS.join(', ')})`
       : `Gemini Subscription: ${label}`
     : null;
   if (!usageInfo?.usageRows?.length) {
@@ -132,6 +158,7 @@ export function createGeminiAppProvider({
   auth,
   fetchGoogleSubscription,
   fetchGoogleUsageInfo,
+  fetchGoogleHistory,
   decodeSubscription,
   ...streamDependencies
 }) {
@@ -145,6 +172,7 @@ export function createGeminiAppProvider({
     createGeminiOAuthAuth({
       ...(fetchGoogleSubscription ? { fetchGoogleSubscription } : {}),
       ...(fetchGoogleUsageInfo ? { fetchGoogleUsageInfo } : {}),
+      ...(fetchGoogleHistory ? { fetchGoogleHistory } : {}),
       ...(decodeSubscription ? { decodeSubscription } : {}),
     });
   const resolvedAuth = {
@@ -173,7 +201,6 @@ export function createGeminiAppProvider({
     resolveCredentialIdentity: lineage.resolve,
     ...streamDependencies,
   });
-
   return createProvider({
     id: PROVIDER_ID,
     name: 'Google Gemini App',
@@ -193,6 +220,8 @@ export function registerGeminiAppExtension(pi, dependencies = {}) {
   const fetchSub = dependencies?.fetchGoogleSubscription || (dependencies?.fetchGoogleUsageInfo ? null : defaultFetchGoogleSubscription);
   const decodeUsage = dependencies?.decodeUsageInfo || defaultDecodeUsageInfo;
   const decodeSub = dependencies?.decodeSubscription || defaultDecodeSubscription;
+  const historyFetch = dependencies?.fetchGoogleHistory || dfltHistoryRead;
+  const stderr = dependencies?.stderr ?? process.stderr;
   let sessionStreamThoughts =
     dependencies?.streamThoughts !== undefined
       ? Boolean(dependencies.streamThoughts)
@@ -209,6 +238,7 @@ export function registerGeminiAppExtension(pi, dependencies = {}) {
       auth,
       fetchGoogleSubscription: _ignoredFetchSub,
       fetchGoogleUsageInfo: _ignoredFetchUsage,
+      fetchGoogleHistory: _ignoredFetchHistory,
       decodeUsageInfo: _ignoredDecodeUsage,
       decodeSubscription: _ignoredDecodeSub,
       ...streamDependencies
@@ -219,6 +249,7 @@ export function registerGeminiAppExtension(pi, dependencies = {}) {
       createGeminiOAuthAuth({
         ...(dependencies?.fetchGoogleSubscription ? { fetchGoogleSubscription: dependencies.fetchGoogleSubscription } : {}),
         ...(dependencies?.fetchGoogleUsageInfo ? { fetchGoogleUsageInfo: dependencies.fetchGoogleUsageInfo } : {}),
+        ...(dependencies?.fetchGoogleHistory ? { fetchGoogleHistory: dependencies.fetchGoogleHistory } : {}),
         ...(dependencies?.decodeSubscription ? { decodeSubscription: dependencies.decodeSubscription } : {}),
       });
     const streamHandler = createGeminiStreamHandler({
@@ -337,6 +368,32 @@ export function registerGeminiAppExtension(pi, dependencies = {}) {
           : 'Gemini live thought streaming disabled for this session (full automatic pre-output recovery restored).',
         'info',
       );
+    },
+  });
+
+  // Read-only diagnostic check for `bard_activity_enabled` (no chat contents, no writes).
+  pi.registerCommand('gemini-history', {
+    description: 'Check the Gemini Apps Activity (History) setting for this account (read-only)',
+    handler: async (args, ctx) => {
+      const raw = typeof args === 'string' ? args.trim().toLowerCase() : '';
+      const action = raw === '' ? 'status' : raw;
+      const say = (msg, level) => deliverNotice(ctx, msg, level, { stderr });
+      const rpc = { timeoutMs: 10_000, signal: ctx?.signal };
+      if (action !== 'status') {
+        return say('Usage: /gemini-history [status] (read-only; manage Gemini History at https://myactivity.google.com/product/gemini)', 'warning');
+      }
+      let t = null;
+      try {
+        const key = await ctx?.modelRegistry?.getApiKeyForProvider?.('gemini-app');
+        if (typeof key === 'string' && key) t = key;
+      } catch {}
+      if (!t) return say('No active Gemini App token. Run /login gemini-app to sign in.', 'warning');
+      try {
+        const value = await historyFetch(t, rpc);
+        return say(historyStatusLine(value), value === false ? 'warning' : 'info');
+      } catch (err) {
+        return say(`Gemini History: Unknown — could not read this account's setting (${historyCode(err, 'HISTORY_CHECK_FAILED')}).`, 'warning');
+      }
     },
   });
 }

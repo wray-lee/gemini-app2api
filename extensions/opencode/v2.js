@@ -9,6 +9,7 @@ import { acceptGoogleMainTerms as defaultAcceptGoogleMainTerms } from '../../src
 import { fetchGoogleSubscription as defaultFetchGoogleSubscription } from '../../src/gateway/subscription-transport.mjs';
 import { decodeSubscription as defaultDecodeSubscription } from '../../src/gateway/subscription.mjs';
 import { identifyGoogleAccount as defaultIdentifyGoogleAccount } from '../../src/gateway/oauth-identity.mjs';
+import { FREE_TIER_MODELS } from '../../src/openai-contract.mjs';
 import { DEFAULT_OAUTH_PROFILE } from '../../src/gateway/oauth-client-defaults.mjs';
 import { ContinuationCache } from '../../src/gateway/continuation-cache.mjs';
 import { resolveOAuthConfig } from '../pi/auth.js';
@@ -20,6 +21,7 @@ import {
   resolveOpenCodePrefixCache,
   resolveOpenCodeStreamThoughts,
   resolveOpenCodeTimeoutMs,
+  GEMINI_HISTORY_PRIVACY_NOTICE,
 } from './auth.js';
 
 export const OPENCODE_V2_PLUGIN_ID = 'opencode-gemini-app';
@@ -892,8 +894,8 @@ export function createGeminiAppOpenCodeV2Plugin(deps = {}) {
               return {
                 url: authUrl,
                 instructions: acceptTerms
-                  ? 'Complete Google sign-in in your browser, or paste the full localhost redirect URL (containing code=...) if running remotely. Completing sign-in also accepts native Gemini Terms of Service on your behalf (set GEMINI_OPENCODE_ACCEPT_TERMS=0 to opt out).'
-                  : 'Complete Google sign-in in your browser, or paste the full localhost redirect URL (containing code=...) if running remotely. Native Gemini Terms of Service acceptance is disabled (GEMINI_OPENCODE_ACCEPT_TERMS=0).',
+                  ? `Complete Google sign-in in your browser, or paste the full localhost redirect URL (containing code=...) if running remotely. Completing sign-in also accepts native Gemini Terms of Service on your behalf (set GEMINI_OPENCODE_ACCEPT_TERMS=0 to opt out).\n\n${GEMINI_HISTORY_PRIVACY_NOTICE}`
+                  : `Complete Google sign-in in your browser, or paste the full localhost redirect URL (containing code=...) if running remotely. Native Gemini Terms of Service acceptance is disabled (GEMINI_OPENCODE_ACCEPT_TERMS=0).\n\n${GEMINI_HISTORY_PRIVACY_NOTICE}`,
                 mode: 'auto',
                 callback,
                 async submit(redirect) {
@@ -1010,7 +1012,7 @@ export function createGeminiAppOpenCodeV2Plugin(deps = {}) {
             // Neon and Carbon are excluded on Free and Plus plans; Pro and Ultra keep them alongside their other models.
             if (!freeTier && !isModelExcludedForTier('gemini-neon', activeTier) && !isModelExcludedForTier('gemini-carbon', activeTier)) return;
             for (const model of editor.list(PROVIDER_ID)) {
-              if (freeTier ? model.id !== 'gemini-auto' : isModelExcludedForTier(model.id, activeTier)) {
+              if (freeTier ? !FREE_TIER_MODELS.includes(model.id) : isModelExcludedForTier(model.id, activeTier)) {
                 editor.update(model.providerID, model.id, (draft) => {
                   draft.enabled = false;
                 });
