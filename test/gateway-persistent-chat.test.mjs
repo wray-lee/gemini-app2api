@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fixture } from "./gateway-fixture.mjs";
+import { fixture, PASSWORD as PASSWORD_FIXTURE } from "./gateway-fixture.mjs";
+import { createGateway } from "../src/gateway/app.mjs";
 import { PersistentConversationLedger, PERSISTENT_LEDGER_RETENTION_MARGIN_MS } from "../src/gateway/persistent-conversation-ledger.mjs";
 import { DEFAULT_CONTINUATION_IDLE_TTL_MS } from "../src/gateway/continuation-cache.mjs";
 import { StateStore, parsePrefixCacheEnv } from "../src/gateway/state.mjs";
@@ -278,6 +279,115 @@ test("gateway flag on: ordinary chat omits temporaryChat at provider, ledger rec
   const raw = JSON.stringify(overview.persistentChat);
   assert.ok(!raw.includes("synthetic-persistent-conversation"), "overview never exposes ids");
   assert.ok(!raw.includes("synthetic-access"), "overview never exposes tokens");
+});
+
+test("ledger: CLEANUP_NOT_FOUND drops as deleted; CLEANUP_REJECTED keeps backoff retry", async (t) => {
+  const dir = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || "/tmp", "ledger-test3-"));
+  let now = 1_700_000_000_000;
+  let deleteResult = { ok: false, code: "CLEANUP_NOT_FOUND" };
+  const deletions = [];
+  const ledger = new PersistentConversationLedger({
+    directory: dir,
+    retentionTtlMs: 1000,
+    now: () => now,
+    getAccessToken: async () => "tok",
+    accountExists: () => true,
+    deleteConversation: async (token, cid) => { deletions.push(cid); return deleteResult; },
+  });
+  try {
+    ledger.record("acc-0", "conv-nf");
+    ledger.settleTurn(["conv-nf"]);
+    await tick(); await tick();
+    assert.equal(ledger.snapshot().size, 0, "NOT_FOUND drops entry");
+    assert.equal(ledger.snapshot().deleted, 1);
+    assert.equal(ledger.snapshot().failed, 0);
+    deleteResult = { ok: false, code: "CLEANUP_REJECTED" };
+    ledger.record("acc-0", "conv-rej");
+    ledger.settleTurn(["conv-rej"]);
+    await tick(); await tick();
+    assert.equal(ledger.snapshot().size, 1, "REJECTED keeps entry for backoff");
+    assert.equal(ledger.snapshot().failed, 1);
+    assert.equal(ledger.snapshot().deleted, 1, "REJECTED is not counted as deleted");
+    deleteResult = { ok: true };
+    now += 60_000;
+    await ledger.sweep();
+    await tick(); await tick();
+    assert.equal(ledger.snapshot().size, 0, "retry after backoff deletes");
+  } finally {
+    await ledger.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gateway playground turn settles and deletes its persistent conversation", async (t) => {
+  const deletions = [];
+  const f = await fixture({
+    turns: ["Synthetic answer"],
+    allowPersistentChat: true,
+    deleteConversation: async (token, cid) => { deletions.push(cid); return { ok: true }; },
+  });
+  t.after(() => f.close());
+  const res = await fetch(f.base + "/admin/api/playground", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: f.cookie, Origin: f.base, "X-CSRF-Token": f.csrf },
+    body: JSON.stringify(chat),
+  });
+  assert.equal(res.status, 200);
+  await res.arrayBuffer();
+  for (let i = 0; i < 20 && !deletions.length; i++) await tick();
+  assert.ok(deletions.includes("synthetic-persistent-conversation"), "playground settle deleted conversation");
+  await tick(); await tick();
+  assert.equal(f.persistentLedger.snapshot().size, 0);
+  assert.equal(f.persistentLedger.snapshot().inFlight, 0, "inFlight drained after playground settle");
+});
+
+test("custom provider: persistent mismatch rejected; injected observer wrapped into ledger", async (t) => {
+  const dir = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || "/tmp", "gw-custom-provider-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new StateStore({ directory: dir, adminPassword: PASSWORD_FIXTURE });
+  const fakeProvider = { persistentChat: true, runTurn: async () => ({ content: "ok", calls: [] }) };
+  assert.throws(
+    () => createGateway({ store, provider: fakeProvider, allowPersistentChat: false }),
+    (e) => e.code === "PROVIDER_PERSISTENT_CHAT_MISMATCH",
+  );
+  // flag on + injected provider: app wraps onConversationObserved into the ledger
+  const deletions = [];
+  const observed = [];
+  const provider2 = {
+    persistentChat: true,
+    onConversationObserved: (acc, cid) => observed.push([acc, cid]),
+    runTurn: async (accountId, body, onDelta, context) => {
+      provider2.onConversationObserved(accountId, "conv-custom-1");
+      throw Object.assign(new Error("synthetic failure"), { code: "NATIVE_TURN_FAILED", status: 502, persistentConversationIds: ["conv-custom-1"] });
+    },
+  };
+  const store2 = new StateStore({ directory: dir, adminPassword: PASSWORD_FIXTURE });
+  store2.data.accounts.push({ id: "acc-0", label: "Fixture", enabled: true, status: "ready", refreshToken: "synthetic", createdAt: Date.now() });
+  store2.save();
+  const app = createGateway({
+    store: store2,
+    accounts: { list: () => [{ id: "acc-0", enabled: true, status: "ready", authenticationStatus: "signed_in" }], getValidAccessToken: async () => "tok", recordProviderSuccess() {}, recordUpstreamError() {}, close() {} },
+    provider: provider2,
+    allowPersistentChat: true,
+    allowFailover: false,
+    deleteConversation: async (token, cid) => { deletions.push(cid); return { ok: true }; },
+  });
+  try {
+    const base = await app.listen({ host: "127.0.0.1", port: 0 });
+    const key = store2.createKey("synthetic");
+    const res = await fetch(base + "/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + key.key, "Content-Type": "application/json" },
+      body: JSON.stringify(chat),
+    });
+    assert.equal(res.status, 502);
+    await res.arrayBuffer();
+    assert.ok(observed.some(([, c]) => c === "conv-custom-1"), "injected observer still called");
+    for (let i = 0; i < 20 && !deletions.length; i++) await tick();
+    assert.ok(deletions.includes("conv-custom-1"), "wrapped observer recorded into ledger and settle deleted");
+  } finally {
+    await app.close();
+  }
 });
 
 test("gateway flag off: byte-identical wire options (temporaryChat true, no clientVersion)", async (t) => {

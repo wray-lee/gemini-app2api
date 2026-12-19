@@ -422,6 +422,9 @@ export function createGateway({
   if (typeof allowPersistentChat !== "boolean") {
     throw fault("INVALID_PERSISTENT_CHAT", 400);
   }
+  if (provider && provider.persistentChat === true && !allowPersistentChat) {
+    throw fault("PROVIDER_PERSISTENT_CHAT_MISMATCH");
+  }
   if (typeof chatStreamThoughts !== "boolean") {
     throw fault("INVALID_CHAT_STREAM_THOUGHTS", 400);
   }
@@ -488,6 +491,17 @@ export function createGateway({
     callbackHost,
     onChange: auditEvent,
   });
+  if (provider && allowPersistentChat && persistentLedger) {
+    // A caller-injected provider must capture persistent ids into the ledger
+    // exactly like the built-in one; wrap its observer instead of losing ids.
+    const injectedObserver = typeof provider.onConversationObserved === "function"
+      ? provider.onConversationObserved
+      : null;
+    provider.onConversationObserved = (accountId, conversationId) => {
+      persistentLedger.record(accountId, conversationId);
+      injectedObserver?.(accountId, conversationId);
+    };
+  }
   provider ??= new protocol.NativeDirectProvider(accounts, {
     openTurn,
     uploadImages,
@@ -753,7 +767,10 @@ export function createGateway({
     let continuationTurn = null;
     const persistentObserved = new Set();
     let persistentLiveConvId = null;
-    const persistentActive = Boolean(persistentLedger) && !accountTestId && !playground && !canonical.native_search && !canonical.native_youtube;
+    // Playground/account-test turns still create recorded conversations on the
+    // persistent wire (record already ran via onConversationObserved), so they
+    // must settle here too or inFlight never drains and the sweeper skips them.
+    const persistentActive = Boolean(persistentLedger) && !canonical.native_search && !canonical.native_youtube;
     let prefixCacheCommitRejection = null;
     res.setHeader("X-Request-ID", id);
     res.setHeader("X-Gemini-Provider-Attempts", "0");
@@ -924,7 +941,7 @@ export function createGateway({
       await delivery.complete(result);
       continuationTurn.commit(result, { incomplete: outputIncomplete });
       prefixCacheCommitRejection = continuationTurn.commitRejection;
-      if (persistentActive) {
+      if (persistentActive && !playground && !accountTestId) {
         if (result.continuationHandle?.conversationId && continuationTurn.commitRejection === null && !outputIncomplete) {
           persistentLiveConvId = result.continuationHandle.conversationId;
           persistentLedger.touch(accountId, persistentLiveConvId);

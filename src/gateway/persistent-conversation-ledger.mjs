@@ -255,11 +255,9 @@ export class PersistentConversationLedger {
       } catch {
         result = { ok: false };
       }
-      // deleteNativeConversation collapses every non-zero gRPC status into
-      // CLEANUP_REJECTED, so an already-deleted/not-found id (gRPC 5) cannot be
-      // distinguished from other rejections; for ids we recorded under the owning
-      // account it is treated as deleted rather than retried to the drop bound.
-      if (result?.ok === true || result?.code === "CLEANUP_REJECTED") { // CLEANUP_REJECTED: already-deleted/not-found is success-equivalent (see note below)
+      // Only confirmed deletion and NOT_FOUND (already gone) drop the entry;
+      // any other rejection (perm/auth, transient) keeps backoff/retry.
+      if (result?.ok === true || result?.code === "CLEANUP_NOT_FOUND") {
         this.#entries.delete(conversationId);
         this.#startupEligible.delete(conversationId);
         this.#deleted++;

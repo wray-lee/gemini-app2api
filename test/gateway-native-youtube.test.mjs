@@ -598,6 +598,9 @@ test("deleteNativeConversation encodes DeleteConversation protobuf payload and f
   const rejected = await deleteNativeConversation("tok-clean", "conv_abc_99", { connect: mockConnect(7) });
   assert.deepEqual(rejected, { ok: false, code: "CLEANUP_REJECTED" });
 
+  const notFound = await deleteNativeConversation("tok-clean", "conv_abc_99", { connect: mockConnect(5) });
+  assert.deepEqual(notFound, { ok: false, code: "CLEANUP_NOT_FOUND" });
+
   const invalidGrpc = await deleteNativeConversation("tok-clean", "conv_abc_99", { connect: mockConnect(99) });
   assert.deepEqual(invalidGrpc, { ok: false, code: "CLEANUP_REJECTED" });
 

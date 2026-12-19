@@ -122,6 +122,9 @@ export async function deleteNativeConversation(
         }
         if (!invalidStatus && httpStatus === 200 && grpcStatus === 0) {
           finish({ ok: true });
+        } else if (!invalidStatus && grpcStatus === 5) {
+          // NOT_FOUND only: the id is already gone, so deletion is complete.
+          finish({ ok: false, code: "CLEANUP_NOT_FOUND" });
         } else {
           finish({ ok: false, code: "CLEANUP_REJECTED" });
         }
