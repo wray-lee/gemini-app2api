@@ -139,10 +139,19 @@ function frameInfo(bytes, { includeThoughts = false, preferWrappedThought = fals
   const info = decodeClientGenerateResponseFields(fields, { includeModels: false });
   if (info.hasToolOperations) fail('UNSUPPORTED_NATIVE_TOOL_EVENT');
   // Search/YouTube inspect typed reports in their buffered wrapper. Ordinary
-  // turns permit no native invocations, including when using caller functions.
+  // turns reject foreign/unclassified native tool reports, while tolerating
+  // unsolicited upstream google-search status frames emitted on non-temporary
+  // thinking turns without leaking citations or bypassing field-7 tool-op guards.
   if (!nativeToolTurn && fields.some(f => f.number === 6 || f.number === 8)) {
     let unexpected = true;
-    try { unexpected = inspectNativeToolReports(fields).unexpected > 0; } catch {}
+    try {
+      const report = inspectNativeToolReports(fields);
+      unexpected = report.unexpected > 0;
+      if (unexpected) {
+        const googleReport = inspectNativeToolReports(fields, 'google');
+        if (googleReport.unexpected === 0) unexpected = false;
+      }
+    } catch {}
     if (unexpected) fail('UNSUPPORTED_NATIVE_TOOL_REPORT');
   }
   for (const n of [9, 11]) {

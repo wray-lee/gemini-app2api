@@ -357,6 +357,23 @@ test('FAST accepts Helium only with mode 1 and rejects unverified native operati
   }
 });
 
+test('ordinary turns tolerate unsolicited upstream google search status reports while rejecting foreign tools', async () => {
+  const { parse } = await import('../protobuf.mjs');
+  const good = frame('ok', { mode: 1, attribution: 'Used Helium High model' });
+  const googleStatus = m(1003, m(1, m(6, m(2, Buffer.concat([m(1, Buffer.from('google')), v(3, 1)])))));
+  const okRes = await fixture([event(googleStatus), event(good), end()]).p.runTurn('a', request({ model: 'gemini-helium' }));
+  assert.equal(okRes.content, 'ok');
+  assert.ok(parse(Buffer.alloc(0)).length === 0);
+
+  for (const toolId of ['gmail', 'youtube_tool', 'music_gen']) {
+    const foreign = m(1003, m(1, m(8, m(2, Buffer.concat([m(1, Buffer.from(toolId)), v(3, 4)])))));
+    await assert.rejects(
+      fixture([event(frame('partial', { complete: false })), event(foreign), end()]).p.runTurn('a', request(), () => {}, { incremental: true }),
+      err => err.code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' && err.unverifiedOutput && !err.partialResult,
+    );
+  }
+});
+
 test('all wire modes disable personal context independently of temporary chat, without selecting an Agent feature', async () => {
   const {buildClientGenerate} = await import('../robin-current.mjs');
   const {parse} = await import('../protobuf.mjs');
