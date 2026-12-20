@@ -182,9 +182,12 @@ export class Accounts {
     if (typeof id !== 'string' || !id) return NATIVE_CLIENT_TYPE;
     let account = null;
     try { account = this.record(id); } catch { return NATIVE_CLIENT_TYPE; }
-    return account?.clientType === NATIVE_DESKTOP_CLIENT_TYPE
-      ? NATIVE_DESKTOP_CLIENT_TYPE
-      : NATIVE_CLIENT_TYPE;
+    if (account?.clientType === NATIVE_DESKTOP_CLIENT_TYPE) return NATIVE_DESKTOP_CLIENT_TYPE;
+    // Accounts bound to a custom client before this field existed have no recorded
+    // type; a custom client is a non-mobile family, so treat it as desktop rather
+    // than silently presenting it as the mobile client and failing on metadata.
+    if (account?.clientType === undefined && account?.oauthClient?.clientId) return NATIVE_DESKTOP_CLIENT_TYPE;
+    return NATIVE_CLIENT_TYPE;
   }
   config(account = null) {
     const p = this.store.data.profile;

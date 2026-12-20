@@ -139,6 +139,9 @@ test("a bound desktop client records the desktop request-metadata client type", 
   assert.equal(accounts.clientTypeFor(account.id), 1);
   // Unknown or removed accounts fall back to the historical mobile type.
   assert.equal(accounts.clientTypeFor("acc_missing"), 21);
+  // A binding written before the field existed is treated as the desktop family.
+  delete account.clientType;
+  assert.equal(accounts.clientTypeFor(account.id), 1);
 });
 
 test("terms acceptance uses the account's own client type", async () => {
