@@ -237,6 +237,7 @@ Gemini AI Pro 帳戶實測 `GetUsageInfo` 參考數據（`neon_pro_policy`，非
 | [OpenCode 插件（`extensions/opencode/README.md`）](extensions/opencode/README.md) | 適用於 OpenCode（Bun 與 Node）的獨立 `opencode-gemini-app` 原生 Provider 插件 |
 | [MCP 伺服器（`extensions/mcp/README.md`）](extensions/mcp/README.md) | 獨立 stdio MCP 伺服器（`ask_gemini`、`gemini_search`、`gemini_generate_image`、`gemini_quota`、`gemini_account` MCP App 面板） |
 | [獨立 CLI（`extensions/cli/README.md`）](extensions/cli/README.md) | 非互動式 Unix CLI（`gemini-app-cli`），支援 `--schema`、`-f`/`-i`、`search`、`image`、唯讀 `--tools readonly` 與附包 [SKILL.md](extensions/cli/SKILL.md) |
+| [自訂 OAuth 用戶端（`docs/CUSTOM_OAUTH_CLIENT.md`）](docs/CUSTOM_OAUTH_CLIENT.md) | 被 Google 限制只允許特定 OAuth 用戶端的帳戶（`403 Account Restricted`）、必須相符的用戶端類型，以及如何讀取桌面端用戶端憑證 |
 | [API 支援規格（`docs/API_SUPPORT.md`）](docs/API_SUPPORT.md) | 端點、工具、結構化輸出、圖片、`native_search` 與錯誤代碼 |
 | [維運指南（`docs/OPERATIONS.md`）](docs/OPERATIONS.md) | `.env` 設定、Docker Compose、TLS 反向代理、`launchd` 與疑難排解 |
 | [完成與失敗語義（`docs/COMPLETION_CONTRACT.md`）](docs/COMPLETION_CONTRACT.md) | 部分輸出保留、零輸出 `GENERATION_FAILED` 與 Agent 迴圈安全 |
