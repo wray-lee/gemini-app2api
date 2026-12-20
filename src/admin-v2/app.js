@@ -2483,7 +2483,8 @@ function signInControls() {
   return el('div', { class: 'sign-in-controls' },
     el('label', { class: 'terms-consent' }, el('input', { id: 'login-accept-terms', type: 'checkbox', role: 'switch', checked: S.loginAcceptTerms, disabled: pending, 'aria-describedby': 'login-terms-tooltip', onChange: event => { S.loginAcceptTerms = event.target.checked; } }), L('Accept Gemini ToS', '接受 Gemini 條款')),
     el('span', { class: 'terms-tooltip', onMouseleave: event => delete event.currentTarget.dataset.dismissed }, btn('?', event => { delete event.currentTarget.parentElement.dataset.dismissed; event.currentTarget.focus({ preventScroll: true }); }, { class: 'terms-help', 'aria-label': L('About Gemini terms consent', '關於 Gemini 條款同意'), 'aria-describedby': 'login-terms-tooltip', onFocus: event => delete event.currentTarget.parentElement.dataset.dismissed, onKeydown: event => { if (event.key === 'Escape') { event.stopPropagation(); event.currentTarget.parentElement.dataset.dismissed = 'true'; event.currentTarget.blur(); } } }), el('span', { id: 'login-terms-tooltip', role: 'tooltip' }, L('Gemini requires accepted terms before use. Off: sign in only; this gateway will not accept for you. You can accept in the official Gemini App instead.', '未接受 Gemini 條款就無法使用。關閉：只登入，閘道不會代你接受。你亦可自行開啟官方 Gemini App 接受。'))),
-    btn([icon('plus'), L('Google sign-in', 'Google 登入')], addAccount, { id: 'add-account', disabled: pending }));
+    btn([icon('plus'), L('Google sign-in', 'Google 登入')], addAccount, { id: 'add-account', disabled: pending }),
+    btn(L('Custom OAuth client', '自訂 OAuth 用戶端', '自定义 OAuth 客户端'), addAccountWithClient, { id: 'add-account-client', class: 'compact', disabled: pending, title: L('Use for accounts that Google restricts to a specific OAuth client.', '適用於被 Google 限制只允許特定 OAuth 用戶端的帳戶。', '适用于被 Google 限制只允许特定 OAuth 客户端的账号。') }));
 }
 function accountReconnectView(a) {
   if (!accountNeedsSignIn(a)) return null;
@@ -2683,7 +2684,36 @@ async function pollOAuth(attempt) {
   } catch (error) { if (!attempt.stopped && attempt.epoch === S.epoch) oauthFailure(attempt, error.name === 'AbortError' ? 'OAUTH_STATUS_TIMEOUT' : error.code, safeError(error)); }
   finally { clearTimeout(timeout); if (attempt.pollController === controller) attempt.pollController = null; }
 }
+const OAUTH_CLIENT_KEY = 'oauthClientOverride';
+function addAccountWithClient(event) {
+  if (!event?.isTrusted || !S.authenticated || OAuth.attempt) return;
+  if (DEMO) { openDialog(L('Demo custom client sign-in', '示範自訂用戶端登入'), L('Demo only: no request is sent.', '僅為示範：不會發送請求。'), notice(L('No account was added.', '沒有新增帳戶。'), 'amber'), null); return; }
+  const clientId = el('input', { id: 'dialog-client-id', required: true, maxlength: '255', autocomplete: 'off', placeholder: '…apps.googleusercontent.com' });
+  const clientSecret = el('input', { id: 'dialog-client-secret', required: true, type: 'password', maxlength: '255', autocomplete: 'off' });
+  openDialog(
+    L('Sign in with a custom OAuth client', '使用自訂 OAuth 用戶端登入', '使用自定义 OAuth 客户端登录'),
+    L('Some Google accounts are restricted to one OAuth client and reject any other at the token exchange (403 Account Restricted). Enter that client here; it is stored on this gateway and used only for this account.', '部分 Google 帳戶被限制只允許某個 OAuth 用戶端，其他用戶端會在換取權杖時被拒（403 Account Restricted）。請在此輸入該用戶端；它只會儲存在本閘道並用於此帳戶。', '部分 Google 账号被限制只允许某个 OAuth 客户端，其他客户端在换取令牌时会被拒绝（403 Account Restricted）。请在此输入该客户端；它只会保存在本网关并用于此账号。'),
+    el('div', { class: 'form-stack' },
+      el('label', {}, L('OAuth client ID', 'OAuth 用戶端 ID', 'OAuth 客户端 ID'), clientId),
+      el('label', {}, L('OAuth client secret', 'OAuth 用戶端密鑰', 'OAuth 客户端密钥'), clientSecret)),
+    async () => {
+      const id = clientId.value.trim(), secret = clientSecret.value.trim();
+      if (!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(id)) { clientId.setCustomValidity(L('Enter a valid OAuth client ID.', '請輸入有效的 OAuth 用戶端 ID。')); clientId.reportValidity(); return false; }
+      if (!secret) { clientSecret.setCustomValidity(L('Enter the client secret.', '請輸入用戶端密鑰。')); clientSecret.reportValidity(); return false; }
+      sessionStorage.setItem(OAUTH_CLIENT_KEY, JSON.stringify({ clientId: id, clientSecret: secret }));
+      closeDialog();
+      await startOAuthAttempt({ isTrusted: true, currentTarget: event.currentTarget });
+      return false;
+    },
+    L('Continue to Google sign-in', '繼續前往 Google 登入', '继续前往 Google 登录'));
+  clientId.addEventListener('input', () => clientId.setCustomValidity(''));
+  clientSecret.addEventListener('input', () => clientSecret.setCustomValidity(''));
+  clientId.focus();
+}
 async function addAccount(event) {
+  return startOAuthAttempt(event);
+}
+async function startOAuthAttempt(event) {
   if (!event?.isTrusted || !S.authenticated || OAuth.attempt) return;
   if (DEMO) {
     openDialog(L('Demo Google sign-in', '示範 Google 登入'), L('Demo only: no tab, network request or account login is started. In real mode Google sign-in opens in a new tab; the account list updates after verified completion.', '僅為示範：不會開啟視窗或分頁、發送網絡請求或啟動帳戶登入。真實模式會在新分頁開啟 Google 登入，驗證完成後帳戶清單會自動更新。'), notice(L('No account was added. No provider was contacted.', '沒有新增帳戶，亦沒有連接供應商。'), 'amber'), null); return;
@@ -2702,7 +2732,8 @@ async function addAccount(event) {
   attempt.deadlineTimer = setTimeout(() => oauthFailure(attempt, 'OAUTH_EXPIRED'), OAUTH_MAX_WAIT_MS);
   const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const flow = await api('/accounts/login', { method: 'POST', data: { acceptTerms: attempt.acceptTerms, ...(attempt.targetAccountId ? { accountId: attempt.targetAccountId } : {}) }, signal: controller.signal });
+    let oauthClient; try { const raw = sessionStorage.getItem(OAUTH_CLIENT_KEY); if (raw) oauthClient = JSON.parse(raw); sessionStorage.removeItem(OAUTH_CLIENT_KEY); } catch { sessionStorage.removeItem(OAUTH_CLIENT_KEY); }
+    const flow = await api('/accounts/login', { method: 'POST', data: { acceptTerms: attempt.acceptTerms, ...(attempt.targetAccountId ? { accountId: attempt.targetAccountId } : {}), ...(oauthClient && !attempt.targetAccountId ? { oauthClient } : {}) }, signal: controller.signal });
     if (typeof flow.flowId !== 'string' || !flow.flowId) throw { code: 'INVALID_RESPONSE' };
     attempt.flowId = flow.flowId;
     // Cancel may have happened while POST was in flight: retire the eventual flow without opening Google.

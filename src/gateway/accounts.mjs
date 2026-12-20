@@ -155,14 +155,45 @@ export class Accounts {
       );
     });
   }
-  config() {
+  static #validClientId(value) {
+    return (
+      typeof value === "string" &&
+      /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(value) &&
+      value.length <= 255
+    );
+  }
+  #checkedOAuthClient(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw fault("INVALID_OAUTH_CLIENT");
+    const keys = Object.keys(value);
+    if (keys.some((k) => !["clientId", "clientSecret"].includes(k))) throw fault("INVALID_OAUTH_CLIENT");
+    const { clientId, clientSecret } = value;
+    if (!Accounts.#validClientId(clientId)) throw fault("INVALID_OAUTH_CLIENT");
+    if (typeof clientSecret !== "string" || !clientSecret.length || clientSecret.length > 255) {
+      throw fault("INVALID_OAUTH_CLIENT");
+    }
+    return { clientId, clientSecret };
+  }
+  config(account = null) {
     const p = this.store.data.profile;
     if (!p) throw fault("OAUTH_PROFILE_REQUIRED", 409);
+    // Google may restrict an account to a specific OAuth client (for example the
+    // official Gemini desktop client) and reject other clients at the token
+    // exchange with 403 access_denied / "Account Restricted". An account may
+    // therefore carry its own client credentials; otherwise use the profile.
+    const override = account?.oauthClient;
+    const clientId = override?.clientId ?? p.clientId;
+    const clientSecret = override?.clientSecret ?? p.clientSecret;
+    // A restricted client (for example the official Gemini desktop client) grants a
+    // narrower scope set than the profile asks for. Refreshing with the original,
+    // wider list is rejected with invalid_scope, so prefer the recorded grant.
+    const grantedScopes = Array.isArray(account?.grantedScopes) && account.grantedScopes.length
+      ? account.grantedScopes
+      : null;
     return {
-      clientId: p.clientId,
-      clientSecret: p.clientSecret,
+      clientId,
+      clientSecret,
       scopes: ["https://www.googleapis.com/auth/flexible-api"],
-      refreshScopes: p.scopes,
+      refreshScopes: grantedScopes ?? p.scopes,
       nativeLoopback: true,
       redirectHost: "localhost",
       listenHost: this.callbackHost,
@@ -189,6 +220,8 @@ export class Accounts {
       quota: safeQuota(a.quota),
       subscription: safeSubscription(a.subscription),
       terms: safeTerms(a.terms),
+      // Bind state only: never return the per-account client secret to the console.
+      ...(a.oauthClient?.clientId ? { oauthClientBound: true } : {}),
       ...(a.lastError ? { lastError: safeAccountError(a.lastError) } : {}),
     }));
   }
@@ -250,7 +283,7 @@ export class Accounts {
     catch (error) { account.providerStates = previous.providerStates; account.quota = previous.quota; throw error; }
     return true;
   }
-  async beginLogin(label, { acceptTerms = false, accountId = undefined } = {}) {
+  async beginLogin(label, { acceptTerms = false, accountId = undefined, oauthClient = undefined } = {}) {
     if (typeof acceptTerms !== 'boolean') throw fault('INVALID_TOS_CONSENT');
     if (this.closed) throw fault("OAUTH_LISTENER_UNAVAILABLE", 503);
     if (
@@ -271,7 +304,8 @@ export class Accounts {
       [...this.flows.values()].some((v) => v.status === "pending")
     )
       throw fault("LOGIN_ALREADY_PENDING", 409);
-    const config = this.config();
+    const clientOverride = oauthClient === undefined ? null : this.#checkedOAuthClient(oauthClient);
+    const config = this.config(clientOverride ? { oauthClient: clientOverride } : null);
     this.loginStarting = true;
     let login;
     try {
@@ -297,6 +331,7 @@ export class Accounts {
         close: login.close,
         completeCallbackUrl: typeof login.completeCallbackUrl === "function" ? login.completeCallbackUrl : null,
         callbackSubmitted: false,
+        oauthClient: clientOverride,
         termsController: new AbortController(),
       };
     for (const [key, v] of this.flows)
@@ -342,12 +377,21 @@ export class Accounts {
           createdAt: Date.now(),
         };
         const previous = { ...account };
+        const granted = typeof tokens.scope === "string"
+          ? tokens.scope.split(" ").map((v) => v.trim()).filter((v) => /^(?:openid|email|profile|https:\/\/www\.googleapis\.com\/auth\/[\x21-\x7e]+)$/.test(v)).slice(0, 64)
+          : null;
+        const clientBinding = controller.oauthClient
+          ? { oauthClient: controller.oauthClient }
+          : {};
+        const scopeBinding = granted && granted.length ? { grantedScopes: granted } : {};
         if (existing) {
           Object.assign(account, {
             label: typeof existing.label === "string" && existing.label.trim() ? existing.label : identity.email,
             googleSubject: identity.subject,
             status: "ready",
             refreshToken: tokens.refreshToken,
+            ...clientBinding,
+            ...scopeBinding,
           });
         } else {
           Object.assign(account, {
@@ -356,6 +400,8 @@ export class Accounts {
             enabled: true,
             status: "ready",
             refreshToken: tokens.refreshToken,
+            ...clientBinding,
+            ...scopeBinding,
           });
         }
         if (!existing) this.store.data.accounts.push(account);
@@ -885,7 +931,7 @@ export class Accounts {
     if (!forceRefresh && current && current.expiresAt > Date.now() + 60000) return current.token;
     if (this.pending.has(id)) return this.pending.get(id);
     if (!a.refreshToken) throw fault("ACCOUNT_LOGIN_REQUIRED", 401);
-    const config = this.config(), refreshToken = a.refreshToken;
+    const config = this.config(a), refreshToken = a.refreshToken;
     const ownsCurrentGrant = () => !this.closed && this.store.data.accounts.includes(a) && a.refreshToken === refreshToken;
     const AUTH_REVOKED_CODES = ["invalid_grant", "invalid_client", "unauthorized_client", "access_denied"];
     const task = (async () => {
