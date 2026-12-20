@@ -61,6 +61,11 @@ export const NATIVE_RPC =
   "/assistant.mobile.robin.RobinService/ProcessQuery";
 // ProcessQuery compatibility snapshot shared with native-wire/robin-current.mjs.
 // A protocol constant, not a runtime App dependency or copied device identity.
+// RequestMetadata.ClientType. A token minted by a specific OAuth client family must be
+// presented with the matching client type: the desktop/web client (1) is rejected with
+// "Invalid request metadata" when sent as the mobile client (21) and vice versa.
+export const NATIVE_CLIENT_TYPE = 21;
+export const NATIVE_DESKTOP_CLIENT_TYPE = 1;
 export const NATIVE_COMPATIBILITY_VERSION = NATIVE_VERSION;
 export const NATIVE_PERSISTENT_COMPATIBILITY_VERSION = NATIVE_PERSISTENT_CLIENT_VERSION;
 const FRAME2_LEAD = Buffer.concat([v(1, 1), varint(1007n * 8n + 2n)]);
@@ -108,6 +113,7 @@ export function openDirectTurn(
     smartModelSelection = false,
     temporaryChat,
     clientVersion,
+    clientType = NATIVE_CLIENT_TYPE,
     continuation,
     timeoutMs = 180000,
     pingIntervalMs,
@@ -161,7 +167,7 @@ export function openDirectTurn(
     videoAspectRatio,
     videoFormat,
     clientMetadata: {
-      clientType: 21,
+      clientType,
       languageCode: "en",
       interfaceLanguageCode: "en",
       clientVersion: clientVersion ?? NATIVE_COMPATIBILITY_VERSION,

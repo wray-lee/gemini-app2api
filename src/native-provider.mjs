@@ -633,7 +633,11 @@ export class NativeDirectProvider {
         phase = 'open';
         let markOpenHeaders = null;
         try { markOpenHeaders = context.timing?.openStart?.() ?? null; } catch {}
+        const accountClientType = typeof this.authManager.clientTypeFor === 'function'
+          ? this.authManager.clientTypeFor(accountId)
+          : undefined;
         turn = openTurn(token, { messages, images: attachments, temporaryChat: persistentTurn ? false : temporaryChatForMode(modeCategory),
+          ...(accountClientType !== undefined ? { clientType: accountClientType } : {}),
           ...(persistentTurn ? { clientVersion: NATIVE_PERSISTENT_CLIENT_VERSION } : {}),
           ...(continuationRequest ? { continuation: continuationRequest.bytes } : {}),
           modeCategory: isAutoModel ? null : modeCategory,

@@ -94,23 +94,28 @@ function versionValue(field) {
   if (value > 0x7fffffffn) throw fail("TOS_INVALID_RESPONSE");
   return value > 0n ? Number(value) : null;
 }
-function termsMetadata(language) {
+function termsMetadata(language, clientType = 21) {
   // Same implemented client/surface as the gateway's native generation codec.
   // Do not borrow a device ID, App version, audit token or consent flag.
-  return buildRequestMetadata({ clientType: 21, uiSource: 1, languageCode: language, interfaceLanguageCode: language });
+  return buildRequestMetadata({ clientType, uiSource: 1, languageCode: language, interfaceLanguageCode: language });
 }
-export async function fetchGoogleTermsVersion(accessToken, { signal, timeoutMs, rpc = termsRpc, language = "en" } = {}) {
+function checkedClientType(value) {
+  if (value !== 1 && value !== 21) throw fail("TOS_INVALID_RESPONSE");
+  return value;
+}
+export async function fetchGoogleTermsVersion(accessToken, { signal, timeoutMs, rpc = termsRpc, language = "en", clientType = 21 } = {}) {
   if (!/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(language) || language.length > 35) throw fail("TOS_INVALID_RESPONSE");
   if (signal?.aborted) throw fail("TOS_CANCELLED", 499);
   const rpcOptions = { signal, ...(timeoutMs !== undefined ? { timeoutMs } : {}) };
-  const response = await rpc(accessToken, TERMS_VERSION_RPC, Buffer.concat([message(1, Buffer.from(language)), message(2, termsMetadata(language))]), rpcOptions);
+  const response = await rpc(accessToken, TERMS_VERSION_RPC, Buffer.concat([message(1, Buffer.from(language)), message(2, termsMetadata(language, checkedClientType(clientType)))]), rpcOptions);
   const fs = fields(response), version = versionValue(one(fs, 1, 0)), legacyVersion = versionValue(one(fs, 2, 0));
   for (const n of [3, 4, 5]) one(fs, n, 2);
   if (version === null && legacyVersion === null) throw fail("TOS_VERSION_MISSING");
   return { version, legacyVersion, versionResponseSha256: crypto.createHash("sha256").update(response).digest("hex") };
 }
-export async function acceptGoogleMainTerms(accessToken, { signal, timeoutMs, rpc = termsRpc, beforeAccept = () => {}, now = Date.now, language = "en" } = {}) {
-  const current = await fetchGoogleTermsVersion(accessToken, { signal, ...(timeoutMs !== undefined ? { timeoutMs } : {}), rpc, language });
+export async function acceptGoogleMainTerms(accessToken, { signal, timeoutMs, rpc = termsRpc, beforeAccept = () => {}, now = Date.now, language = "en", clientType = 21 } = {}) {
+  const type = checkedClientType(clientType);
+  const current = await fetchGoogleTermsVersion(accessToken, { signal, ...(timeoutMs !== undefined ? { timeoutMs } : {}), rpc, language, clientType: type });
   const versionNo = current.legacyVersion;
   if (versionNo === null) throw fail("TOS_VERSION_MISSING");
   if (signal?.aborted) throw fail("TOS_CANCELLED", 499);
@@ -121,8 +126,8 @@ export async function acceptGoogleMainTerms(accessToken, { signal, timeoutMs, rp
   // not the old standalone enum (wire 1). Locale is already in metadata.
   const userAgent = resolveOutboundUserAgent();
   const body = Buffer.concat([
-    message(4, Buffer.from(userAgent)), integer(5, 21),
-    integer(6, versionNo), message(7, termsMetadata(language)),
+    message(4, Buffer.from(userAgent)), integer(5, type),
+    integer(6, versionNo), message(7, termsMetadata(language, type)),
     message(10, Buffer.concat([integer(1, seconds), ...(nanos ? [integer(2, nanos)] : [])])),
   ]);
   const rpcOptions = { signal, ...(timeoutMs !== undefined ? { timeoutMs } : {}), userAgent };

@@ -1646,11 +1646,12 @@ export function createGateway({
         if (req.method === "POST" && p === "/admin/api/accounts/login") {
           const b = await readJson(req, 4096);
           if (req.aborted || res.destroyed) return;
-          only(b, ["label", "acceptTerms", "accountId", "oauthClient"]);
+          only(b, ["label", "acceptTerms", "accountId", "oauthClient", "clientType"]);
           const result = await accounts.beginLogin(b.label, {
             acceptTerms: b.acceptTerms === undefined ? false : b.acceptTerms,
             ...(b.accountId !== undefined ? { accountId: b.accountId } : {}),
             ...(b.oauthClient !== undefined ? { oauthClient: b.oauthClient } : {}),
+            ...(b.clientType !== undefined ? { clientType: b.clientType } : {}),
           });
           auditEvent("account.login.started");
           return json(res, result, 201);

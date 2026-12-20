@@ -11,7 +11,7 @@ import {
   refreshNativeCredential,
 } from "../../native-wire/oauth-loopback.mjs";
 import { fault } from "./state.mjs";
-import { ensureConnectAttemptTimeout } from "./native-transport.mjs";
+import { ensureConnectAttemptTimeout, NATIVE_CLIENT_TYPE, NATIVE_DESKTOP_CLIENT_TYPE } from "./native-transport.mjs";
 import { identifyGoogleAccount, validateIdentity } from "./oauth-identity.mjs";
 import { providerStateKey } from "../openai-contract.mjs";
 import { safeAccountError } from "./native-evidence.mjs";
@@ -162,6 +162,10 @@ export class Accounts {
       value.length <= 255
     );
   }
+  static #checkedClientType(value) {
+    if (value !== NATIVE_CLIENT_TYPE && value !== NATIVE_DESKTOP_CLIENT_TYPE) throw fault("INVALID_OAUTH_CLIENT");
+    return value;
+  }
   #checkedOAuthClient(value) {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw fault("INVALID_OAUTH_CLIENT");
     const keys = Object.keys(value);
@@ -172,6 +176,15 @@ export class Accounts {
       throw fault("INVALID_OAUTH_CLIENT");
     }
     return { clientId, clientSecret };
+  }
+  /** RequestMetadata.ClientType matching the account's OAuth client family. */
+  clientTypeFor(id) {
+    if (typeof id !== 'string' || !id) return NATIVE_CLIENT_TYPE;
+    let account = null;
+    try { account = this.record(id); } catch { return NATIVE_CLIENT_TYPE; }
+    return account?.clientType === NATIVE_DESKTOP_CLIENT_TYPE
+      ? NATIVE_DESKTOP_CLIENT_TYPE
+      : NATIVE_CLIENT_TYPE;
   }
   config(account = null) {
     const p = this.store.data.profile;
@@ -283,7 +296,7 @@ export class Accounts {
     catch (error) { account.providerStates = previous.providerStates; account.quota = previous.quota; throw error; }
     return true;
   }
-  async beginLogin(label, { acceptTerms = false, accountId = undefined, oauthClient = undefined } = {}) {
+  async beginLogin(label, { acceptTerms = false, accountId = undefined, oauthClient = undefined, clientType = undefined } = {}) {
     if (typeof acceptTerms !== 'boolean') throw fault('INVALID_TOS_CONSENT');
     if (this.closed) throw fault("OAUTH_LISTENER_UNAVAILABLE", 503);
     if (
@@ -332,6 +345,9 @@ export class Accounts {
         completeCallbackUrl: typeof login.completeCallbackUrl === "function" ? login.completeCallbackUrl : null,
         callbackSubmitted: false,
         oauthClient: clientOverride,
+        clientType: clientOverride
+          ? (clientType === undefined ? NATIVE_DESKTOP_CLIENT_TYPE : Accounts.#checkedClientType(clientType))
+          : undefined,
         termsController: new AbortController(),
       };
     for (const [key, v] of this.flows)
@@ -381,7 +397,7 @@ export class Accounts {
           ? tokens.scope.split(" ").map((v) => v.trim()).filter((v) => /^(?:openid|email|profile|https:\/\/www\.googleapis\.com\/auth\/[\x21-\x7e]+)$/.test(v)).slice(0, 64)
           : null;
         const clientBinding = controller.oauthClient
-          ? { oauthClient: controller.oauthClient }
+          ? { oauthClient: controller.oauthClient, clientType: controller.clientType ?? NATIVE_DESKTOP_CLIENT_TYPE }
           : {};
         const scopeBinding = granted && granted.length ? { grantedScopes: granted } : {};
         if (existing) {
@@ -492,7 +508,7 @@ export class Accounts {
         authorize();
         const token = await bounded(accessToken === undefined ? this.getValidAccessToken(id, { accountTest: true }) : Promise.resolve(accessToken));
         authorize(); attempted = true;
-        const accepted = await bounded(this.termsAccept(token, { signal: controller.signal, now: this.now, beforeAccept: authorize }));
+        const accepted = await bounded(this.termsAccept(token, { signal: controller.signal, now: this.now, beforeAccept: authorize, clientType: this.clientTypeFor(id) }));
         live();
         const clean = safeTerms(accepted);
         if (clean.status !== 'accepted' || !clean.acceptedAt || (clean.version === null && clean.legacyVersion === null)) throw fault('TOS_INVALID_RESPONSE', 502);

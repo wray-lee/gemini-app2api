@@ -124,3 +124,42 @@ test("malformed custom clients are rejected before any listener starts", async (
   }
   assert.equal(loginConfigs.length, 0);
 });
+
+test("a bound desktop client records the desktop request-metadata client type", async () => {
+  const store = makeStore();
+  const loginConfigs = [], refreshConfigs = [];
+  const accounts = makeAccounts(store, { loginConfigs, refreshConfigs });
+  // Default sign-in keeps the mobile client type the gateway always used.
+  const shared = accounts.clientTypeFor(undefined);
+  assert.equal(shared, 21);
+  await accounts.beginLogin("desktop", { oauthClient: BOUND });
+  await tick();
+  const account = store.data.accounts[0];
+  assert.equal(account.clientType, 1);
+  assert.equal(accounts.clientTypeFor(account.id), 1);
+  // Unknown or removed accounts fall back to the historical mobile type.
+  assert.equal(accounts.clientTypeFor("acc_missing"), 21);
+});
+
+test("terms acceptance uses the account's own client type", async () => {
+  const store = makeStore();
+  const loginConfigs = [], refreshConfigs = [], termCalls = [];
+  const accounts = new Accounts(store, {
+    login: async (config) => {
+      loginConfigs.push(config);
+      const tokens = { accessToken: "synthetic-access", refreshToken: "synthetic-refresh", expiresInSeconds: 3600 };
+      return { authorizationUrl: "https://accounts.google.com/o/oauth2/auth?state=s", close: () => {}, done: Promise.resolve(tokens) };
+    },
+    refresh: async (config, refreshToken) => { refreshConfigs.push({ config, refreshToken }); return { accessToken: "synthetic-access-2", expiresInSeconds: 3600 }; },
+    identify: async () => ({ email: "desktop@example.invalid", subject: "synthetic-subject-2" }),
+    termsAccept: async (token, options) => {
+      termCalls.push(options?.clientType);
+      return { status: "accepted", version: 9, legacyVersion: 9, acceptedAt: new Date().toISOString() };
+    },
+  });
+  await accounts.beginLogin("desktop-terms", { oauthClient: BOUND });
+  await tick();
+  const account = store.data.accounts[0];
+  await accounts.acceptTerms(account.id, { confirmed: true });
+  assert.deepEqual(termCalls, [1], "desktop client type must reach the terms RPC");
+});
