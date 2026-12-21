@@ -14,7 +14,7 @@ import {
   isNativeToolThinkingPromotionAllowed,
   buildCanonicalPrompt,
 } from "../openai-contract.mjs";
-import { attachmentKindForMime, inspectNativeToolReports } from "../../native-wire/robin-current.mjs";
+import { attachmentKindForMime, inspectNativeToolReports, MAX_NATIVE_TOOL_STATUS_REPORTS } from "../../native-wire/robin-current.mjs";
 import { protocolError } from "../tool-protocol.mjs";
 import { decodeNativeSearchMetadata } from "./native-search-metadata.mjs";
 import {
@@ -234,7 +234,7 @@ export async function runNativeSearchDiagnostic({
                     throw Object.assign(new Error(), { code: "INVALID_NATIVE_RESPONSE" });
                   }
                 }
-                const reports = inspectNativeToolReports(fields, toolMode, 256 - toolStatusCount);
+                const reports = inspectNativeToolReports(fields, toolMode, MAX_NATIVE_TOOL_STATUS_REPORTS - toolStatusCount);
                 toolStatusCount += reports.count;
                 otherToolStatusCount += reports.unexpected;
                 if (failFastUnexpectedTool && reports.unexpected > 0) {

@@ -72,7 +72,7 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
   return Object.freeze([
     {
       name: 'ask_gemini',
-      description: 'Ask Gemini (256k Neon/Carbon/Helium; 128k Helium Low, Flash Lite, or Auto) for review, long-context, PDF, or image analysis.',
+      description: 'Ask Gemini (256k Neon/Carbon/Helium; 128k Flash Lite or Auto) for review, long-context, PDF, or image analysis.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -90,15 +90,15 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
             type: 'string',
             enum: [...models],
             description:
-              'Model ID (omit to use default): gemini-neon (256k), gemini-carbon (Pro/Ultra, 256k), gemini-helium (fast, 256k), gemini-helium-low (fast, 128k, fixed low thinking, ignores thinking_level), gemini-flash-lite (128k)' +
-              (models.includes('gemini-auto') ? ', gemini-auto (Free/dynamic).' : '.'),
+              'Model ID (omit to use default): gemini-neon (256k), gemini-carbon (Pro/Ultra, 256k), gemini-helium (fast, 256k)' +
+              (models.includes('gemini-auto') ? ', gemini-auto (Free/dynamic, 128k, ignores thinking_level).' : '.'),
           },
           thinking_level: {
             oneOf: [
               { type: 'integer', minimum: 0, maximum: 2 },
               { type: 'string', enum: ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'] },
             ],
-            description: 'Thinking depth: 0/off/minimal, 1/low, 2/medium/high (default: 2). Ignored by models without a thinking control (gemini-helium-low, gemini-auto).',
+            description: 'Thinking depth: 0/off/minimal, 1/low, 2/medium/high (default: 2). Ignored by models without a thinking control (gemini-auto).',
           },
           images: {
             type: 'array',
@@ -269,8 +269,8 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
     {
       name: 'gemini_generate_video',
       description: allowOutputPath
-        ? 'Generate a 16:9/9:16 MP4 video or animated GIF via Veo (optional reference images; AI Plus/Pro/Ultra; temporary chat).'
-        : 'Generate a 16:9/9:16 MP4 video or animated GIF via Veo (optional reference images; AI Plus/Pro/Ultra; temporary chat; HTTP /mcp 5.5 MiB inline cap).',
+        ? 'Generate a 16:9/9:16 MP4 video or animated GIF via Veo (optional reference images; AI Plus/Pro/Ultra; non-temporary chat with best-effort cleanup).'
+        : 'Generate a 16:9/9:16 MP4 video or animated GIF via Veo (optional reference images; AI Plus/Pro/Ultra; non-temporary chat with best-effort cleanup; HTTP /mcp 5.5 MiB inline cap).',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1025,7 +1025,7 @@ function isDisabledPoolAccount(acc) {
  * subscription tiers into one average, and never exposes emails, labels,
  * tokens, or account IDs.
  */
-export function buildGatewayPoolQuotaSummary({ overviewData, accountsList = [] } = {}) {
+export function buildGatewayPoolQuotaSummary({ overviewData, accountsList = [], routableModels = null } = {}) {
   const avail = overviewData?.availability || {};
   const enabledAccounts = (Array.isArray(accountsList) ? accountsList : []).filter(
     (acc) => acc && typeof acc === 'object' && !isDisabledPoolAccount(acc),
@@ -1126,6 +1126,10 @@ export function buildGatewayPoolQuotaSummary({ overviewData, accountsList = [] }
       };
     });
 
+  const normalizedRoutableModels = Array.isArray(routableModels)
+    ? [...new Set(routableModels.filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()))]
+    : null;
+
   return {
     version: typeof overviewData?.version === 'string' && overviewData.version ? overviewData.version : 'unknown',
     ready: Boolean(overviewData?.ready),
@@ -1134,6 +1138,7 @@ export function buildGatewayPoolQuotaSummary({ overviewData, accountsList = [] }
     verifiedAccounts: Number.isFinite(avail.verifiedAccounts) ? avail.verifiedAccounts : 0,
     snapshotCount,
     tiers,
+    ...(normalizedRoutableModels !== null ? { routableModels: normalizedRoutableModels } : {}),
   };
 }
 

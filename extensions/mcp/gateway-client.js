@@ -322,6 +322,24 @@ async function requestGatewayJson({
   }
 }
 
+function sanitizeModelIdList(rawItems, apiKey, { extractId = (x) => x } = {}) {
+  if (!Array.isArray(rawItems)) return null;
+  const trimmedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+  const lowerKey = trimmedKey.length >= 8 ? trimmedKey.toLowerCase() : '';
+  const seen = new Set();
+  const models = [];
+  for (const item of rawItems) {
+    const rawId = extractId(item);
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id || !SAFE_GATEWAY_MODEL_RE.test(id) || seen.has(id)) continue;
+    if (trimmedKey && (id.includes(trimmedKey) || (lowerKey && id.toLowerCase().includes(lowerKey)))) continue;
+    seen.add(id);
+    models.push(id);
+    if (models.length >= MAX_DISCOVERED_MODELS) break;
+  }
+  return models;
+}
+
 function sanitizeStructuredPoolQuota(raw, apiKey = null) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   if (typeof raw.ready !== 'boolean' || !Array.isArray(raw.tiers)) return null;
@@ -368,6 +386,9 @@ function sanitizeStructuredPoolQuota(raw, apiKey = null) {
         remainingPercentCount: remAvg === null ? 0 : nonNegInt(item.remainingPercentCount),
       };
     });
+  const routableModels = Array.isArray(raw.routableModels)
+    ? sanitizeModelIdList(raw.routableModels, apiKey)
+    : null;
   return {
     version: typeof raw.version === 'string'
       ? redactGatewayCredentials(raw.version.replace(/[\u0000-\u001f\u007f]+/g, '').trim(), apiKey).slice(0, 32) || 'unknown'
@@ -379,6 +400,7 @@ function sanitizeStructuredPoolQuota(raw, apiKey = null) {
     snapshotCount: nonNegInt(raw.snapshotCount),
     subscriptionTiers: tiers.length ? tiers.map((t) => `${t.tier}: ${t.accountCount}`).join(', ') : null,
     tiers,
+    ...(routableModels !== null ? { routableModels } : {}),
     snapshotNote: null,
   };
 }
@@ -502,19 +524,7 @@ export function createGatewayClient({ fetchImpl = fetch } = {}) {
         status: 502,
       });
     }
-    const trimmedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
-    const lowerKey = trimmedKey.length >= 8 ? trimmedKey.toLowerCase() : '';
-    const seen = new Set();
-    const models = [];
-    for (const item of data.data) {
-      const id = typeof item?.id === 'string' ? item.id.trim() : '';
-      if (!id || !SAFE_GATEWAY_MODEL_RE.test(id) || seen.has(id)) continue;
-      if (trimmedKey && (id.includes(trimmedKey) || (lowerKey && id.toLowerCase().includes(lowerKey)))) continue;
-      seen.add(id);
-      models.push(id);
-      if (models.length >= MAX_DISCOVERED_MODELS) break;
-    }
-    return models;
+    return sanitizeModelIdList(data.data, apiKey, { extractId: (item) => item?.id }) || [];
   }
 
   async function fetchPoolQuota({ url, apiKey, signal, timeoutMs = DEFAULT_META_TIMEOUT_MS } = {}) {
@@ -590,26 +600,40 @@ export function createGatewayClient({ fetchImpl = fetch } = {}) {
 
   async function testConnection({ url, apiKey, signal, timeoutMs = DEFAULT_META_TIMEOUT_MS } = {}) {
     const canonicalUrl = canonicalizeGatewayBaseUrl(url);
-    const models = await listModels({ url: canonicalUrl, apiKey, signal, timeoutMs });
+    const deadlineAt = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Date.now() + timeoutMs : null;
+    const remainingMs = () => (deadlineAt === null ? timeoutMs : Math.max(1, deadlineAt - Date.now()));
+    const models = await listModels({ url: canonicalUrl, apiKey, signal, timeoutMs: remainingMs() });
     let quota = null;
     let mcpAvailable = false;
+    let mcpQuotaStatus = 'unavailable';
     let mcpNote = null;
-    try {
-      quota = await fetchPoolQuota({ url: canonicalUrl, apiKey, signal, timeoutMs });
-      mcpAvailable = true;
-    } catch (err) {
-      if (signal?.aborted) throw err;
-      if (err?.code === 'GATEWAY_AUTH_FAILED') throw err;
-      mcpAvailable = false;
-      mcpNote = err?.code === 'GATEWAY_UNSUPPORTED_ENDPOINT'
-        ? 'Gateway /mcp pool quota endpoint was not found (HTTP 404/405). Pool quota and native Gemini features require a gemini-app2api Gateway with /mcp enabled.'
-        : (err?.message || 'Pool quota summary (/mcp) unavailable on this gateway.');
+    if (deadlineAt !== null && Date.now() >= deadlineAt) {
+      mcpNote = 'Timed out before querying Gateway /mcp pool quota.';
+    } else {
+      try {
+        quota = await fetchPoolQuota({ url: canonicalUrl, apiKey, signal, timeoutMs: remainingMs() });
+        mcpAvailable = true;
+        mcpQuotaStatus = Array.isArray(quota?.parsed?.routableModels) ? 'projected' : 'legacy_ok';
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        if (err?.code === 'GATEWAY_AUTH_FAILED') throw err;
+        mcpAvailable = false;
+        mcpQuotaStatus =
+          err?.code === 'GATEWAY_UNSUPPORTED_ENDPOINT'
+            ? 'unsupported'
+            : 'unavailable';
+        mcpNote = err?.code === 'GATEWAY_UNSUPPORTED_ENDPOINT'
+          ? 'Gateway /mcp pool quota endpoint was not found (HTTP 404/405). Pool quota and native Gemini features require a gemini-app2api Gateway with /mcp enabled.'
+          : (err?.message || 'Pool quota summary (/mcp) unavailable on this gateway.');
+      }
     }
     return {
       ok: true,
       url: canonicalUrl,
       models,
+      routableModels: Array.isArray(quota?.parsed?.routableModels) ? quota.parsed.routableModels : null,
       mcpAvailable,
+      mcpQuotaStatus,
       mcpNote,
       quotaText: quota?.text || null,
       quotaParsed: quota?.parsed || null,

@@ -74,6 +74,7 @@ export const defaults = Object.freeze({
   mcpEnabled: true,
   nativeYoutubeEnabled: false,
   prefixCacheEnabled: true,
+  autoDeleteConversations: true,
   queueWaitMs: 0,
   queueMaxPending: 16,
   downgradeBackoffRetries: 0,
@@ -91,6 +92,13 @@ export function parsePrefixCacheEnv(raw) {
   if (raw === "1") return true;
   if (raw === "0") return false;
   throw fault("INVALID_PREFIX_CACHE");
+}
+export function parseAutoDeleteConversationsEnv(raw) {
+  if (raw === undefined || raw === "") return undefined;
+  const normalized = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (normalized === "1" || normalized === "true") return true;
+  if (normalized === "0" || normalized === "false") return false;
+  throw fault("INVALID_AUTO_DELETE_CONVERSATIONS");
 }
 function parseStrictIntEnv(raw, code) {
   if (raw === undefined || raw === "") return undefined;
@@ -129,6 +137,7 @@ export function validateSettings(input, { partial = false } = {}) {
         "mcpEnabled",
         "nativeYoutubeEnabled",
         "prefixCacheEnabled",
+        "autoDeleteConversations",
         "queueWaitMs",
         "queueMaxPending",
         "downgradeBackoffRetries",
@@ -162,7 +171,7 @@ export function validateSettings(input, { partial = false } = {}) {
     } else if (k === "continuation") {
       if (typeof v !== "boolean") throw fault("INVALID_SETTINGS");
       if (v) throw fault("UNSUPPORTED_CONTINUATION");
-    } else if (k === "allowRemoteImages" || k === "mcpEnabled" || k === "nativeYoutubeEnabled" || k === "prefixCacheEnabled") {
+    } else if (k === "allowRemoteImages" || k === "mcpEnabled" || k === "nativeYoutubeEnabled" || k === "prefixCacheEnabled" || k === "autoDeleteConversations") {
       if (typeof v !== "boolean") throw fault("INVALID_SETTINGS");
     } else if (k === "queueWaitMs") {
       if (!Number.isSafeInteger(v) || (v !== 0 && (v < 100 || v > 90000)))
@@ -490,6 +499,7 @@ export class StateStore {
     defaultProfile = DEFAULT_OAUTH_PROFILE,
     nativeYoutubeDefault = undefined,
     prefixCacheDefault = undefined,
+    autoDeleteConversationsDefault = undefined,
     queueWaitMsDefault = undefined,
     queueMaxPendingDefault = undefined,
     downgradeBackoffRetriesDefault = undefined,
@@ -502,6 +512,9 @@ export class StateStore {
     if (prefixCacheDefault !== undefined && typeof prefixCacheDefault !== "boolean") {
       throw fault("INVALID_PREFIX_CACHE");
     }
+    if (autoDeleteConversationsDefault !== undefined && typeof autoDeleteConversationsDefault !== "boolean") {
+      throw fault("INVALID_AUTO_DELETE_CONVERSATIONS");
+    }
     if (queueWaitMsDefault !== undefined && (!Number.isSafeInteger(queueWaitMsDefault) || (queueWaitMsDefault !== 0 && (queueWaitMsDefault < 100 || queueWaitMsDefault > 90000)))) {
       throw fault("INVALID_QUEUE_WAIT_MS");
     }
@@ -513,6 +526,7 @@ export class StateStore {
     }
     this.nativeYoutubeDefault = nativeYoutubeDefault;
     this.prefixCacheDefault = prefixCacheDefault;
+    this.autoDeleteConversationsDefault = autoDeleteConversationsDefault;
     this.queueWaitMsDefault = queueWaitMsDefault;
     this.queueMaxPendingDefault = queueMaxPendingDefault;
     this.downgradeBackoffRetriesDefault = downgradeBackoffRetriesDefault;
@@ -573,6 +587,7 @@ export class StateStore {
     const {
       nativeYoutubeEnabled: _defaultNativeYoutube,
       prefixCacheEnabled: _defaultPrefixCache,
+      autoDeleteConversations: _defaultAutoDeleteConversations,
       queueWaitMs: _defaultQueueWaitMs,
       queueMaxPending: _defaultQueueMaxPending,
       downgradeBackoffRetries: _defaultDowngradeBackoffRetries,
@@ -881,6 +896,7 @@ export class StateStore {
       ...defaults,
       ...(this.nativeYoutubeDefault !== undefined ? { nativeYoutubeEnabled: this.nativeYoutubeDefault } : {}),
       ...(this.prefixCacheDefault !== undefined ? { prefixCacheEnabled: this.prefixCacheDefault } : {}),
+      ...(this.autoDeleteConversationsDefault !== undefined ? { autoDeleteConversations: this.autoDeleteConversationsDefault } : {}),
       ...(this.queueWaitMsDefault !== undefined ? { queueWaitMs: this.queueWaitMsDefault } : {}),
       ...(this.queueMaxPendingDefault !== undefined ? { queueMaxPending: this.queueMaxPendingDefault } : {}),
       ...(this.downgradeBackoffRetriesDefault !== undefined ? { downgradeBackoffRetries: this.downgradeBackoffRetriesDefault } : {}),

@@ -23,7 +23,7 @@ const eventNames = new Set(['provider_stop', 'provider_cleanup', 'provider_succe
   'peer_goaway', 'stream_error', 'stream_close', 'stream_end', 'peer_data', 'local_half_close',
   'peer_connection_end', 'peer_connection_close']);
 const numberKeys = new Set(['httpStatus', 'grpcStatus', 'rstCode', 'requestedCode', 'goawayCode',
-  'bytes', 'mode', 'thinking', 'timeoutMs']);
+  'bytes', 'mode', 'thinking', 'timeoutMs', 'implicitGoogleReports']);
 const failureCodes = new Set(['NATIVE_STREAM_RESET', 'NATIVE_CONNECTION_FAILED', 'NATIVE_STREAM_FAILED',
   'NATIVE_STREAM_CLOSED_EARLY', 'NATIVE_HTTP_REJECTED', 'NATIVE_INVALID_STATUS', 'NATIVE_RECEIVE_LIMIT',
   'NATIVE_FRAME_REJECTED', 'NATIVE_TRANSPORT_TIMEOUT', 'REQUEST_CANCELLED', 'NATIVE_TURN_ABORTED',

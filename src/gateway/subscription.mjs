@@ -14,8 +14,7 @@ const TIERS = Object.freeze({ 1: 'free', 2: 'pro', 3: 'ultra', 4: 'plus', 5: 'ul
 export const NEON_EXCLUDED_TIERS = Object.freeze(['free', 'plus']);
 export const CARBON_EXCLUDED_TIERS = Object.freeze(['free', 'plus']);
 // Confirmed Free accounts never route the published gemini-helium ID (advertised as 256k with
-// caller thinking level 2): the same FAST wire mode on Free is gemini-helium-low (fixed level 1,
-// 128k) or gemini-auto. Plus/Pro/Ultra/unknown tiers keep gemini-helium.
+// caller thinking level 2): Free accounts use gemini-auto. Plus/Pro/Ultra/unknown tiers keep gemini-helium.
 export const HELIUM_EXCLUDED_TIERS = Object.freeze(['free']);
 // Tier routing defaults, not pixel guarantees. Promotions are evaluated separately.
 export const STANDARD_IMAGE_TIERS = Object.freeze(['free', 'plus']);

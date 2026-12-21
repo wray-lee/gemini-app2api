@@ -11,6 +11,8 @@ import {
   parseOptInBooleanEnv,
   parseOptOutBooleanEnv,
 } from '../../src/gateway/continuation-turn.mjs';
+import { deleteNativeConversation as defaultDeleteNativeConversation } from '../../src/gateway/native-conversation-cleanup.mjs';
+import { createConversationAutoCleanup } from '../../src/gateway/conversation-auto-cleanup.mjs';
 import { CANONICAL_PROMPT_CHARS, FREE_TIER_MODELS, normalizeChatRequest } from '../../src/openai-contract.mjs';
 import { buildChatPayload as defaultBuildChatPayload } from './transcript.js';
 import { estimateUsage as defaultEstimateUsage, measurePromptImagePayload } from '../../src/openai-usage.mjs';
@@ -83,7 +85,7 @@ function formatFriendlyError(error, isAborted, modelId) {
     return `Native response failed verification: [NATIVE_PRECONDITION_REQUIRED]${upstreamMessage ? ` — ${upstreamMessage}` : ''}. Free Gemini accounts only support ${FREE_TIER_MODELS.join(' and ')} (switch to ${FREE_TIER_MODELS[0]} or run /login gemini-app; if new to Gemini, ensure Terms of Service are accepted at https://gemini.google.com).`;
   }
   if (code === 'MODEL_DOWNGRADE_REJECTED') {
-    const alt = modelId && modelId !== 'gemini-helium' && modelId !== 'gemini-helium-low'
+    const alt = modelId && modelId !== 'gemini-helium' && modelId !== 'gemini-auto'
       ? 'try gemini-helium, or '
       : '';
     return `Requested model (${modelId || 'selected model'}) was downgraded or is unavailable for this account [MODEL_DOWNGRADE_REJECTED]. Ensure Gemini History is enabled at https://myactivity.google.com/product/gemini (Google forces Auto when History is off), ${alt}switch to gemini-auto (works with History off and on Free accounts).`;
@@ -216,6 +218,34 @@ export function resolvePiPrefixCache(env = process.env) {
   return parseOptOutBooleanEnv(env?.GEMINI_PI_PREFIX_CACHE);
 }
 
+export function resolveAutoDeleteConversations(env = process.env) {
+  return parseOptOutBooleanEnv(env?.GEMINI_AUTO_DELETE_CONVERSATIONS);
+}
+
+const livePiClearHandlers = new Set();
+
+export function clearPiPrefixCache(target = null) {
+  if (typeof target?.clearPiPrefixCache === 'function') {
+    return target.clearPiPrefixCache();
+  }
+  if (typeof target?.clearPrefixCache === 'function') {
+    return target.clearPrefixCache();
+  }
+  if (typeof target?.clear === 'function') {
+    return target.clear();
+  }
+  let cleared = 0;
+  for (const ref of [...livePiClearHandlers]) {
+    const fn = ref.deref();
+    if (!fn) {
+      livePiClearHandlers.delete(ref);
+      continue;
+    }
+    cleared += fn();
+  }
+  return cleared;
+}
+
 export function defaultCreateAssistantMessageEventStream() {
   return new DefaultAssistantMessageEventStream();
 }
@@ -237,6 +267,9 @@ export function createGeminiStreamHandler({
   prefixCache,
   getPrefixCache,
   continuationCache: providedContinuationCache = null,
+  autoDeleteConversations,
+  deleteConversation,
+  autoCleanup: providedAutoCleanup = null,
   env = process.env,
 } = {}) {
   if (typeof createAssistantMessageEventStream !== 'function') {
@@ -245,12 +278,57 @@ export function createGeminiStreamHandler({
   const sharedBlobCache = createImageBlobCache();
   let ownedContinuationCache = null;
   const tokenHmacSecret = crypto.randomBytes(32);
+  const seenAccountIds = new Set();
+
+  const isAutoDeleteEnabled = () =>
+    autoDeleteConversations !== undefined
+      ? Boolean(autoDeleteConversations)
+      : resolveAutoDeleteConversations(env);
+
+  const effectiveDeleteConversation =
+    deleteConversation ??
+    (openTurn === defaultOpenDirectTurn ? defaultDeleteNativeConversation : async () => ({ ok: true }));
+
+  const getActiveContinuationCache = () => providedContinuationCache || ownedContinuationCache;
+
+  const autoCleanup =
+    providedAutoCleanup ||
+    createConversationAutoCleanup({
+      enabled: true,
+      isEnabled: isAutoDeleteEnabled,
+      deleteConversation: effectiveDeleteConversation,
+      isActiveConvId: (accountId, convId) =>
+        Boolean(getActiveContinuationCache()?.hasActiveConversation(accountId, convId)),
+    });
 
   const getContinuationCache = () => {
     if (providedContinuationCache) return providedContinuationCache;
-    if (!ownedContinuationCache) ownedContinuationCache = new ContinuationCache();
+    if (!ownedContinuationCache) {
+      ownedContinuationCache = new ContinuationCache({
+        onRetire: ({ accountId, conversationId }) => {
+          if (accountId) seenAccountIds.add(accountId);
+          autoCleanup.enqueue(accountId, conversationId);
+        },
+      });
+    }
     return ownedContinuationCache;
   };
+
+  const clearInstancePrefixCache = (accountId = null) => {
+    const cache = getActiveContinuationCache();
+    if (typeof accountId === 'string' && accountId) {
+      const removed = cache?.evictByAccount(accountId) ?? 0;
+      autoCleanup.removeAccount(accountId);
+      return removed;
+    }
+    const removed = cache?.clear() ?? 0;
+    for (const id of seenAccountIds) {
+      autoCleanup.removeAccount(id);
+    }
+    seenAccountIds.clear();
+    return removed;
+  };
+  livePiClearHandlers.add(new WeakRef(clearInstancePrefixCache));
 
   const hmacTokenIdentity = (token) =>
     `pi-tok:${crypto.createHmac('sha256', tokenHmacSecret).update(token).digest('hex')}`;
@@ -445,6 +523,22 @@ export function createGeminiStreamHandler({
         }
       }
 
+      const observedConversations = new Set();
+      let latestCredentialSnapshot = null;
+      const recordTurnConversation = (turnObj) => {
+        const convId = turnObj?.conversationId ?? turnObj?.continuationHandle?.conversationId ?? null;
+        if (convId) observedConversations.add(convId);
+      };
+      const recordTurnErrorConversation = (turnErr) => {
+        const convId = turnErr?.conversationId ?? turnErr?.partialResult?.conversationId ?? null;
+        if (convId) observedConversations.add(convId);
+      };
+      const makeSweepTokenGetter = (snap) => (targetAccountId) => {
+        if (!snap || targetAccountId !== snap.accountId) return null;
+        if (typeof snap.isCurrent === 'function' && !snap.isCurrent()) return null;
+        return snap.token || null;
+      };
+
       const getOutputCommitState = () => ({
         publishedBytes: started ? publishedBytes : 0,
         toolCallCount: started ? toolCallCount : 0,
@@ -520,7 +614,7 @@ export function createGeminiStreamHandler({
                 Boolean(resolved && typeof resolved === 'object' && resolved.tokenScopedIdentity === true) || !derivedId;
               const accountId =
                 derivedId ||
-                (requestPrefixCacheEnabled ? hmacTokenIdentity(token) : 'pi-session');
+                (requestPrefixCacheEnabled || isAutoDeleteEnabled() ? hmacTokenIdentity(token) : 'pi-session');
               return { token, accountId, isCurrent, tokenScopedIdentity };
             }
             const token = options.apiKey;
@@ -528,7 +622,7 @@ export function createGeminiStreamHandler({
               typeof resolveCredentialIdentity === 'function' ? resolveCredentialIdentity(token) : null;
             const accountId =
               derivedId ||
-              (requestPrefixCacheEnabled ? hmacTokenIdentity(token) : 'pi-session');
+              (requestPrefixCacheEnabled || isAutoDeleteEnabled() ? hmacTokenIdentity(token) : 'pi-session');
             return { token, accountId, isCurrent: null, tokenScopedIdentity: !derivedId };
           })();
           rawPromise.catch(() => {});
@@ -734,6 +828,9 @@ export function createGeminiStreamHandler({
               const snapshot = await resolveBoundedCredentialSnapshot();
               bindOrVerifyPinnedIdentity(snapshot);
               activeSnapshotIsCurrent = snapshot.isCurrent;
+              latestCredentialSnapshot = snapshot;
+              if (snapshot.accountId) seenAccountIds.add(snapshot.accountId);
+              void autoCleanup.triggerSweep({ getAccessToken: makeSweepTokenGetter(snapshot) });
               if (!continuationTurn) {
                 continuationTurn = createContinuationTurn({
                   cache: getContinuationCache(),
@@ -772,32 +869,42 @@ export function createGeminiStreamHandler({
                       );
                     }
                     activeSnapshotIsCurrent = fallbackSnap.isCurrent;
+                    latestCredentialSnapshot = fallbackSnap;
+                    if (fallbackSnap.accountId) seenAccountIds.add(fallbackSnap.accountId);
                     currentDispatchToken = fallbackSnap.token;
                     return {
                       accountId: fallbackSnap.accountId,
                       canSeed: true,
                     };
                   },
-                  dispatch: (wireOptions) =>
-                    provider.runTurn(
-                      snapshot.accountId,
-                      canonical,
-                      onDelta,
-                      {
-                        preNormalized: true,
-                        incrementalOutput: true,
-                        includeThoughts,
-                        deferToolCalls: true,
-                        signal: options?.signal,
-                        recoveryCode,
-                        recoveryReason,
-                        getOutputCommitState,
-                        ...(imageCache?.size ? { imageCache } : {}),
-                        ...(wireOptions.wireMessages ? { wireMessages: wireOptions.wireMessages } : {}),
-                        ...(wireOptions.continuation ? { continuation: wireOptions.continuation } : {}),
-                        captureContinuation: wireOptions.captureContinuation,
-                      },
-                    ),
+                  dispatch: async (wireOptions) => {
+                    try {
+                      const res = await provider.runTurn(
+                        snapshot.accountId,
+                        canonical,
+                        onDelta,
+                        {
+                          preNormalized: true,
+                          incrementalOutput: true,
+                          includeThoughts,
+                          deferToolCalls: true,
+                          signal: options?.signal,
+                          recoveryCode,
+                          recoveryReason,
+                          getOutputCommitState,
+                          ...(imageCache?.size ? { imageCache } : {}),
+                          ...(wireOptions.wireMessages ? { wireMessages: wireOptions.wireMessages } : {}),
+                          ...(wireOptions.continuation ? { continuation: wireOptions.continuation } : {}),
+                          captureContinuation: wireOptions.captureContinuation,
+                        },
+                      );
+                      recordTurnConversation(res);
+                      return res;
+                    } catch (dispatchErr) {
+                      recordTurnErrorConversation(dispatchErr);
+                      throw dispatchErr;
+                    }
+                  },
                 });
               } finally {
                 currentDispatchToken = null;
@@ -807,6 +914,9 @@ export function createGeminiStreamHandler({
               const snapshot = await resolveBoundedCredentialSnapshot();
               bindOrVerifyPinnedIdentity(snapshot);
               activeSnapshotIsCurrent = snapshot.isCurrent;
+              latestCredentialSnapshot = snapshot;
+              if (snapshot.accountId) seenAccountIds.add(snapshot.accountId);
+              void autoCleanup.triggerSweep({ getAccessToken: makeSweepTokenGetter(snapshot) });
               currentDispatchToken = typeof snapshot.token === 'string' && snapshot.token ? snapshot.token : null;
               try {
                 turnResult = await provider.runTurn(snapshot.accountId || 'pi-session', body, onDelta, {
@@ -819,6 +929,10 @@ export function createGeminiStreamHandler({
                   getOutputCommitState,
                   ...(imageCache?.size ? { imageCache } : {}),
                 });
+                recordTurnConversation(turnResult);
+              } catch (dispatchErr) {
+                recordTurnErrorConversation(dispatchErr);
+                throw dispatchErr;
               } finally {
                 currentDispatchToken = null;
               }
@@ -906,6 +1020,9 @@ export function createGeminiStreamHandler({
         if (continuationTurn && cleanTurnResult && !salvaged && !options?.signal?.aborted) {
           continuationTurn.commit(cleanTurnResult, { incomplete: Boolean(cleanTurnResult.incomplete) });
         }
+        if (cleanTurnResult?.continuationHandle?.conversationId) {
+          observedConversations.add(cleanTurnResult.continuationHandle.conversationId);
+        }
       } catch (error) {
         endThinkingBlock({ flushPending: started });
         endTextBlock({ flushPending: started });
@@ -931,6 +1048,17 @@ export function createGeminiStreamHandler({
         stream.end();
       } finally {
         continuationTurn?.dispose();
+        if (latestCredentialSnapshot) {
+          const activeCache = getActiveContinuationCache();
+          for (const convId of observedConversations) {
+            if (activeCache?.hasActiveConversation(latestCredentialSnapshot.accountId, convId)) {
+              autoCleanup.remove(latestCredentialSnapshot.accountId, convId);
+            } else {
+              autoCleanup.enqueue(latestCredentialSnapshot.accountId, convId);
+            }
+          }
+          void autoCleanup.triggerSweep({ getAccessToken: makeSweepTokenGetter(latestCredentialSnapshot) });
+        }
       }
     })();
 
@@ -940,5 +1068,8 @@ export function createGeminiStreamHandler({
   return {
     stream: (model, context, options) => executeStream(model, context, options, { simple: false }),
     streamSimple: (model, context, options) => executeStream(model, context, options, { simple: true }),
+    clearPiPrefixCache: () => clearInstancePrefixCache(),
+    clearAccountConversations: (accountId) => clearInstancePrefixCache(accountId),
+    getAutoCleanupSnapshot: () => autoCleanup.snapshot(),
   };
 }

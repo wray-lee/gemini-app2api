@@ -14,11 +14,10 @@ import {
   quotaFailureCode,
   sortQuotaUsageRows,
 } from '../../src/gateway/quota.mjs';
-import { ContinuationCache } from '../../src/gateway/continuation-cache.mjs';
 import { parseOptInBooleanEnv, parseOptOutBooleanEnv } from '../../src/gateway/continuation-turn.mjs';
 import { resolveOAuthConfig, computeExpiresAtMs } from '../pi/auth.js';
 import { PROVIDER_ID, VIRTUAL_BASE_URL } from './models.js';
-import { createOpenCodeFetch, DEFAULT_OPENCODE_TIMEOUT_MS } from './fetch.js';
+import { createOpenCodeAutoCleanup, createOpenCodeFetch, DEFAULT_OPENCODE_TIMEOUT_MS } from './fetch.js';
 import { PROVIDER_ICON } from './icon.js';
 
 const SUBSCRIPTION_PLAN_LABELS = Object.freeze({
@@ -149,6 +148,8 @@ export function createOpenCodeAuthHook({
   defaultProfile = DEFAULT_OAUTH_PROFILE,
   openTurn,
   uploadImages,
+  autoDeleteConversations,
+  deleteConversation,
   now = Date.now,
 } = {}) {
   const subscriptionFetch = fetchGoogleSubscription || fetchGoogleUsageInfo || defaultFetchGoogleSubscription;
@@ -409,7 +410,13 @@ export function createOpenCodeAuthHook({
       parseOpenCodeTimeoutMs(provider?.options?.timeoutMs) ??
       parseOpenCodeTimeoutMs(timeoutMs) ??
       resolveOpenCodeTimeoutMs(env);
-    const continuationCache = effectivePrefixCache ? new ContinuationCache() : null;
+    const { autoCleanup, createContinuationCache } = createOpenCodeAutoCleanup({
+      env,
+      ...(autoDeleteConversations !== undefined ? { autoDeleteConversations } : {}),
+      ...(openTurn ? { openTurn } : {}),
+      ...(deleteConversation !== undefined ? { deleteConversation } : {}),
+    });
+    const continuationCache = effectivePrefixCache ? createContinuationCache() : null;
 
     // Track in-memory credential, tier, and accountEpoch strictly per-loader so concurrent loaders
     // or account switches/logouts never cross-contaminate tiers, reuse stale tokens, or write back old accounts.
@@ -546,6 +553,10 @@ export function createOpenCodeAuthHook({
         prefixCache: effectivePrefixCache,
         timeoutMs: effectiveTimeoutMs,
         ...(continuationCache ? { continuationCache } : {}),
+        autoCleanup,
+        ...(autoDeleteConversations !== undefined ? { autoDeleteConversations } : {}),
+        ...(deleteConversation !== undefined ? { deleteConversation } : {}),
+        env,
       }),
     };
   }

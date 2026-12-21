@@ -5,11 +5,12 @@ test('compact account model buttons send once to the selected account, show OK/F
   const failure = Object.assign(new Error('Synthetic rejection'), { code: 'NATIVE_PRECONDITION_REQUIRED', status: 502 });
   const f = await fixture({ turns: ['Synthetic OK', failure], routingAccountIds: ['acc-0'] });
   const errors = [], tokens = [];
-  // Token-call accounting here is model-test specific, not a usage refresh test.
+  // Token-call accounting here is model-test specific, not a usage refresh or auto-cleanup test.
   await page.addInitScript(() => localStorage.setItem('gemini_quota_auto', 'false'));
   page.on('pageerror', error => errors.push(error.message));
   const getToken = f.app.accounts.getValidAccessToken.bind(f.app.accounts);
   f.app.accounts.getValidAccessToken = (id, options) => { tokens.push(id); return getToken(id, options); };
+  f.store.data.settings.autoDeleteConversations = false;
   f.store.data.accounts[0].enabled = false; f.store.save();
   try {
     await page.setViewportSize({ width: 1440, height: 900 });

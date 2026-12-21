@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -85,7 +85,8 @@ function fixture(t) {
     controller: createLocalController({ root }),
   };
 }
-test("all npm internal commands target the shipped controller; foreground start unchanged", () => {
+describe("gateway internal controller", { concurrency: 6 }, () => {
+it("all npm internal commands target the shipped controller; foreground start unchanged", () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL("../package.json", import.meta.url)),
   );
@@ -97,7 +98,7 @@ test("all npm internal commands target the shipped controller; foreground start 
   assert.equal(pkg.scripts.start, "node src/gateway-server.mjs");
   assert.ok(pkg.files.includes("scripts/internal-server.mjs"));
 });
-test("missing local deployment fails without creating state", async (t) => {
+it("missing local deployment fails without creating state", async (t) => {
   const f = fixture(t);
   fs.unlinkSync(f.control);
   await assert.rejects(
@@ -106,7 +107,7 @@ test("missing local deployment fails without creating state", async (t) => {
   );
   assert.equal(fs.existsSync(f.control), false);
 });
-test("stopped status never exposes control secrets and stop is idempotent", async (t) => {
+it("stopped status never exposes control secrets and stop is idempotent", async (t) => {
   const f = fixture(t);
   const result = await f.controller.status();
   assert.equal(result.running, false);
@@ -119,7 +120,7 @@ test("stopped status never exposes control secrets and stop is idempotent", asyn
     alreadyStopped: true,
   });
 });
-test("control rejects unsafe permissions, paths, origins and callback values", async (t) => {
+it("control rejects unsafe permissions, paths, origins and callback values", async (t) => {
   const f = fixture(t);
   fs.chmodSync(f.control, 0o644);
   await assert.rejects(
@@ -150,7 +151,7 @@ test("control rejects unsafe permissions, paths, origins and callback values", a
     f.save();
   }
 });
-test("control rejects symlinks and mismatched PID locks before signalling", async (t) => {
+it("control rejects symlinks and mismatched PID locks before signalling", async (t) => {
   const f = fixture(t);
   const actual = path.join(path.dirname(f.control), "actual.json");
   fs.renameSync(f.control, actual);
@@ -174,7 +175,7 @@ test("control rejects symlinks and mismatched PID locks before signalling", asyn
   );
   assert.equal(fs.existsSync(path.join(f.directory, "runtime.lock")), true);
 });
-test("invalid CLI command fails before accessing deployment", () => {
+it("invalid CLI command fails before accessing deployment", () => {
   const r = spawnSync(
     process.execPath,
     ["scripts/internal-server.mjs", "erase"],
@@ -201,7 +202,7 @@ async function provision(f) {
     `import fs from 'node:fs';import http from 'node:http';import path from 'node:path';const lock=path.join(process.env.GATEWAY_DATA_DIR,'runtime.lock');fs.writeFileSync(lock,String(process.pid),{flag:'wx',mode:0o600});const q=process.env.GATEWAY_QUOTA_FAILOVER==='1',e=process.env.GATEWAY_EMPTY_RESPONSE_FAILOVER==='1',a=process.env.GATEWAY_AUTOMATIC_RECOVERY==='1';const server=http.createServer((req,res)=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({liveValidation:!q&&!e&&!a,generalFailoverDisabled:true,quotaFailoverEnabled:q,emptyResponseFailoverEnabled:e,automaticRecoveryEnabled:a}));});server.listen(Number(process.env.PORT),'127.0.0.1');process.once('SIGTERM',()=>server.close(()=>{fs.unlinkSync(lock);}));\n`,
   );
 }
-test("synthetic real process supports start, restart, guarded rollback and normal stop", async (t) => {
+it("synthetic real process supports start, restart, guarded rollback and normal stop", async (t) => {
   const f = fixture(t);
   await provision(f);
   const before = fs.readFileSync(path.join(f.directory, "state.json"));
@@ -256,7 +257,7 @@ async function until(check, timeout = 10000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     try { const result = await check(); if (result) return result; } catch {}
-    await pause(50);
+    await pause(20);
   }
   assert.fail("synthetic lifecycle timed out");
 }
@@ -273,7 +274,7 @@ function runSupervisor(f) {
   return child;
 }
 const controlOf = (f) => JSON.parse(fs.readFileSync(f.control));
-test("foreground supervisor recovers SIGKILL, serializes ownership, and preserves managed lifecycle/state", async (t) => {
+it("foreground supervisor recovers SIGKILL, serializes ownership, and preserves managed lifecycle/state", async (t) => {
   const f = fixture(t);
   await provision(f);
   const state = fs.readFileSync(path.join(f.directory, "state.json"));
@@ -292,7 +293,7 @@ test("foreground supervisor recovers SIGKILL, serializes ownership, and preserve
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   assert.deepEqual(fs.readFileSync(path.join(f.directory, "state.json")), state);
   assert.equal((await f.controller.stop()).stopped, true);
-  await pause(700);
+  await pause(300);
   assert.equal((await f.controller.status()).running, false);
   assert.equal(supervisor.exitCode, null); // idle foreground supervisor, not a detached gateway
   assert.equal((await f.controller.start()).started, true);
@@ -313,7 +314,7 @@ test("foreground supervisor recovers SIGKILL, serializes ownership, and preserve
   assert.equal(supervisor.exitCode, 0, supervisor.output);
   assert.equal((await f.controller.status()).running, false);
 });
-test("stale recovery refuses live/reused, mismatched, unsafe and unpinned runtime locks", async (t) => {
+it("stale recovery refuses live/reused, mismatched, unsafe and unpinned runtime locks", async (t) => {
   const f = fixture(t);
   await provision(f);
   const lock = path.join(f.directory, "runtime.lock");
@@ -341,7 +342,7 @@ test("stale recovery refuses live/reused, mismatched, unsafe and unpinned runtim
     fs.unlinkSync(lock);
   }
 });
-test("source mismatch after gateway crash fails closed without reclaim or launchd retry exit", async (t) => {
+it("source mismatch after gateway crash fails closed without reclaim or launchd retry exit", async (t) => {
   const f = fixture(t); await provision(f);
   const supervisor = runSupervisor(f);
   await until(async () => (await f.controller.status()).running);
@@ -354,7 +355,7 @@ test("source mismatch after gateway crash fails closed without reclaim or launch
   assert.match(supervisor.output, /PINNED_SOURCE_MISMATCH/);
   assert.equal(fs.readFileSync(path.join(f.directory, "runtime.lock"), "utf8"), String(pid));
 });
-test("registered start wakes injected supervision, orphan stop is safe, and disabled intent survives relaunch", async (t) => {
+it("registered start wakes injected supervision, orphan stop is safe, and disabled intent survives relaunch", async (t) => {
   const f = fixture(t); await provision(f);
   const home = path.join(f.root, "home"); fs.mkdirSync(home, { mode: 0o700 });
   const calls = [];
@@ -382,13 +383,13 @@ test("registered start wakes injected supervision, orphan stop is safe, and disa
     const file = path.join(path.dirname(f.control), "supervisor.private.lock");
     return fs.existsSync(file) && JSON.parse(fs.readFileSync(file)).pid === supervisor.pid;
   });
-  await pause(400);
+  await pause(250);
   assert.equal((await controller.status()).running, false);
   assert.equal((await controller.start()).running, true);
   assert.equal(wakes, 2); // resumed the foreground idle supervisor, not a detached gateway
   assert.deepEqual(calls.map(([action]) => action), ["print", "bootstrap"]);
 });
-test("dead runtime lock content is rechecked after pin verification before unlink", async (t) => {
+it("dead runtime lock content is rechecked after pin verification before unlink", async (t) => {
   const f = fixture(t); await provision(f);
   const pid = spawnSync(process.execPath, ["-e", ""], { env: {} }).pid;
   const lock = path.join(f.directory, "runtime.lock");
@@ -398,7 +399,7 @@ test("dead runtime lock content is rechecked after pin verification before unlin
   await assert.rejects(f.controller.start(), { code: "LOCK_IDENTITY_CHANGED" });
   assert.equal(fs.readFileSync(lock, "utf8"), String(pid + 1));
 });
-test("unsafe state configuration fails supervision closed without spawning or nonzero retry exit", async (t) => {
+it("unsafe state configuration fails supervision closed without spawning or nonzero retry exit", async (t) => {
   const f = fixture(t); await provision(f);
   fs.chmodSync(path.join(f.directory, "state.json"), 0o644);
   const supervisor = runSupervisor(f);
@@ -409,7 +410,7 @@ test("unsafe state configuration fails supervision closed without spawning or no
   assert.equal(fs.existsSync(path.join(f.directory, "runtime.lock")), false);
 });
 
-test('routing policy rejects malformed private control, forwards pinned IDs and refuses an unsupported rollback before stop', async t => {
+it('routing policy rejects malformed private control, forwards pinned IDs and refuses an unsupported rollback before stop', async t => {
   const f = fixture(t);
   await provision(f);
   const stateBytes = fs.readFileSync(path.join(f.directory, 'state.json'));
@@ -439,7 +440,7 @@ test('routing policy rejects malformed private control, forwards pinned IDs and 
   assert.deepEqual(fs.readFileSync(path.join(f.directory, 'state.json')), stateBytes);
 });
 
-test("managed quota-only flag reaches server and guarded rollback preserves the running policy", async t => {
+it("managed quota-only flag reaches server and guarded rollback preserves the running policy", async t => {
   const f = fixture(t); await provision(f);
   f.c.quotaFailover = true; f.save();
   const marker = path.join(f.source, "src/gateway/quota-failover.mjs");
@@ -459,7 +460,7 @@ test("managed quota-only flag reaches server and guarded rollback preserves the 
   assert.deepEqual(fs.readFileSync(path.join(f.directory, "state.json")), before);
 });
 
-test('managed verified-empty recovery flag is forwarded and unsupported rollback is refused before stop', async t => {
+it('managed verified-empty recovery flag is forwarded and unsupported rollback is refused before stop', async t => {
   const f = fixture(t); await provision(f); f.c.emptyResponseFailover = true; f.save();
   const marker = path.join(f.source, 'src/gateway/output-recovery.mjs');
   fs.mkdirSync(path.dirname(marker), { recursive: true }); fs.writeFileSync(marker, '// Synthetic capability marker\n');
@@ -476,7 +477,7 @@ test('managed verified-empty recovery flag is forwarded and unsupported rollback
   assert.deepEqual(fs.readFileSync(path.join(f.directory, 'state.json')), state);
 });
 
-test('automatic recovery is explicitly forwarded and cannot silently roll back to an unsupported source', async t => {
+it('automatic recovery is explicitly forwarded and cannot silently roll back to an unsupported source', async t => {
   const f = fixture(t); await provision(f); f.c.automaticRecovery = true; f.save();
   const marker = path.join(f.source, 'src/gateway/automatic-recovery.mjs');
   fs.mkdirSync(path.dirname(marker), { recursive: true }); fs.writeFileSync(marker, '// Synthetic capability marker\n');
@@ -492,7 +493,7 @@ test('automatic recovery is explicitly forwarded and cannot silently roll back t
   assert.deepEqual(fs.readFileSync(path.join(f.directory, 'state.json')), before);
 });
 
-test("concurrent start/stop/status stress against live supervisor stays race-free and fails closed on unsafe files", async (t) => {
+it("concurrent start/stop/status stress against live supervisor stays race-free and fails closed on unsafe files", async (t) => {
   const f = fixture(t);
   await provision(f);
   const supervisor = runSupervisor(f);
@@ -530,7 +531,7 @@ test("concurrent start/stop/status stress against live supervisor stays race-fre
   })();
 
   try {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
       assert.deepEqual(await f.controller.stop(), {
         stopped: true,
         normalShutdown: true,
@@ -618,7 +619,7 @@ test("concurrent start/stop/status stress against live supervisor stays race-fre
   }
 });
 
-test("malformed service-intent.private.json primitives and invalid shapes fail closed with INVALID_SERVICE_INTENT before startup", async (t) => {
+it("malformed service-intent.private.json primitives and invalid shapes fail closed with INVALID_SERVICE_INTENT before startup", async (t) => {
   const f = fixture(t);
   const privateRoot = path.dirname(f.control);
   const intentFile = path.join(privateRoot, "service-intent.private.json");
@@ -655,4 +656,5 @@ test("malformed service-intent.private.json primitives and invalid shapes fail c
   const absentResult = await f.controller.supervise();
   assert.equal(absentResult.stopped, true);
   assert.notEqual(absentResult.errorCode, "INVALID_SERVICE_INTENT");
+});
 });

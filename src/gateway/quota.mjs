@@ -89,7 +89,7 @@ export function decodeUsageInfo(payload) {
       });
     });
     boundedArray(usageRows, 32);
-    return { usageRows };
+    return { usageRows: sortQuotaUsageRows(usageRows) };
   } catch { fail(); }
 }
 
@@ -156,16 +156,16 @@ export function safeQuota(value) {
   // Upgrade legacy cache semantics only with verified message-specific provenance.
   const officialUsage = value.source === "official" && value.provider === "google-robin";
   const usagePath = v => typeof v === "string" && /^getUsageInfo\.3\[(?:[0-9]|1[0-5])\]\.2\[(?:[0-9]|[12][0-9]|3[01])\]$/.test(v) ? v : null;
-  const usageRows = Array.isArray(value.usageRows) ? value.usageRows.slice(0, 32).filter(r => r && typeof r.label === "string").map(r => ({
+  const usageRows = sortQuotaUsageRows(Array.isArray(value.usageRows) ? value.usageRows.slice(0, 32).filter(r => r && typeof r.label === "string").map(r => ({
     label: r.label.slice(0, 512), providerPercent: Number.isFinite(r.providerPercent) && r.providerPercent >= 0 && r.providerPercent <= 100 ? r.providerPercent : null,
     percentMeaning: officialUsage && usagePath(r.sourcePath) ? "used" : "unspecified",
     providerTimestamp: safeTime(r.providerTimestamp), timestampMeaning: officialUsage && usagePath(r.sourcePath) ? "window_refresh" : "unspecified", groupType: Number.isSafeInteger(r.groupType) && r.groupType >= 0 ? r.groupType : null,
     sourcePath: officialUsage ? usagePath(r.sourcePath) : null,
     helpTitle: typeof r.helpTitle === "string" ? r.helpTitle.slice(0, 512) : "",
     helpItems: Array.isArray(r.helpItems) ? r.helpItems.slice(0, 16).filter(h => h && typeof h.label === "string" && typeof h.description === "string").map(h => ({ label: h.label.slice(0, 512), description: h.description.slice(0, 2048) })) : [],
-  })) : [];
+  })) : []);
   const times = { budgetsUpdatedAt: safeTime(value.budgetsUpdatedAt) || (budgets.length ? safeTime(value.updatedAt) : null), refillsUpdatedAt: safeTime(value.refillsUpdatedAt) || (refills.length ? safeTime(value.updatedAt) : null), usageUpdatedAt: safeTime(value.usageUpdatedAt) || (usageRows.length ? safeTime(value.updatedAt) : null) };
-  return { source: value.source === "official" && value.provider === "google-robin" ? "official" : "unknown", status: ["ok", "missing", "error", "unqueried"].includes(value.status) ? value.status : "unknown", updatedAt: safeTime(value.updatedAt), ...times, lastAttemptAt: safeTime(value.lastAttemptAt), errorCode: SAFE_ERRORS.has(value.errorCode) || value.errorCode === "INVALID_QUOTA_METADATA" ? value.errorCode : null, budgets, refills, usageRows, provider: "google-robin", remainingPercent: budgets.length === 1 ? budgets[0].remainingPercent : null, ...(typeof value.observedModel === "string" && ["gemini-neon", "gemini-carbon", "gemini-argon", "gemini-argon-thinking", "gemini-helium", "gemini-helium-low", "gemini-hydrogen", "gemini-flash", "gemini-flash-lite", "gemini-3.1-pro-preview", "gemini-3.1-flash-preview"].includes(value.observedModel) ? { observedModel: value.observedModel === 'gemini-hydrogen' ? 'gemini-helium' : value.observedModel } : {}) };
+  return { source: value.source === "official" && value.provider === "google-robin" ? "official" : "unknown", status: ["ok", "missing", "error", "unqueried"].includes(value.status) ? value.status : "unknown", updatedAt: safeTime(value.updatedAt), ...times, lastAttemptAt: safeTime(value.lastAttemptAt), errorCode: SAFE_ERRORS.has(value.errorCode) || value.errorCode === "INVALID_QUOTA_METADATA" ? value.errorCode : null, budgets, refills, usageRows, provider: "google-robin", remainingPercent: budgets.length === 1 ? budgets[0].remainingPercent : null, ...(typeof value.observedModel === "string" && ["gemini-neon", "gemini-carbon", "gemini-argon", "gemini-argon-thinking", "gemini-helium", "gemini-helium-low", "gemini-hydrogen", "gemini-auto", "gemini-flash", "gemini-flash-lite", "gemini-3.1-pro-preview", "gemini-3.1-flash-preview"].includes(value.observedModel) ? { observedModel: value.observedModel === 'gemini-hydrogen' ? 'gemini-helium' : (value.observedModel === 'gemini-helium-low' || value.observedModel === 'gemini-flash-lite') ? 'gemini-auto' : value.observedModel } : {}) };
 }
 export function quotaFailureCode(error) { return SAFE_ERRORS.has(error?.code) ? error.code : "QUOTA_REFRESH_FAILED"; }
 

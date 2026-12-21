@@ -275,6 +275,16 @@ function safeError(error) {
     INVALID_LOGIN_STATE: L('This callback URL does not match the current sign-in flow. Copy the redirect URL from the latest Google sign-in tab and try again.', '此回呼網址與目前的登入流程不符，請複製最新 Google 登入分頁的重新導向網址再試。', '此回调网址与当前的登录流程不符，请复制最新 Google 登录标签页的重定向网址再试。'),
     LOGIN_ALREADY_USED: L('This sign-in flow has already received a callback. Checking completion status now.', '此登入流程已收到回呼，正在確認完成狀態。', '此登录流程已收到回调，正在确认完成状态。'),
     LOGIN_DECLINED: L('Google sign-in was declined or cancelled in the authorization tab.', 'Google 登入已在授權分頁中被拒絕或取消。', 'Google 登录已在授权标签页中被拒绝或取消。'),
+    OAUTH_ACCESS_DENIED: L('Google rejected authorization for this account or OAuth client. Check account eligibility and Google policies.', 'Google 拒絕了此帳戶或 OAuth 用戶端的授權。請檢查帳戶資格及 Google 政策設定。', 'Google 拒绝了此账号或 OAuth 客户端的授权。请检查账号资格及 Google 政策设置。'),
+    OAUTH_INVALID_GRANT: L('The Google authorization code was rejected or expired. Start sign-in again.', 'Google 授權碼已被拒絕或已過期，請重新開始登入。', 'Google 授权码已被拒绝或已过期，请重新开始登录。'),
+    OAUTH_INVALID_CLIENT: L('The OAuth client configuration was rejected by Google.', 'OAuth 用戶端設定被 Google 拒絕。', 'OAuth 客户端配置被 Google 拒绝。'),
+    OAUTH_UNAUTHORIZED_CLIENT: L('This OAuth client is not authorized for the requested sign-in flow.', '此 OAuth 用戶端未獲授權執行此登入流程。', '此 OAuth 客户端未获授权执行此登录流程。'),
+    OAUTH_INVALID_SCOPE: L('Google rejected the requested OAuth scopes for this account.', 'Google 拒絕了此帳戶所請求的 OAuth 權限範圍。', 'Google 拒绝了此账号所请求的 OAuth 权限范围。'),
+    OAUTH_REJECTED: L('Google rejected the OAuth token exchange.', 'Google 拒絕了 OAuth 權杖交換。', 'Google 拒绝了 OAuth 令牌交换。'),
+    OAUTH_TIMEOUT: L('Google token exchange timed out. Check network or proxy settings (HTTPS_PROXY) and retry.', 'Google 權杖交換逾時，請檢查網路或代理設定（HTTPS_PROXY）後重試。', 'Google 令牌交换超时，请检查网络或代理设置（HTTPS_PROXY）后重试。'),
+    OAUTH_PROXY_ERROR: L('Google token exchange failed through the configured proxy. Check proxy settings and retry.', '經由代理伺服器進行 Google 權杖交換失敗，請檢查代理設定後重試。', '通过代理服务器进行 Google 令牌交换失败，请检查代理设置后重试。'),
+    OAUTH_NETWORK_ERROR: L('Could not reach Google to complete token exchange. Check network or proxy settings and retry.', '無法連線至 Google 完成權杖交換，請檢查網路或代理設定後重試。', '无法连接至 Google 完成令牌交换，请检查网络或代理设置后重试。'),
+    OAUTH_INVALID_RESPONSE: L('Google returned an invalid token response. Check network or proxy interception and retry.', 'Google 回傳了無效的權杖回應，請檢查網路或代理攔截設定後重試。', 'Google 返回了无效的令牌响应，请检查网络或代理拦截设置后重试。'),
     OAUTH_FLOW_EXPIRED: L('This sign-in flow has expired. Start Google sign-in again.', '此登入流程已到期，請重新開始 Google 登入。', '此登录流程已过期，请重新开始 Google 登录。'),
     OAUTH_FLOW_NOT_PENDING: L('This sign-in flow is no longer waiting for a callback. Checking latest status.', '此登入流程已不再等候回呼，正在確認最新狀態。', '此登录流程已不再等待回调，正在确认最新状态。'),
     ACCOUNT_LIMIT: L('Maximum of 64 accounts reached. Remove an unused account before adding a new one.', '已達 64 個帳戶上限，請先移除未使用的帳戶再新增。', '已达 64 个账号上限，请先移除未使用的账号再添加。'),
@@ -787,9 +797,14 @@ const quotaPending = new Set();
 const quotaPercentLabel = (q, row) => q.source === 'official' && q.provider === 'google-robin' && row.percentMeaning === 'used' ? L('Used', '已用') : L('Provider percentage (meaning unspecified)', '供應商百分比（未指明含義）');
 const quotaTimestampLabel = (q, row) => q.source === 'official' && q.provider === 'google-robin' && row.timestampMeaning === 'window_refresh' ? L('Usage window refreshes: ', '用量視窗更新時間：') : L('Google quota time: ', 'Google 配額時間：');
 const isQuotaRefreshError = id => quotaRefreshErrors.has(id) && quotaRefreshErrors.get(id)?.code !== 'QUOTA_REFRESH_THROTTLED';
+function orderedQuotaRows(rows) {
+  if (!Array.isArray(rows) || rows.length <= 1) return Array.isArray(rows) ? [...rows] : [];
+  const rank = row => { const id = quotaRowIdentity(row); return id === 'current' ? 0 : id === 'weekly' ? 1 : 2; };
+  return rows.map((row, index) => ({ row, index, rank: rank(row) })).sort((a, b) => (a.rank - b.rank) || (a.index - b.index)).map(entry => entry.row);
+}
 function quotaView(account, detailed = false) {
   if (detailed) return accountQuotaView(account);
-  const q = account.quota || {}, rows = (q.usageRows || []).slice(0, 2), budgets = (q.budgets || []).slice(0, 1), known = q.source === 'official';
+  const q = account.quota || {}, rows = orderedQuotaRows(q.usageRows).slice(0, 2), budgets = (q.budgets || []).slice(0, 1), known = q.source === 'official';
   const failed = q.status === 'error' || isQuotaRefreshError(account.id);
   return el('div', { class: 'overview-quota', 'data-quota': account.id },
     el('div', { class: 'overview-quota-head' }, el('strong', {}, L('Usage', '用量')), failed && el('span', { class: 'help' }, L('Update failed', '更新失敗'))),
@@ -829,13 +844,14 @@ function bulkResultView(a) {
   return el('p', { class: 'help', 'data-bulk-account-result': a.id }, L('Last Refresh all: ', '上次全部更新：'), status, reason ? ` · ${reason}` : '', result.reason && !reason && /^[A-Z0-9_]{1,64}$/.test(result.reason) ? ` · ${result.reason}` : '');
 }
 function accountRawRowIdentities(a) {
-  return (a.quota?.usageRows || []).some(r => r.sourcePath)
-    ? fold(`quota-paths-${a.id}`, L('Raw row identities', '原始資料列識別'), definition((a.quota.usageRows || []).map(r => [r.label || t('unknown'), mono(r.sourcePath || L('Not supplied', '未提供'))])))
+  const rows = orderedQuotaRows(a.quota?.usageRows);
+  return rows.some(r => r.sourcePath)
+    ? fold(`quota-paths-${a.id}`, L('Raw row identities', '原始資料列識別'), definition(rows.map(r => [r.label || t('unknown'), mono(r.sourcePath || L('Not supplied', '未提供'))])))
     : null;
 }
 function accountQuotaView(a) {
   const q = a.quota || {}, known = q.source === 'official', pending = quotaPending.has(a.id);
-  const rows = (q.usageRows || []).slice(0, 32), budgets = (q.budgets || []).slice(0, 32), refills = (q.refills || []).slice(0, 32);
+  const rows = orderedQuotaRows(q.usageRows).slice(0, 32), budgets = (q.budgets || []).slice(0, 32), refills = (q.refills || []).slice(0, 32);
   const stamp = (label, value, attrs = {}) => el('span', { class: 'quota-time', ...attrs }, label, value ? el('time', { datetime: value, title: value }, date(value)) : '—');
   const blocked = quotaRefreshBlockReason(a), hasData = rows.length > 0 || budgets.length > 0 || refills.length > 0;
   const quotaErr = quotaRefreshErrors.get(a.id);
@@ -895,6 +911,140 @@ async function refreshAccountQuota(account) {
 }
 const historyChecks = new Map();
 const memoryChecks = new Map();
+const conversationStates = new Map();
+async function requestConversationCount(id) {
+  if (!S.authenticated) return;
+  const prev = conversationStates.get(id) || {};
+  if (prev.checking || prev.clearing) return;
+  const epoch = S.epoch;
+  conversationStates.set(id, { ...prev, checking: true, error: '' });
+  if (S.selectedAccountId === id) renderAccountDrawer();
+  try {
+    const res = await api('/accounts/' + encodeURIComponent(id) + '/conversations/count', { method: 'POST', data: {} });
+    if (epoch !== S.epoch || !S.authenticated) return;
+    conversationStates.set(id, {
+      ...conversationStates.get(id),
+      checking: false,
+      count: Number(res?.count ?? 0),
+      countTruncated: Boolean(res?.truncated),
+      countOk: res?.ok !== false,
+      countCode: res?.code || null,
+      error: res?.ok === false && res?.code ? safeError({ code: res.code }) : '',
+    });
+  } catch (error) {
+    if (epoch !== S.epoch || !S.authenticated) return;
+    conversationStates.set(id, {
+      ...conversationStates.get(id),
+      checking: false,
+      error: safeError(error),
+    });
+  } finally {
+    if (epoch === S.epoch && S.authenticated && S.selectedAccountId === id) renderAccountDrawer();
+  }
+}
+function confirmClearAllConversations(a) {
+  const state = conversationStates.get(a.id) || {};
+  if (state.checking || state.clearing) return;
+  const title = L(
+    'Permanently delete ALL Gemini conversations?',
+    '永久刪除此 Google 帳戶的所有 Gemini 對話？',
+    '永久删除此 Google 账户的所有 Gemini 对话？',
+  );
+  const description = L(
+    'DANGER: This permanently deletes ALL Gemini conversations stored on this Google account — including Gemini web, mobile app, and API conversations (not just gateway chats). This is irreversible and cannot be undone. In-memory prefix cache handles for this account will also be evicted.',
+    '危險警告：此操作會永久刪除此 Google 帳戶內的所有 Gemini 對話——包含 Gemini 網頁版、手機 App 與 API 對話（並非只刪除閘道對話），且無法復原。本機記憶體中的此帳戶前綴重用游標也會一併清除。',
+    '危险警告：此操作会永久删除此 Google 账户中的所有 Gemini 对话——包括 Gemini 网页版、手机 App 与 API 对话（并非仅删除网关对话），且无法恢复。本地内存中的此账户前缀复用游标也会一并清除。',
+  );
+  const countHint = typeof state.count === 'number'
+    ? L(` · last count: ${num(state.count)}${state.countTruncated ? '+' : ''}`, ` · 上次查詢：${num(state.count)}${state.countTruncated ? '+' : ''} 筆`, ` · 上次查询：${num(state.count)}${state.countTruncated ? '+' : ''} 条`)
+    : '';
+  const context = `${accountDisplayName(a)} · ${a.id}${countHint}`;
+  confirmDialog(title, description, context, async () => {
+    const epoch = S.epoch;
+    conversationStates.set(a.id, { ...(conversationStates.get(a.id) || {}), clearing: true, error: '' });
+    if (S.selectedAccountId === a.id) renderAccountDrawer();
+    try {
+      const res = await api('/accounts/' + encodeURIComponent(a.id) + '/conversations/clear-all', {
+        method: 'POST',
+        data: { confirmed: true },
+      });
+      if (epoch !== S.epoch || !S.authenticated) return false;
+      conversationStates.set(a.id, {
+        ...(conversationStates.get(a.id) || {}),
+        clearing: false,
+        count: Number.isFinite(res?.remaining) ? res.remaining : undefined,
+        countTruncated: Boolean(res?.truncated),
+        countOk: res?.ok !== false,
+        countCode: res?.code || null,
+        clearResult: res,
+        error: '',
+      });
+      if (S.prefixCache?.accounts) {
+        S.prefixCache.accounts = S.prefixCache.accounts.map(row =>
+          row.accountId === a.id ? { ...row, entries: 0, available: 0, leased: 0 } : row);
+      }
+      const msg = L(
+        `Deleted ${num(res?.deleted ?? 0)} conversation(s); ${num(res?.remaining ?? 0)} remaining.`,
+        `已刪除 ${num(res?.deleted ?? 0)} 筆對話；剩餘 ${num(res?.remaining ?? 0)} 筆。`,
+        `已删除 ${num(res?.deleted ?? 0)} 条对话；剩余 ${num(res?.remaining ?? 0)} 条。`,
+      );
+      toast(DEMO ? `${t('demo')} · ${msg}` : msg);
+    } catch (error) {
+      if (epoch === S.epoch && S.authenticated) {
+        conversationStates.set(a.id, {
+          ...(conversationStates.get(a.id) || {}),
+          clearing: false,
+          error: safeError(error),
+        });
+      }
+      throw error;
+    } finally {
+      if (epoch === S.epoch && S.authenticated && S.selectedAccountId === a.id) renderAccountDrawer();
+    }
+  }, L('Permanently delete ALL', '永久刪除全部', '永久删除全部'), true);
+}
+function accountConversationsDangerView(a) {
+  const blocked = quotaRefreshBlockReason(a);
+  const state = conversationStates.get(a.id) || {};
+  const busy = Boolean(state.checking || state.clearing);
+  const r = state.clearResult;
+  return el('section', { class: 'drawer-section', 'data-conversations-danger': a.id },
+    el('h3', { class: 'drawer-section-title danger' }, L('Clear ALL Gemini Conversations', '清除所有 Gemini 對話', '清除所有 Gemini 对话')),
+    el('p', { class: 'help' }, L(
+      'Permanent Google account action — separate from the RAM-only Prefix Cache. Deletes ALL saved Gemini conversations (web, mobile app, and API) on this Google account.',
+      '永久性 Google 帳戶操作——與僅清除記憶體的前綴重用游標不同，此操作會刪除該 Google 帳戶上所有已儲存的 Gemini 對話（包含網頁版、手機 App 與 API）。',
+      '永久性 Google 账户操作——与仅清除内存的前缀复用游标不同，此操作会删除该 Google 账户上所有已保存的 Gemini 对话（包括网页版、手机 App 与 API）。',
+    )),
+    el('div', { class: 'actions' },
+      btn(
+        state.checking ? L('Checking…', '查詢中…', '查询中…') : L('Check count', '查詢數量', '查询数量'),
+        () => requestConversationCount(a.id),
+        { id: 'drawer-check-conv-count', class: 'compact quiet', 'data-action': 'check-conv-count', 'data-id': a.id, disabled: Boolean(blocked || busy) },
+      ),
+      btn(
+        state.clearing ? L('Clearing…', '清除中…', '清除中…') : L('Clear ALL conversations', '清除全部對話', '清除全部对话'),
+        () => confirmClearAllConversations(a),
+        { id: 'drawer-clear-all-convs', class: 'compact danger', 'data-action': 'clear-all-convs', 'data-id': a.id, disabled: Boolean(blocked || busy) },
+      ),
+    ),
+    blocked && el('p', { class: 'help', role: 'status' }, blocked),
+    !blocked && state.error && notice(state.error, 'rose', { role: 'alert' }),
+    !blocked && !state.error && typeof state.count === 'number' && !r && el('p', { class: 'help mono', id: 'drawer-conv-count-result', role: 'status' }, L(
+      `Count: ${num(state.count)}${state.countTruncated ? ' (truncated at scan limit)' : ''}`,
+      `對話數量：${num(state.count)}${state.countTruncated ? '（已達掃描上限）' : ''}`,
+      `对话数量：${num(state.count)}${state.countTruncated ? '（已达扫描上限）' : ''}`,
+    )),
+    !blocked && r && notice(
+      L(
+        `Deleted: ${num(r.deleted ?? 0)} · Failed: ${num(r.failed ?? 0)} · Remaining: ${num(r.remaining ?? 0)} · Verified: ${r.verified ? 'Yes' : 'No'}${r.skippedActive ? ` · Skipped active: ${num(r.skippedActive)}` : ''}${r.truncated ? ' (truncated)' : ''}${r.code ? ` · ${r.code}` : ''}`,
+        `已刪除：${num(r.deleted ?? 0)} · 失敗：${num(r.failed ?? 0)} · 剩餘：${num(r.remaining ?? 0)} · 已驗證：${r.verified ? '是' : '否'}${r.skippedActive ? ` · 略過進行中：${num(r.skippedActive)}` : ''}${r.truncated ? '（已截斷）' : ''}${r.code ? ` · ${r.code}` : ''}`,
+        `已删除：${num(r.deleted ?? 0)} · 失败：${num(r.failed ?? 0)} · 剩余：${num(r.remaining ?? 0)} · 已验证：${r.verified ? '是' : '否'}${r.skippedActive ? ` · 跳过进行中：${num(r.skippedActive)}` : ''}${r.truncated ? '（已截断）' : ''}${r.code ? ` · ${r.code}` : ''}`,
+      ),
+      r.ok ? 'teal' : 'rose',
+      { id: 'drawer-conv-clear-result', role: 'status' },
+    ),
+  );
+}
 function accountPrivacyView(a) {
   const blocked = quotaRefreshBlockReason(a), check = historyChecks.get(a.id);
   const enabled = blocked ? null : check?.enabled;
@@ -908,7 +1058,7 @@ function accountPrivacyView(a) {
     : check?.failed ? L('Could not check this setting.', '暫時無法取得設定。', '暂时无法获取设置。')
     : check?.checkedAt && enabled == null ? L('Google did not report this setting.', 'Google 沒有提供這項設定的狀態。', 'Google 未提供这项设置的状态。')
     : enabled === false ? L('Gemini History is off. Google forces Auto model selection for this account, so explicit models (Neon, Helium, Carbon) and YouTube summary will fail until turned on.', '此帳戶的 Gemini 對話記錄已關閉。Google 會強制改用 Auto 模型，明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要將失敗，需先開啟記錄。', '此账户的 Gemini 对话历史记录已关闭。Google 会强制使用 Auto 模型，明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要将失败，需先开启记录。')
-    : L('Explicit models (Neon, Helium, Carbon) and YouTube require Gemini History on and run as normal Gemini chats — use a dedicated Google account. Auto, Search, Image, Music and Video use temporary chat.', '明確指定模型（Neon、Helium、Carbon）與 YouTube 需開啟 Gemini 對話記錄並以一般對話執行，建議使用專用 Google 帳戶；Auto、搜尋、圖片、音樂與影片使用臨時對話。', '明确指定模型（Neon、Helium、Carbon）与 YouTube 需开启 Gemini 对话历史记录并以普通对话运行，建议使用专用 Google 账户；Auto、搜索、图片、音乐与视频使用临时对话。');
+    : L('Explicit models (Neon, Helium, Carbon), Veo video, and YouTube require Gemini History on and run as normal Gemini chats (Veo and YouTube run best-effort cleanup) — use a dedicated Google account. Auto, Search, Image, and Music use temporary chat.', '明確指定模型（Neon、Helium、Carbon）、Veo 影片與 YouTube 需開啟 Gemini 對話記錄並以一般對話執行（Veo 與 YouTube 會自動嘗試清理），建議使用專用 Google 帳戶；Auto、搜尋、圖片與音樂使用臨時對話。', '明确指定模型（Neon、Helium、Carbon）、Veo 视频与 YouTube 需开启 Gemini 对话历史记录并以普通对话运行（Veo 与 YouTube 会自动尝试清理），建议使用专用 Google 账户；Auto、搜索、图片与音乐使用临时对话。');
 
   const mCheck = memoryChecks.get(a.id);
   const mEnabled = blocked ? null : mCheck?.enabled;
@@ -943,7 +1093,7 @@ function confirmHistoryChange(a, enabled) {
   const title = enabled ? L('Turn on Gemini History?', '開啟 Gemini 對話記錄？', '开启 Gemini 对话历史记录？') : L('Turn off Gemini History?', '關閉 Gemini 對話記錄？', '关闭 Gemini 对话历史记录？');
   const description = enabled
     ? L('Required for explicit models (Neon, Helium, Carbon) and YouTube summary. Google will save non-temporary Gemini chats in this Google account’s History (you can configure auto-delete expiry in Google Gemini Activity). Verified by reading back.', '開啟後明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要將恢復可用；Google 會於此帳戶的 Gemini 歷史紀錄中保存非臨時對話（您可到 Google Gemini 活動設定自動刪除期限）。變更後會讀回驗證。', '开启后明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要将恢复可用；Google 会在此账户的 Gemini 历史记录中保存非临时对话（您可前往 Google Gemini 活动设置自动删除期限）。变更后会读回验证。')
-    : L('Warning: turning Gemini History off makes Google force Auto model selection, so explicit models (Neon, Helium, Carbon) and YouTube summary will fail on this account until turned back on. Auto, Search, Image, Music and Video still work. Verified by reading back.', '警告：關閉 Gemini 對話記錄後，Google 會強制改用 Auto 模型，此帳戶的明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要將無法使用（Auto、搜尋、生圖、音樂與影片仍可正常運作）。變更後會讀回驗證。', '警告：关闭 Gemini 对话历史记录后，Google 会强制使用 Auto 模型，此账户的明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要将无法使用（Auto、搜索、生图、音乐与视频仍可正常工作）。变更后会读回验证。');
+    : L('Warning: turning Gemini History off makes Google force Auto model selection, so explicit models (Neon, Helium, Carbon), Veo video, and YouTube summary will fail on this account until turned back on. Auto, Search, Image, and Music still work. Verified by reading back.', '警告：關閉 Gemini 對話記錄後，Google 會強制改用 Auto 模型，此帳戶的明確指定模型（Neon、Helium、Carbon）、Veo 影片與 YouTube 摘要將無法使用（Auto、搜尋、生圖與音樂仍可正常運作）。變更後會讀回驗證。', '警告：关闭 Gemini 对话历史记录后，Google 会强制使用 Auto 模型，此账户的明确指定模型（Neon、Helium、Carbon）、Veo 视频与 YouTube 摘要将无法使用（Auto、搜索、生图与音乐仍可正常工作）。变更后会读回验证。');
   confirmDialog(title, description, accountDisplayName(a) + ' · ' + a.id, async () => { await requestHistory(a.id, enabled); }, enabled ? L('Turn on History', '開啟記錄', '开启记录') : L('Turn off History', '關閉記錄', '关闭记录'), true);
 }
 function confirmMemoryChange(a, enabled) {
@@ -1347,7 +1497,7 @@ function telemetryErrorChips(stats = {}) {
 }
 function overviewModelTelemetry() {
   const o = S.overview || {};
-  const models = o.models || ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite'];
+  const models = o.models || ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-auto'];
   const byModel = o.modelTelemetry?.byModel || {};
   return panel(
     L('Model Traffic & Reliability', '模型流量與穩定性分佈'),
@@ -1380,7 +1530,7 @@ function overviewModelTelemetry() {
   );
 }
 function accountModelTelemetryView(a) {
-  const models = S.overview?.models || Object.keys(a.modelTelemetry || {}) || ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite'];
+  const models = S.overview?.models || Object.keys(a.modelTelemetry || {}) || ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-auto'];
   const matrix = a.modelTelemetry || {};
   return el('section', { class: 'drawer-section drawer-model-telemetry', 'data-account-model-telemetry': a.id },
     el('h3', { class: 'drawer-section-title' },
@@ -1461,7 +1611,7 @@ const planExcludedLabel = (a, model) =>
   model === 'gemini-carbon' && a.subscription?.promo === 'jio'
     ? L('Jio · not routed', 'Jio · 不使用此帳戶', 'Jio · 不使用此账户')
     : model === 'gemini-helium' && a.subscription?.tier === 'free'
-      ? L('Free plan · not routed (use auto / helium-low)', 'Free 方案 · 不路由（改用 auto / helium-low）', 'Free 方案 · 不路由（改用 auto / helium-low）')
+      ? L('Free plan · not routed (use auto)', 'Free 方案 · 不路由（改用 auto）', 'Free 方案 · 不路由（改用 auto）')
       : L('Requires Pro / Ultra · not routed', '需 Pro / Ultra 方案 · 不路由', '需 Pro / Ultra 方案 · 不路由');
 function modelStateLabel(state) {
   return ({ unverified: L('Not verified', '未驗證'), verified: L('Last verified', '曾成功驗證'), rejected: L('Previous upstream rejection', '曾被上游拒絕'), blocked: L('Previous account rejection (historical)', '過往帳戶拒絕紀錄') })[state] || L('Not verified', '未驗證');
@@ -1538,12 +1688,12 @@ function accountInitials(a) {
   return (parts.length >= 2 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2)).toUpperCase();
 }
 function accountModelChips(a) {
-  const models = S.overview?.models || ['gemini-helium', 'gemini-helium-low', 'gemini-neon', 'gemini-carbon', 'gemini-flash-lite'];
+  const models = S.overview?.models || ['gemini-helium', 'gemini-neon', 'gemini-carbon', 'gemini-auto'];
   const states = a.modelStates || {};
   return el('div', { class: 'model-chips', 'aria-label': L('Model verification summary', '模型驗證摘要') }, models.map(m => {
     const st = states[m]?.state || 'unverified';
     const planExcluded = modelExcludedByPlan(a, m);
-    const short = m === 'gemini-helium' ? 'helium' : m === 'gemini-helium-low' ? 'helium-low' : m === 'gemini-neon' ? 'neon' : m === 'gemini-carbon' ? 'carbon' : m === 'gemini-flash-lite' ? 'lite' : m;
+    const short = m === 'gemini-helium' ? 'helium' : m === 'gemini-auto' ? 'auto' : m === 'gemini-neon' ? 'neon' : m === 'gemini-carbon' ? 'carbon' : m;
     const cls = planExcluded ? 'unavailable' : st === 'verified' ? 'ok' : ['rejected', 'blocked'].includes(st) ? 'rejected' : '';
     const title = planExcluded ? `${m}: ${planExcludedLabel(a, m)}` : `${m}: ${modelStateLabel(st)}`;
     return el('span', { class: `m-chip ${cls}`.trim(), title, 'data-model-chip': m, ...(planExcluded ? { 'data-plan-excluded': 'true' } : {}) }, el('i', { 'aria-hidden': true }), short);
@@ -1834,6 +1984,7 @@ function renderAccountDrawer() {
     accountQuotaView(a),
     accountSubscriptionView(a),
     accountPrivacyView(a),
+    accountConversationsDangerView(a),
     el('section', { class: 'account-models', id: `account-models-${a.id}`, tabindex: '-1' }, el('h3', {}, L('Model Access & Verification', '模型存取與驗證')), accountModelStates(a)),
     accountModelTelemetryView(a),
     el('section', { class: 'drawer-section' },
@@ -1934,13 +2085,14 @@ function sessionResults() {
 }
 function requestMetadata(r) {
   const result = {}; // Explicit allowlist: never include messages, URLs, payloads or arbitrary error text.
-  for (const key of ['id', 'at', 'path', 'model', 'accountId', 'status', 'durationMs', 'errorCode', 'toolCalls', 'continued', 'prefixCacheCommitRejection']) {
+  for (const key of ['id', 'at', 'path', 'model', 'accountId', 'status', 'durationMs', 'errorCode', 'toolCalls', 'continued', 'prefixCacheStatus', 'prefixCacheBypassReason', 'prefixCacheCommitRejection']) {
     const value = r[key];
     if (['number', 'boolean'].includes(typeof value) || value === null) result[key] = value;
     else if (typeof value === 'string') {
       if (key === 'path') result[key] = ['/v1/models', '/v1/chat/completions', '/v1/responses', '/mcp'].includes(value) ? value : '[other endpoint]';
       else if (key === 'errorCode') result[key] = /^[A-Z0-9_]{1,64}$/.test(value) ? value : '[redacted]';
-      else if (key === 'prefixCacheCommitRejection') result[key] = /^[a-z_]{1,40}$/.test(value) && value !== '__proto__' && value !== 'prototype' && value !== 'constructor' ? value : '[redacted]';
+      else if (key === 'prefixCacheStatus') result[key] = ['hit', 'miss', 'seed', 'bypass', 'fallback', 'disabled'].includes(value) ? value : '[redacted]';
+      else if (key === 'prefixCacheBypassReason' || key === 'prefixCacheCommitRejection') result[key] = /^[a-z_]{1,40}$/.test(value) && value !== '__proto__' && value !== 'prototype' && value !== 'constructor' ? value : '[redacted]';
       else result[key] = /https?:|@|Bearer\s|sk-|gsk_/i.test(value) ? '[redacted]' : value.slice(0, 160);
     }
   }
@@ -1961,7 +2113,7 @@ function requestsPage() {
     el('label', {}, t('status'), select('request-status', [['', L('All outcomes', '所有結果')], ['errors', L('Errors (4xx / 5xx)', '錯誤 (4xx／5xx)')], ['success', L('Success (2xx / 3xx)', '成功 (2xx／3xx)')]], f.status, value => changed('status', value))),
     el('label', {}, t('model'), select('request-model', [['', L('All models', '所有模型')], ...[...new Set([...(o.models || []), ...o.requests.map(r => r.model).filter(Boolean)])].map(m => [m, m])], f.model, value => changed('model', value))),
     el('label', {}, t('account'), select('request-account', [['', L('All accounts', '所有帳戶')], ...(S.accounts || []).map(a => [a.id, a.label || a.id])], f.account, value => changed('account', value)))),
-    el('div', { id: 'request-results', tabindex: '-1' }, requestResults())]), notice(L('Privacy by design: no prompts, replies, tool arguments, tokens or OAuth links are included in this view or its export.', '私隱優先：此畫面及匯出不包含提示詞、回覆、工具參數、憑證或 OAuth 連結。'))];
+    el('div', { id: 'request-results', tabindex: '-1' }, requestResults())]), notice(L('Privacy by design: local admin views and exports contain no prompts, replies, tool arguments, tokens, or OAuth links. However, explicit models (Neon, Carbon, Helium) still save chats in the Google account according to its Gemini History settings (and are auto-deleted when retired if Auto-delete is enabled in Settings).', '私隱優先：本機管理畫面及匯出不包含提示詞、回覆、工具參數、憑證或 OAuth 連結。但明確指定模型（Neon、Carbon、Helium）仍會依該 Google 帳戶的 Gemini 對話記錄設定保存對話（若已在設定啟用自動刪除，會在對話淘汰時自動刪除）。', '隐私优先：本地管理页面及导出不包含提示词、回复、工具参数、凭据或 OAuth 链接。但明确指定模型（Neon、Carbon、Helium）仍会按该 Google 账户的 Gemini 历史记录设置保存对话（若已在设置中启用自动删除，会在对话淘汰时自动删除）。'))];
 }
 function repaintRequests(focusId) { const saved = captureFocus(); $('request-results')?.replaceChildren(requestResults()); if (focusId) $(focusId)?.focus({ preventScroll: true }); else restoreFocus(saved); }
 function clearRequestFilter(key) {
@@ -2001,15 +2153,16 @@ function inspectRequest(raw) {
     btn([icon('download'), L('Export this request', '匯出此請求')], () => download('request', { schema: 'admin-request-metadata-v1', request: r }), { id: 'export-one-request' })), null);
 }
 function modelOptions() { return (S.overview.models || []).map(model => [model, model]); }
-// gemini-helium-low is pinned to thinking_level 1 (caller hints are ignored by the gateway).
-function playgroundThinkingLevel(model) { return model === 'gemini-helium-low' ? 1 : 2; }
+// gemini-auto lets upstream Auto decide thinking (caller hints are omitted).
+function playgroundThinkingLevel(model) { return model === 'gemini-auto' ? null : 2; }
 function snippet() {
   const base = location.protocol === 'file:' ? '<GATEWAY_ORIGIN>/v1' : `${location.origin}/v1`;
   const origin = location.protocol === 'file:' ? '<GATEWAY_ORIGIN>' : location.origin;
   const mcpUrl = `${origin}/mcp`;
   const model = S.clientModel || '<MODEL_ID>';
-  if (S.snippet === 'python') return `import os\nfrom openai import OpenAI\n\nclient = OpenAI(\n    base_url=${JSON.stringify(base)},\n    api_key=os.environ["GEMINI_GATEWAY_KEY"],\n)\nresponse = client.chat.completions.create(\n    model=${JSON.stringify(model)},\n    messages=[{"role": "user", "content": "Hello"}],\n    extra_body={"thinking_level": ${playgroundThinkingLevel(model)}},\n)\nprint(response.choices[0].message.content)`;
-  if (S.snippet === 'javascript') return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: ${JSON.stringify(base)},\n  apiKey: process.env.GEMINI_GATEWAY_KEY,\n});\nconst response = await client.chat.completions.create({\n  model: ${JSON.stringify(model)},\n  messages: [{ role: "user", content: "Hello" }],\n  thinking_level: ${playgroundThinkingLevel(model)},\n});\nconsole.log(response.choices[0].message.content);`;
+  const thinkingLevel = playgroundThinkingLevel(model);
+  if (S.snippet === 'python') return `import os\nfrom openai import OpenAI\n\nclient = OpenAI(\n    base_url=${JSON.stringify(base)},\n    api_key=os.environ["GEMINI_GATEWAY_KEY"],\n)\nresponse = client.chat.completions.create(\n    model=${JSON.stringify(model)},\n    messages=[{"role": "user", "content": "Hello"}],${thinkingLevel !== null ? `\n    extra_body={"thinking_level": ${thinkingLevel}},` : ''}\n)\nprint(response.choices[0].message.content)`;
+  if (S.snippet === 'javascript') return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: ${JSON.stringify(base)},\n  apiKey: process.env.GEMINI_GATEWAY_KEY,\n});\nconst response = await client.chat.completions.create({\n  model: ${JSON.stringify(model)},\n  messages: [{ role: "user", content: "Hello" }],${thinkingLevel !== null ? `\n  thinking_level: ${thinkingLevel},` : ''}\n});\nconsole.log(response.choices[0].message.content);`;
   if (S.snippet === 'mcp-http') return JSON.stringify({
     mcpServers: {
       'gemini-app': {
@@ -2033,7 +2186,7 @@ function snippet() {
       },
     },
   }, null, 2);
-  return `curl ${JSON.stringify(`${base}/chat/completions`)} \\\n  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ model, messages: [{ role: 'user', content: 'Hello' }], thinking_level: playgroundThinkingLevel(model) }, null, 2).replace(/'/g, "'\\''")}'`;
+  return `curl ${JSON.stringify(`${base}/chat/completions`)} \\\n  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ model, messages: [{ role: 'user', content: 'Hello' }], ...(thinkingLevel !== null ? { thinking_level: thinkingLevel } : {}) }, null, 2).replace(/'/g, "'\\''")}'`;
 }
 async function copyClientExample() {
   if (await copy(snippet(), L('Example copied. Run it in your client; no connection was tested.', '已複製範例。請在客戶端執行；尚未進行連線測試。'))) { S.configCopied = true; updateContent(); }
@@ -2081,10 +2234,10 @@ function playgroundPage() {
       el('label', {}, L('Message', '訊息'), el('textarea', { id: 'playground-prompt', rows: '7', value: S.prompt, disabled: S.testBusy, maxlength: '32000', placeholder: L('e.g. Reply with OK', '例如：請回覆 OK'), onInput: event => { S.prompt = event.target.value; const b = $('playground-review'); if (b) b.disabled = S.testBusy || !S.prompt.trim() || !S.testModel; } })),
       el('p', { class: 'help' }, DEMO ? L('Synthetic demo only; no provider request.', '只限合成示範，不會連接供應商。') : L('Uses the current routing policy and provider quota. Nothing is sent until you confirm.', '使用目前路由政策及供應商配額，確認前不會發送。')),
       el('div', { class: 'actions' }, el('button', { type: 'submit', id: 'playground-review', class: 'primary', disabled: S.testBusy || !S.prompt.trim() || !S.testModel }, icon('playground'), S.testBusy ? L('Sending…', '發送中…') : L('Send request', '發送請求')), S.testBusy && btn(L('Cancel', '取消'), () => S.testController?.abort(), { id: 'playground-cancel' })),
-      fold('test-request-details', L('Request details', '請求詳情'), el('p', { class: 'help' }, L(`Admin-session request · thinking_level: ${playgroundThinkingLevel(S.testModel)} · non-streaming · no tools. Tests the gateway, not an external client API key. Content stays in this page memory, not exports or browser storage.`, `管理員登入階段請求 · thinking_level: ${playgroundThinkingLevel(S.testModel)} · 非串流 · 不含工具。測試閘道，並非外部客戶端 API 金鑰。內容只留在頁面記憶體，不會加入匯出或瀏覽器儲存。`)))))),
+      fold('test-request-details', L('Request details', '請求詳情'), el('p', { class: 'help' }, L(`Admin-session request · thinking_level: ${playgroundThinkingLevel(S.testModel) ?? 'default'} · non-streaming · no tools. Tests the gateway, not an external client API key. Content stays in this page memory, not exports or browser storage.`, `管理員登入階段請求 · thinking_level: ${playgroundThinkingLevel(S.testModel) ?? '預設'} · 非串流 · 不含工具。測試閘道，並非外部客戶端 API 金鑰。內容只留在頁面記憶體，不會加入匯出或瀏覽器儲存。`)))))),
     panel(L('Response', '回應'), null, body(el('div', { class: 'form-stack', 'aria-busy': String(S.testBusy) },
       el('p', { id: 'playground-state', role: 'status', class: 'help' }, S.testBusy ? L('Waiting for a response…', '正在等候回應…') : S.testError ? L('Request did not complete successfully.', '請求未成功完成。') : S.output ? L('Response received.', '已收到回應。') : L('No request sent yet.', '尚未發送請求。')),
-      result && el('div', { id: 'playground-result', class: 'test-result' }, badge(S.testError ? L('Failed / canceled', '失敗／已取消') : S.output ? L('Completed', '已完成') : L('Pending', '處理中'), S.testError ? 'rose' : S.output ? 'teal' : ''), mono(result.model), finite(result.status) && mono(`HTTP ${result.status}`), finite(result.durationMs) && mono(duration(result.durationMs)), fold('test-response-details', L('Response details', '回應詳情'), definition([[L('Requested thinking level', '請求 Thinking level'), String(playgroundThinkingLevel(S.testModel))], [L('Resolved thinking level', '實際 Thinking level'), result.thinking ?? L('Not supplied', '未提供')], [L('Resolved native mode', '實際原生模式'), result.mode ?? L('Not supplied', '未提供')], [t('time'), date(result.at)]]))),
+      result && el('div', { id: 'playground-result', class: 'test-result' }, badge(S.testError ? L('Failed / canceled', '失敗／已取消') : S.output ? L('Completed', '已完成') : L('Pending', '處理中'), S.testError ? 'rose' : S.output ? 'teal' : ''), mono(result.model), finite(result.status) && mono(`HTTP ${result.status}`), finite(result.durationMs) && mono(duration(result.durationMs)), fold('test-response-details', L('Response details', '回應詳情'), definition([[L('Requested thinking level', '請求 Thinking level'), playgroundThinkingLevel(S.testModel) !== null ? String(playgroundThinkingLevel(S.testModel)) : L('Default (auto)', '預設（auto）')], [L('Resolved thinking level', '實際 Thinking level'), result.thinking ?? L('Not supplied', '未提供')], [L('Resolved native mode', '實際原生模式'), result.mode ?? L('Not supplied', '未提供')], [t('time'), date(result.at)]]))),
       S.testError && notice(S.testError, 'rose', { id: 'playground-error', role: 'alert' }),
       S.output && el('pre', { id: 'playground-output', tabindex: '0', 'aria-label': L('Test response', '測試回應') }, S.output),
       !S.testBusy && (S.output || S.testError) && el('div', { class: 'actions' }, S.output && btn([icon('copy'), L('Copy response', '複製回應')], () => copy(S.output), { id: 'copy-test-response' }), btn(L('Clear result', '清除結果'), () => { S.output = ''; S.testError = ''; S.testResult = null; updateContent(); }, { id: 'clear-test-result' }), link('requests', L('Request history →', '請求紀錄 →')))))))];
@@ -2165,7 +2318,7 @@ function keysPage() {
       return [k.label || '—', secretCell, date(k.createdAt), date(k.lastUsedAt), actionCell];
     }), t('keys')) : empty(L('No active API keys', '沒有有效 API 金鑰'), L('Create a separate key for each client so you can copy or revoke it independently.', '為每個客戶端建立獨立金鑰，方便隨時複製或撤銷。')))];
 }
-const editableSettings = ['timeoutMs', 'maxConcurrent', 'maxRequestImages', 'queueWaitMs', 'queueMaxPending', 'downgradeBackoffRetries', 'prefixCacheEnabled', 'continuation', 'allowRemoteImages', 'mcpEnabled', 'nativeYoutubeEnabled', 'sessionTtlMs', 'maxSessions'];
+const editableSettings = ['timeoutMs', 'maxConcurrent', 'maxRequestImages', 'queueWaitMs', 'queueMaxPending', 'downgradeBackoffRetries', 'prefixCacheEnabled', 'autoDeleteConversations', 'continuation', 'allowRemoteImages', 'mcpEnabled', 'nativeYoutubeEnabled', 'sessionTtlMs', 'maxSessions'];
 function readableMilliseconds(value) { return finite(value) && Number.isInteger(value) && value >= 0 ? `${value} ms = ${value / 1000} s = ${value / 60000} min` : L('Enter whole milliseconds.', '請輸入整數毫秒。'); }
 function isSafeCommitRejectionEntry([reason, count]) {
   return (
@@ -2282,8 +2435,8 @@ function prefixCachePage() {
       ? el('div', { class: 'loading' }, t('loading'))
       : empty(L('Prefix cache not loaded', '尚未讀取前綴重用狀態', '尚未加载前缀复用状态'), L('Refresh to inspect live in-memory continuation handles.', '請重新整理以檢視即時記憶體續接游標。', '请刷新以查看实时内存续接游标。')))];
   }
-  const idleMin = Math.max(1, Math.round((pc.idleTtlMs ?? 1500000) / 60000));
-  const maxAgeMin = Math.max(1, Math.round((pc.maxAgeMs ?? 3600000) / 60000));
+  const idleMin = Math.max(1, Math.round((pc.idleTtlMs ?? 3600000) / 60000));
+  const maxAgeMin = Math.max(1, Math.round((pc.maxAgeMs ?? 10800000) / 60000));
   const maxTurns = pc.maxTurnsPerConversation ?? 64;
   const savedKb = (Number(pc.savedWireBytes || 0) / 1024).toFixed(1);
   const rows = Array.isArray(pc.accounts) ? pc.accounts : [];
@@ -2387,7 +2540,8 @@ function settingsPage() {
     el('fieldset', {}, el('legend', {}, L('Remote image URLs', '遠端圖片網址')), el('label', { class: 'check-label' }, el('input', { id: 'setting-allowRemoteImages', name: 'allowRemoteImages', type: 'checkbox', role: 'switch', checked: draft.allowRemoteImages === true, disabled: S.settingsBusy, 'aria-describedby': 'remote-images-help', onChange: event => changed('allowRemoteImages', event.target.checked) }), L('Allow remote image URLs', '允許遠端圖片 URL')), el('p', { class: 'help', id: 'remote-images-help' }, L('Off by default. When enabled, the gateway downloads public images and uploads them to Google. The image host sees the gateway IP. Public-address, redirect, size and timeout protections always apply. Base64 images are unaffected. Save to apply to new requests; requests already running may finish.', '預設關閉。開啟後，閘道會下載公網圖片並上傳 Google；圖片網站會見到閘道 IP。公網位址、重新導向、大小及逾時保護一直有效。Base64 圖片不受影響。儲存後套用至新請求；已執行的請求可能繼續完成。'))),
     el('fieldset', {}, el('legend', {}, L('MCP endpoint (POST /mcp)', 'MCP 端點（POST /mcp）')), el('label', { class: 'check-label' }, el('input', { id: 'setting-mcpEnabled', name: 'mcpEnabled', type: 'checkbox', role: 'switch', checked: draft.mcpEnabled !== false, disabled: S.settingsBusy, 'aria-describedby': 'mcp-enabled-help', onChange: event => changed('mcpEnabled', event.target.checked) }), L('Enable MCP Streamable HTTP endpoint', '啟用 MCP Streamable HTTP 端點')), el('p', { class: 'help', id: 'mcp-enabled-help' }, L('On by default. Exposes ask_gemini, gemini_search, and gemini_quota at POST /mcp using the same Bearer API keys, Origin allowlist, and multi-account pool. Local image file paths are blocked on HTTP /mcp. Save to apply to new requests; requests already running may finish.', '預設開啟。於 POST /mcp 提供 ask_gemini、gemini_search 與 gemini_quota 工具，共用 Bearer API 金鑰、Origin 白名單及多帳戶路由池；HTTP /mcp 會封鎖本機圖片檔案路徑。儲存後套用至新請求；已執行的請求可能繼續完成。'))),
     el('fieldset', {}, el('legend', {}, L('Native YouTube analysis (native_youtube)', '原生 YouTube 影片分析（native_youtube）', '原生 YouTube 视频分析（native_youtube）')), el('label', { class: 'check-label' }, el('input', { id: 'setting-nativeYoutubeEnabled', name: 'nativeYoutubeEnabled', type: 'checkbox', role: 'switch', checked: draft.nativeYoutubeEnabled === true, disabled: S.settingsBusy, 'aria-describedby': 'native-youtube-help native-youtube-risk', onChange: event => changed('nativeYoutubeEnabled', event.target.checked) }), L('Enable Native YouTube video analysis', '啟用原生 YouTube 影片分析', '启用原生 YouTube 视频分析')), el('p', { class: 'help', id: 'native-youtube-help' }, L('Off by default (can also be defaulted via GATEWAY_NATIVE_YOUTUBE=1|0 or set via gemini-gateway native-youtube). Enables native_youtube on /v1/* and gemini_youtube on POST /mcp using Google native youtube_tool. native_search stays temporaryChat: true; explicit gemini-neon/gemini-carbon/gemini-helium turns use persisted (non-temporary) chat because temporaryChat makes upstream ignore the requested mode. Save to apply to new requests.', '預設關閉（亦可透過 GATEWAY_NATIVE_YOUTUBE=1|0 設預設值，或用 gemini-gateway native-youtube 指令控制）。開啟後於 /v1/* 提供 native_youtube 及於 POST /mcp 提供 gemini_youtube；native_search 維持臨時對話（temporaryChat: true）；gemini-neon／gemini-carbon／gemini-helium 等指定模式回合必須使用非臨時對話（會寫入 Gemini 歷史），因為 temporaryChat 會令上游忽略指定模式。儲存後套用至新請求。', '默认关闭（也可通过 GATEWAY_NATIVE_YOUTUBE=1|0 设置默认值，或用 gemini-gateway native-youtube 命令控制）。开启后在 /v1/* 提供 native_youtube 并在 POST /mcp 提供 gemini_youtube；native_search 维持临时对话（temporaryChat: true）；gemini-neon／gemini-carbon／gemini-helium 等指定模式回合必须使用非临时对话（会写入 Gemini 历史），因为 temporaryChat 会让上游忽略指定模式。保存后应用于新请求。')), notice(L('Risk & boundary: Google upstream has no YouTube-only scope — each native_youtube turn temporarily disables temporaryChat with global native tools enabled. The gateway rejects and withholds any response reporting other native tools (502) and runs best-effort DeleteConversation cleanup afterward, but cannot prevent Google server-side from attempting connected personal extensions (e.g. Gmail/Drive) under prompt injection, and a network error during cleanup may leave that conversation in Gemini history (conversationCleanedUp: false). Enable only for trusted callers, or disable personal Workspace extensions / use a dedicated Google account when sharing access.', '風險與邊界：Google 上游協議沒有「僅限 YouTube」權限鎖，每次 native_youtube 回合均須暫時停用 temporaryChat 並開啟全域原生工具。閘道會攔截並扣留任何回報非 YouTube 工具的回應（502），並於結束後盡力以 DeleteConversation 刪除該對話，但無法阻止 Google 伺服器端在遭遇提示詞注入時嘗試存取已連結的個人擴充功能（如 Gmail／Drive）；若刪除時斷網，該回合亦可能殘留於 Gemini 歷史紀錄（conversationCleanedUp: false）。建議只對受信任呼叫端啟用；如需共用存取，請關閉個人 Workspace 擴充功能或改用不含私人資料的獨立帳號。', '风险与边界：Google 上游协议没有“仅限 YouTube”权限锁，每次 native_youtube 回合均须暂时停用 temporaryChat 并开启全局原生工具。网关会拦截并扣留任何回报非 YouTube 工具的响应（502），并在结束后尽力通过 DeleteConversation 删除该对话，但无法阻止 Google 服务器端在遭遇提示词注入时尝试访问已关联的个人扩展（如 Gmail/Drive）；若删除时断网，该回合也可能残留在 Gemini 历史记录中（conversationCleanedUp: false）。建议仅对受信任调用方启用；如需共享访问，请关闭个人 Workspace 扩展或改用不含私人数据的独立账号。'), 'amber', { id: 'native-youtube-risk' })),
-    el('fieldset', {}, el('legend', {}, L('Prefix cache (Robin continuation)', '前綴重用（Robin 對話續接）', '前缀复用（Robin 对话续接）')), el('label', { class: 'check-label' }, el('input', { id: 'setting-prefixCacheEnabled', name: 'prefixCacheEnabled', type: 'checkbox', role: 'switch', checked: draft.prefixCacheEnabled === true, disabled: S.settingsBusy, 'aria-describedby': 'prefix-cache-help', onChange: event => changed('prefixCacheEnabled', event.target.checked) }), L('Enable stateless prefix-cache continuation', '啟用無狀態前綴重用續接', '启用无状态前缀复用续接')), S.overview?.prefixCache && el('p', { class: 'help mono', id: 'prefix-cache-stats' }, prefixCacheStatsText(S.overview.prefixCache)), el('div', { class: 'actions' }, link('prefix-cache', [icon('prefix-cache'), L('Inspect & clear live handles →', '檢視與清理即時游標 →', '查看与清理实时游标 →')], { id: 'settings-prefix-cache-link', class: 'button compact quiet' })), el('p', { class: 'help', id: 'prefix-cache-help' }, L('On by default (set GATEWAY_PREFIX_CACHE=0 to opt out; cursor limits tunable at startup via GATEWAY_PREFIX_CACHE_MAX_ENTRIES and GATEWAY_PREFIX_CACHE_MAX_PER_OWNER). Reuses in-memory Robin continuation handles for exact-matching conversation prefixes (note: explicit gemini-neon/gemini-carbon/gemini-helium turns are persisted in the Google account Gemini history; only Auto/mode 6 stay temporaryChat: true) so multi-turn text and prompt-tool sessions send only the new delta and avoid creating a new Gemini history chat on every turn (prompt-payload bytes saved only; no guaranteed proportional drop in weekly quota). Clients remain 100% stateless; media/file attachments, structured output, native search/YouTube, and gemini-auto bypass automatically, and stale handles fall back seamlessly to full replay. Enabling this option overrides store: false for continuation caching only (store: true still returns HTTP 400): cursors live in RAM only, are isolated per API key, and stay reusable for up to 25 minutes idle or 60 minutes total; the prefix cache keeps no retrievable responses. Turning off immediately clears in-memory cursors.', '預設開啟（可透過 GATEWAY_PREFIX_CACHE=0 停用；游標上限可於啟動時以 GATEWAY_PREFIX_CACHE_MAX_ENTRIES 及 GATEWAY_PREFIX_CACHE_MAX_PER_OWNER 調整）。對完全吻合的對話前綴重用記憶體中的 Robin 續接控制碼（注意：gemini-neon／gemini-carbon／gemini-helium 等指定模式回合會寫入 Google 帳戶的 Gemini 歷史；只有 Auto／mode 6 維持 temporaryChat: true），讓多輪文字與工具迴圈只傳送新 Delta 並大幅減少 Gemini 歷史對話堆積（只節省提示內容位元組，不保證每週配額按比例下降）。客戶端維持 100% 無狀態；圖片／音訊／影片／檔案附件、結構化輸出、原生搜尋／YouTube 與 gemini-auto 會自動略過，失效控制碼則於首字輸出前無縫回退完整重播。啟用此選項會忽略 store: false，但僅用於續接控制碼（store: true 仍然回傳 HTTP 400）：游標只存於記憶體、按 API 金鑰隔離，最長於閒置 25 分鐘或建立後 60 分鐘內可重用；此重用機制不會保存任何可供日後檢索的回覆。關閉時會立即清空記憶體游標。', '默认开启（可通过 GATEWAY_PREFIX_CACHE=0 停用；游标上限可在启动时通过 GATEWAY_PREFIX_CACHE_MAX_ENTRIES 和 GATEWAY_PREFIX_CACHE_MAX_PER_OWNER 调整）。对完全匹配的对话前缀复用内存中的 Robin 续接句柄（注意：gemini-neon／gemini-carbon／gemini-helium 等指定模式回合会写入 Google 账户的 Gemini 历史；只有 Auto／mode 6 维持 temporaryChat: true），让多轮文本与工具循环只发送新 Delta 并大幅减少 Gemini 历史对话堆积（仅节省提示内容字节，不保证每周配额按比例下降）。客户端保持 100% 无状态；图片／音频／视频／文件附件、结构化输出、原生搜索／YouTube 与 gemini-auto 会自动跳过，失效句柄在首字输出前无缝回退完整重播。启用此选项会忽略 store: false，但仅用于续接句柄（store: true 仍返回 HTTP 400）：游标只保存在内存、按 API 密钥隔离，最长在闲置 25 分钟或创建后 60 分钟内可复用；此复用机制不会保存任何可供日后检索的回复。关闭时会立即清空内存游标。'))),
+    el('fieldset', {}, el('legend', {}, L('Prefix cache (Robin continuation)', '前綴重用（Robin 對話續接）', '前缀复用（Robin 对话续接）')), el('label', { class: 'check-label' }, el('input', { id: 'setting-prefixCacheEnabled', name: 'prefixCacheEnabled', type: 'checkbox', role: 'switch', checked: draft.prefixCacheEnabled === true, disabled: S.settingsBusy, 'aria-describedby': 'prefix-cache-help', onChange: event => changed('prefixCacheEnabled', event.target.checked) }), L('Enable stateless prefix-cache continuation', '啟用無狀態前綴重用續接', '启用无状态前缀复用续接')), S.overview?.prefixCache && el('p', { class: 'help mono', id: 'prefix-cache-stats' }, prefixCacheStatsText(S.overview.prefixCache)), el('div', { class: 'actions' }, link('prefix-cache', [icon('prefix-cache'), L('Inspect & clear live handles →', '檢視與清理即時游標 →', '查看与清理实时游标 →')], { id: 'settings-prefix-cache-link', class: 'button compact quiet' })), el('p', { class: 'help', id: 'prefix-cache-help' }, L('On by default (set GATEWAY_PREFIX_CACHE=0 to opt out; cursor limits tunable at startup via GATEWAY_PREFIX_CACHE_MAX_ENTRIES and GATEWAY_PREFIX_CACHE_MAX_PER_OWNER). Reuses in-memory Robin continuation handles for exact-matching conversation prefixes (note: explicit gemini-neon/gemini-carbon/gemini-helium turns are persisted in the Google account Gemini history; only Auto/mode 6 stay temporaryChat: true) so multi-turn text and prompt-tool sessions send only the new delta and avoid creating a new Gemini history chat on every turn (prompt-payload bytes saved only; no guaranteed proportional drop in weekly quota). Clients remain 100% stateless; structured output (response_format), native search, and native YouTube bypass automatically (and turns adding new media in the delta fall back to full replay, while gemini-auto and text follow-ups after historical media stay eligible), and stale handles fall back seamlessly to full replay. Enabling this option overrides store: false for continuation caching only (store: true still returns HTTP 400): cursors live in RAM only, are isolated per API key, and stay reusable for up to 60 minutes idle or 3 hours total; the prefix cache keeps no retrievable responses. Turning off immediately clears in-memory cursors.', '預設開啟（可透過 GATEWAY_PREFIX_CACHE=0 停用；游標上限可於啟動時以 GATEWAY_PREFIX_CACHE_MAX_ENTRIES 及 GATEWAY_PREFIX_CACHE_MAX_PER_OWNER 調整）。對完全吻合的對話前綴重用記憶體中的 Robin 續接控制碼（注意：gemini-neon／gemini-carbon／gemini-helium 等指定模式回合會寫入 Google 帳戶的 Gemini 歷史；只有 Auto／mode 6 維持 temporaryChat: true），讓多輪文字與工具迴圈只傳送新 Delta 並大幅減少 Gemini 歷史對話堆積（只節省提示內容位元組，不保證每週配額按比例下降）。客戶端維持 100% 無狀態；結構化輸出（response_format）、原生搜尋與原生 YouTube 會自動略過（而新 Delta 夾帶媒體／檔案附件的回合會改用完整重播，gemini-auto 及歷史媒體後的純文字追問則仍可重用），失效控制碼則於首字輸出前無縫回退完整重播。啟用此選項會忽略 store: false，但僅用於續接控制碼（store: true 仍然回傳 HTTP 400）：游標只存於記憶體、按 API 金鑰隔離，最長於閒置 60 分鐘或建立後 3 小時內可重用；此重用機制不會保存任何可供日後檢索的回覆。關閉時會立即清空記憶體游標。', '默认开启（可通过 GATEWAY_PREFIX_CACHE=0 停用；游标上限可在启动时通过 GATEWAY_PREFIX_CACHE_MAX_ENTRIES 和 GATEWAY_PREFIX_CACHE_MAX_PER_OWNER 调整）。对完全匹配的对话前缀复用内存中的 Robin 续接句柄（注意：gemini-neon／gemini-carbon／gemini-helium 等指定模式回合会写入 Google 账户的 Gemini 历史；只有 Auto／mode 6 维持 temporaryChat: true），让多轮文本与工具循环只发送新 Delta 并大幅减少 Gemini 历史对话堆积（仅节省提示内容字节，不保证每周配额按比例下降）。客户端保持 100% 无状态；结构化输出（response_format）、原生搜索与原生 YouTube 会自动跳过（而新 Delta 夹带媒体／文件附件的回合会改用完整重播，gemini-auto 及历史媒体后的纯文本追问仍可复用），失效句柄在首字输出前无缝回退完整重播。启用此选项会忽略 store: false，但仅用于续接句柄（store: true 仍返回 HTTP 400）：游标只保存在内存、按 API 密钥隔离，最长在闲置 60 分钟或创建后 3 小时内可复用；此复用机制不会保存任何可供日后检索的回复。关闭时会立即清空内存游标。'))),
+    el('fieldset', {}, el('legend', {}, L('Auto-delete Gemini conversations', '自動刪除 Gemini 對話', '自动删除 Gemini 对话')), el('label', { class: 'check-label' }, el('input', { id: 'setting-autoDeleteConversations', name: 'autoDeleteConversations', type: 'checkbox', role: 'switch', checked: draft.autoDeleteConversations !== false, disabled: S.settingsBusy, 'aria-describedby': 'auto-delete-help', onChange: event => changed('autoDeleteConversations', event.target.checked) }), L('Auto-delete retired Gemini conversations (request-triggered, default ON)', '自動刪除已淘汰的 Gemini 對話（請求觸發，預設開啟）', '自动删除已淘汰的 Gemini 对话（请求触发，默认开启）')), S.overview?.prefixCache?.autoCleanup && el('p', { class: 'help mono', id: 'auto-delete-stats' }, L(`Auto-cleanup: ${num(S.overview.prefixCache.autoCleanup.deleted ?? 0)} deleted · ${num(S.overview.prefixCache.autoCleanup.pending ?? 0)} pending · ${num(S.overview.prefixCache.autoCleanup.failed ?? 0)} failed · ${num(S.overview.prefixCache.autoCleanup.skippedActive ?? 0)} skipped active`, `自動清理：已刪除 ${num(S.overview.prefixCache.autoCleanup.deleted ?? 0)} · 待處理 ${num(S.overview.prefixCache.autoCleanup.pending ?? 0)} · 失敗 ${num(S.overview.prefixCache.autoCleanup.failed ?? 0)} · 略過活躍 ${num(S.overview.prefixCache.autoCleanup.skippedActive ?? 0)}`, `自动清理：已删除 ${num(S.overview.prefixCache.autoCleanup.deleted ?? 0)} · 待处理 ${num(S.overview.prefixCache.autoCleanup.pending ?? 0)} · 失败 ${num(S.overview.prefixCache.autoCleanup.failed ?? 0)} · 跳过活跃 ${num(S.overview.prefixCache.autoCleanup.skippedActive ?? 0)}`)), el('p', { class: 'help', id: 'auto-delete-help' }, L('On by default (set GATEWAY_AUTO_DELETE_CONVERSATIONS=0 to opt out). Uses zero background timers: sweeps up to 2 retired conversations per incoming /v1/* request or turn completion when handles expire, get evicted, or finish uncached/failed/aborted. Active cached conversations are never deleted.', '預設開啟（可透過 GATEWAY_AUTO_DELETE_CONVERSATIONS=0 停用）。不使用任何背景計時器，僅於新請求進入或回合結束時觸發清理（每次最多 2 筆），刪除已從前綴重用淘汰、未命中重用或失敗／中斷的非臨時對話；仍在使用中的重用游標對話不會被刪除。', '默认开启（可通过 GATEWAY_AUTO_DELETE_CONVERSATIONS=0 停用）。不使用任何后台定时器，仅在新请求进入或回合结束时触发清理（每次最多 2 条），删除已从前缀缓存淘汰、未命中缓存或失败／中断的非临时对话；仍在使用的缓存对话不会被删除。'))),
     el('div', { class: 'capability-fact', id: 'setting-continuation' }, el('strong', {}, L('Opaque continuation: unsupported', '不透明對話續接：不支援')), el('p', { class: 'help' }, L('Read-only capability. Clients replay full history; the gateway does not summarize it. Session limits control local routing, not stored conversations.', '唯讀能力說明。客戶端重播完整歷史，閘道不會另做摘要。工作階段限制僅控制本機路由，並非對話儲存。'))),
     el('p', { class: 'help', id: 'draft-state', role: 'status' }, settingsDirty() ? L('Unsaved draft retained when changing pages.', '未儲存草稿會在切換頁面時保留。') : L('No unsaved changes.', '沒有未儲存變更。')),
     el('div', { class: 'actions' }, el('button', { type: 'submit', id: 'save-settings', class: 'primary', disabled: S.settingsBusy || !settingsDirty() }, S.settingsBusy ? L('Saving…', '儲存中…') : L('Save changes', '儲存變更')), btn(L('Discard draft', '捨棄草稿'), () => { S.draft = null; S.settingsError = ''; S.settingsSaved = false; updateContent(); }, { id: 'discard-settings', disabled: S.settingsBusy || !S.draft })),
@@ -2396,7 +2550,7 @@ function settingsPage() {
     el('p', { class: 'help', id: 'diagnostics-snapshot' }, S.diagnosticsAt ? L('Read at: ', '讀取時間：') + date(S.diagnosticsAt) : L('Not loaded. No background diagnostic request.', '尚未讀取，不會在背景請求診斷。')),
     el('div', { class: 'actions' }, btn(S.diagnostics ? L('Refresh diagnostics', '重新讀取診斷') : L('Load diagnostics', '讀取診斷資料'), loadDiagnostics, { id: 'load-diagnostics', disabled: Boolean(S.diagnosticsBusy) }), btn([icon('download'), L('Export diagnostics', '匯出診斷資料')], () => download('diagnostics', { demo: DEMO, snapshotAt: S.diagnosticsAt, diagnostics: S.diagnostics }), { id: 'export-diagnostics', disabled: !S.diagnostics })),
     S.diagnostics && fold('diagnostics-details', L('Sanitized diagnostic JSON', '已清理的診斷 JSON'), el('pre', { id: 'diagnostics-output', tabindex: '0' }, JSON.stringify(S.diagnostics, null, 2)), S.diagnosticsOpen), S.diagnosticsError && notice(S.diagnosticsError, 'rose', { role: 'alert' }))));
-  return [updatePanel(), panel(L('Resource limits', '資源限制'), L('Changes apply only when saved.', '儲存後才會套用變更。'), body(form)), fold('advanced', L('Advanced', '進階'), el('div', { class: 'stack' }, el('div', { class: 'advanced-links' }, ['models', 'prefix-cache', 'requests', 'sessions', 'playground', 'overview'].map(navLink)), btn(L('Reload saved admin data', '重新載入已儲存管理資料'), () => refresh(), { id: 'refresh' }), el('p', { class: 'help' }, L('Reloads local records only; use Refresh all on Accounts to read Google usage.', '只重新載入本機紀錄；請在帳戶頁按「全部更新」查詢 Google 用量。')), panel(L('Runtime facts', '執行環境資料'), null, body(definition([[L('Version', '版本'), S.overview.version], [L('Transport', '傳輸'), mono(S.overview.mode)], [L('Tool protocol', '工具協議'), mono(S.overview.toolProtocol)], [L('MCP endpoint', 'MCP 端點'), settings.mcpEnabled === false ? L('Disabled', '已停用') : mono(gatewayMcpUrl())], [L('Native YouTube', '原生 YouTube'), settings.nativeYoutubeEnabled === true ? L('Enabled', '已啟用') : L('Disabled', '已停用')], [L('Prefix cache', '前綴重用', '前缀复用'), settings.prefixCacheEnabled === true ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用')], [L('Burst queueing', '突發排隊', '突发排队'), settings.queueWaitMs > 0 ? mono(`${settings.queueWaitMs} ms · max ${settings.queueMaxPending ?? 16}`) : L('Disabled', '已停用', '已停用')], [L('Downgrade backoff', '降級退避重試', '降级退避重试'), settings.downgradeBackoffRetries > 0 ? mono(`${settings.downgradeBackoffRetries}x`) : L('Disabled', '已停用', '已停用')], [L('Bind host', '綁定位址'), mono(settings.host)], [L('Port', '連接埠'), mono(settings.port)], [L('Maximum body size', '請求內容大小上限'), finite(settings.maxBodyBytes) ? `${num(settings.maxBodyBytes)} bytes` : L('Not supplied', '未提供')]]))), diagnostics), false, { class: 'panel advanced-area' })];
+  return [updatePanel(), panel(L('Resource limits', '資源限制'), L('Changes apply only when saved.', '儲存後才會套用變更。'), body(form)), fold('advanced', L('Advanced', '進階'), el('div', { class: 'stack' }, el('div', { class: 'advanced-links' }, ['models', 'prefix-cache', 'requests', 'sessions', 'playground', 'overview'].map(navLink)), btn(L('Reload saved admin data', '重新載入已儲存管理資料'), () => refresh(), { id: 'refresh' }), el('p', { class: 'help' }, L('Reloads local records only; use Refresh all on Accounts to read Google usage.', '只重新載入本機紀錄；請在帳戶頁按「全部更新」查詢 Google 用量。')), panel(L('Runtime facts', '執行環境資料'), null, body(definition([[L('Version', '版本'), S.overview.version], [L('Transport', '傳輸'), mono(S.overview.mode)], [L('Tool protocol', '工具協議'), mono(S.overview.toolProtocol)], [L('MCP endpoint', 'MCP 端點'), settings.mcpEnabled === false ? L('Disabled', '已停用') : mono(gatewayMcpUrl())], [L('Native YouTube', '原生 YouTube'), settings.nativeYoutubeEnabled === true ? L('Enabled', '已啟用') : L('Disabled', '已停用')], [L('Prefix cache', '前綴重用', '前缀复用'), settings.prefixCacheEnabled === true ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用')], [L('Auto-delete conversations', '自動刪除對話', '自动删除对话'), settings.autoDeleteConversations !== false ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用')], [L('Burst queueing', '突發排隊', '突发排队'), settings.queueWaitMs > 0 ? mono(`${settings.queueWaitMs} ms · max ${settings.queueMaxPending ?? 16}`) : L('Disabled', '已停用', '已停用')], [L('Downgrade backoff', '降級退避重試', '降级退避重试'), settings.downgradeBackoffRetries > 0 ? mono(`${settings.downgradeBackoffRetries}x`) : L('Disabled', '已停用', '已停用')], [L('Bind host', '綁定位址'), mono(settings.host)], [L('Port', '連接埠'), mono(settings.port)], [L('Maximum body size', '請求內容大小上限'), finite(settings.maxBodyBytes) ? `${num(settings.maxBodyBytes)} bytes` : L('Not supplied', '未提供')]]))), diagnostics), false, { class: 'panel advanced-area' })];
 }
 function settingsDirty() { return Boolean(S.draft && Object.keys(S.draft).some(key => editableSettings.includes(key) && S.draft[key] !== S.settings?.[key])); }
 async function saveSettings() {
@@ -2669,7 +2823,14 @@ async function pollOAuth(attempt) {
       S.accountNotice = accepted ? L('Google sign-in and Gemini terms completed. Use Test to check a model.', 'Google 登入及 Gemini 條款處理已完成。可按 Test 檢查模型。') : L('Google sign-in completed. No terms acceptance was requested. Check the account terms status before use.', 'Google 登入已完成，今次未要求接受條款。使用前請查看帳戶條款狀態。');
       toast(accepted ? L('Sign-in and Gemini terms completed.', '登入及 Gemini 條款處理已完成。') : L('Google sign-in completed.', 'Google 登入已完成。')); await refresh(); if (S.route !== 'accounts') goto('accounts'); return;
     }
-    if (result.status === 'failed') { if (result.errorCode?.startsWith('TOS_')) await refresh(); oauthFailure(attempt, result.errorCode || 'OAUTH_FAILED', '', result.termsEvidence); return; }
+    if (result.status === 'failed') {
+      if (result.errorCode?.startsWith('TOS_')) await refresh();
+      const failedCode = result.errorCode || 'OAUTH_FAILED';
+      const upstream = Number.isSafeInteger(result.upstreamHttpStatus) && result.upstreamHttpStatus >= 100 && result.upstreamHttpStatus <= 599 ? result.upstreamHttpStatus : null;
+      const detail = !failedCode.startsWith('TOS_') && upstream !== null ? `${safeError({ code: failedCode })} · Google HTTP ${upstream}` : '';
+      oauthFailure(attempt, failedCode, detail, result.termsEvidence);
+      return;
+    }
     if (result.status === 'cancelled') { oauthFailure(attempt, 'OAUTH_CANCELLED'); return; }
     if (result.status !== 'pending') throw { code: 'INVALID_RESPONSE' };
     if (result.expiresAt) {
@@ -2773,15 +2934,16 @@ function revokeKey(key) {
 }
 function reviewPlayground() {
   if (S.testBusy || !S.prompt.trim() || !S.testModel || !modelOptions().some(([m]) => m === S.testModel)) return;
-  const model = S.testModel, prompt = S.prompt;
-  confirmDialog(L('Send a model request?', '發送模型請求？'), DEMO ? L('This demo returns a clearly labelled synthetic response. No network or provider request will occur.', '此示範會回傳有明確標示的合成回應，不會發送網絡或供應商請求。') : L('Your message will be sent to the selected model and may consume provider quota. This is a real non-streaming request. Canceling locally does not guarantee that usage is avoided.', '訊息將發送至所選模型，可能消耗供應商配額。這是真實非串流請求，在本地取消並不保證不會產生用量。'), el('div', {}, mono(model), el('p', { class: 'help' }, L(`${prompt.length} characters · thinking_level: ${playgroundThinkingLevel(model)} · no tools`, `${prompt.length} 個字元 · thinking_level: ${playgroundThinkingLevel(model)} · 不含工具`))), () => { closeDialog(); runPlayground(model, prompt); }, DEMO ? L('Run synthetic demo', '執行合成示範') : L('Confirm & send request', '確認並發送請求'));
+  const model = S.testModel, prompt = S.prompt, thinkingLevel = playgroundThinkingLevel(model);
+  confirmDialog(L('Send a model request?', '發送模型請求？'), DEMO ? L('This demo returns a clearly labelled synthetic response. No network or provider request will occur.', '此示範會回傳有明確標示的合成回應，不會發送網絡或供應商請求。') : L('Your message will be sent to the selected model and may consume provider quota. This is a real non-streaming request. Canceling locally does not guarantee that usage is avoided.', '訊息將發送至所選模型，可能消耗供應商配額。這是真實非串流請求，在本地取消並不保證不會產生用量。'), el('div', {}, mono(model), el('p', { class: 'help' }, L(`${prompt.length} characters · thinking_level: ${thinkingLevel ?? 'default'} · no tools`, `${prompt.length} 個字元 · thinking_level: ${thinkingLevel ?? '預設'} · 不含工具`))), () => { closeDialog(); runPlayground(model, prompt); }, DEMO ? L('Run synthetic demo', '執行合成示範') : L('Confirm & send request', '確認並發送請求'));
 }
 async function runPlayground(model, prompt) {
   if (S.testBusy) return; S.testBusy = true; S.output = ''; S.testError = ''; S.testResult = null; const epoch = S.epoch, started = Date.now();
   const metadata = { model, at: new Date().toISOString(), status: null, mode: null, thinking: null, durationMs: null };
   const controller = new AbortController(); S.testController = controller; updateContent();
   try {
-    const result = await api('/playground', { method: 'POST', data: { model, messages: [{ role: 'user', content: prompt }], thinking_level: playgroundThinkingLevel(model) }, signal: controller.signal, onResponse: response => {
+    const thinkingLevel = playgroundThinkingLevel(model);
+    const result = await api('/playground', { method: 'POST', data: { model, messages: [{ role: 'user', content: prompt }], ...(thinkingLevel !== null ? { thinking_level: thinkingLevel } : {}) }, signal: controller.signal, onResponse: response => {
       metadata.status = response.status;
       const integerHeader = (name, max) => { const value = response.headers.get(name); return /^(?:0|[1-9][0-9]?)$/.test(value || '') && Number(value) <= max ? Number(value) : null; };
       metadata.mode = integerHeader('X-Native-Mode', 32); metadata.thinking = integerHeader('X-Thinking-Level', 4);
@@ -2809,10 +2971,10 @@ function emptyDemoTelemetryEntry() {
     lastUsedAt: null,
   };
 }
-function emptyDemoModelTelemetry(models = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite']) {
+function emptyDemoModelTelemetry(models = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-auto']) {
   return { zeroPromptLogging: true, models: [...models], byModel: Object.fromEntries(models.map(m => [m, emptyDemoTelemetryEntry()])) };
 }
-function summarizeDemoModelTelemetry(accounts = [], models = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite']) {
+function summarizeDemoModelTelemetry(accounts = [], models = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-auto']) {
   const byModel = Object.fromEntries(models.map(m => [m, emptyDemoTelemetryEntry()]));
   for (const a of accounts) {
     for (const m of models) {
@@ -2841,7 +3003,7 @@ function syncDemoState(target = demo) {
 }
 function makeDemo() {
   const now = Date.now(), ago = seconds => new Date(now - seconds * 1000).toISOString();
-  const models = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite'];
+  const models = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-auto'];
   const entry = (requests, successes, failures, inFlight, outputBytes, retries, softErrors, quotaErrors, errorCounts, lastUsedAt) => ({
     requests, successes, failures, inFlight, outputBytes, retries, softErrors, quotaErrors,
     errorCounts: { quota: 0, auth: 0, precondition: 0, transient: 0, soft_error: 0, protocol: 0, other: 0, ...errorCounts },
@@ -2854,9 +3016,8 @@ function makeDemo() {
       subscription: { source: 'official', status: 'ok', tier: 'pro', updatedAt: ago(600) },
       modelTelemetry: {
         'gemini-helium': entry(1120, 1114, 5, 1, 4820480, 4, 1, 2, { quota: 2, transient: 1, soft_error: 1, protocol: 1 }, ago(12)),
-        'gemini-helium-low': entry(212, 212, 0, 0, 921600, 0, 0, 0, {}, ago(30)),
+        'gemini-auto': entry(394, 393, 1, 0, 1343488, 1, 0, 0, { transient: 1 }, ago(30)),
         'gemini-neon': entry(540, 537, 2, 1, 2359296, 2, 1, 1, { quota: 1, soft_error: 1 }, ago(45)),
-        'gemini-flash-lite': entry(182, 181, 1, 0, 421888, 1, 0, 0, { transient: 1 }, ago(140)),
       },
     },
     {
@@ -2866,7 +3027,7 @@ function makeDemo() {
       modelTelemetry: {
         'gemini-helium': entry(580, 577, 2, 1, 2146304, 2, 1, 1, { quota: 1, soft_error: 1 }, ago(38)),
         'gemini-neon': entry(266, 265, 1, 0, 983040, 1, 0, 0, { precondition: 1 }, ago(120)),
-        'gemini-flash-lite': entry(100, 99, 1, 0, 245760, 1, 0, 0, { protocol: 1 }, ago(310)),
+        'gemini-auto': entry(100, 99, 1, 0, 245760, 1, 0, 0, { protocol: 1 }, ago(310)),
       },
     },
     {
@@ -2877,7 +3038,7 @@ function makeDemo() {
       modelTelemetry: {
         'gemini-helium': entry(132, 129, 3, 0, 512000, 3, 1, 1, { quota: 1, transient: 1, soft_error: 1 }, ago(280)),
         'gemini-neon': entry(62, 60, 2, 0, 229376, 1, 0, 1, { quota: 1, transient: 1 }, ago(640)),
-        'gemini-flash-lite': entry(24, 23, 1, 0, 61440, 0, 0, 0, { other: 1 }, ago(1420)),
+        'gemini-auto': entry(24, 23, 1, 0, 61440, 0, 0, 0, { other: 1 }, ago(1420)),
       },
     },
     {
@@ -2887,13 +3048,13 @@ function makeDemo() {
       modelTelemetry: {
         'gemini-helium': entry(72, 71, 1, 0, 262144, 0, 0, 0, { auth: 1 }, ago(86400)),
         'gemini-neon': entry(38, 37, 1, 0, 131072, 0, 0, 0, { auth: 1 }, ago(90200)),
-        'gemini-flash-lite': entry(16, 16, 0, 0, 36864, 0, 0, 0, {}, ago(94800)),
+        'gemini-auto': entry(16, 16, 0, 0, 36864, 0, 0, 0, {}, ago(94800)),
       },
     },
   ];
-  const requests = Array.from({ length: 64 }, (_, i) => ({ id: `req_demo_${String(6400 - i).padStart(5, '0')}`, at: ago(i * 22 + 12), path: i % 4 ? '/v1/chat/completions' : '/v1/responses', model: ['gemini-helium', 'gemini-neon', 'gemini-flash-lite'][i % 3], accountId: i % 5 === 0 ? 'acct_reserve' : i % 2 ? 'acct_primary' : 'acct_secondary', status: i % 17 === 5 ? 429 : i % 23 === 12 ? 502 : 200, durationMs: 360 + ((i * 237 + 103) % 1850) + (i % 9 === 0 ? 900 : 0), errorCode: i % 17 === 5 ? 'RATE_LIMITED' : i % 23 === 12 ? 'UPSTREAM_UNAVAILABLE' : null, toolCalls: i % 6 === 0 ? 1 : 0, continued: false }));
+  const requests = Array.from({ length: 64 }, (_, i) => ({ id: `req_demo_${String(6400 - i).padStart(5, '0')}`, at: ago(i * 22 + 12), path: i % 4 ? '/v1/chat/completions' : '/v1/responses', model: ['gemini-helium', 'gemini-neon', 'gemini-auto'][i % 3], accountId: i % 5 === 0 ? 'acct_reserve' : i % 2 ? 'acct_primary' : 'acct_secondary', status: i % 17 === 5 ? 429 : i % 23 === 12 ? 502 : 200, durationMs: 360 + ((i * 237 + 103) % 1850) + (i % 9 === 0 ? 900 : 0), errorCode: i % 17 === 5 ? 'RATE_LIMITED' : i % 23 === 12 ? 'UPSTREAM_UNAVAILABLE' : null, toolCalls: i % 6 === 0 ? 1 : 0, continued: false }));
   const sessions = Array.from({ length: 8 }, (_, i) => ({ id: `sess_demo_${String(i + 1).padStart(3, '0')}`, accountId: i % 2 ? 'acct_secondary' : 'acct_primary', turns: [12, 6, 3, 8, 2, 17, 4, 1][i], lastUsedAt: ago(i * 58 + 12), inFlight: i < 3 ? 1 : 0 }));
-  const settings = { host: '127.0.0.1', port: 18989, timeoutMs: 120000, maxConcurrent: 6, maxRequestImages: 24, queueWaitMs: 0, queueMaxPending: 16, downgradeBackoffRetries: 0, prefixCacheEnabled: true, maxBodyBytes: 4194304, continuation: false, allowRemoteImages: false, mcpEnabled: true, nativeYoutubeEnabled: false, sessionTtlMs: 1800000, maxSessions: 256 };
+  const settings = { host: '127.0.0.1', port: 18989, timeoutMs: 120000, maxConcurrent: 6, maxRequestImages: 24, queueWaitMs: 0, queueMaxPending: 16, downgradeBackoffRetries: 0, prefixCacheEnabled: true, autoDeleteConversations: true, maxBodyBytes: 4194304, continuation: false, allowRemoteImages: false, mcpEnabled: true, nativeYoutubeEnabled: false, sessionTtlMs: 1800000, maxSessions: 256 };
   return syncDemoState({
     version: 'demo', uptimeSeconds: 31384, mode: 'native-direct', toolProtocol: 'prompt', ready: true,
     metrics: { requests: 3132, errors: 20, active: 3, successRate: 99.36, p50Ms: 1248, p95Ms: 2840 },
@@ -2904,9 +3065,10 @@ function makeDemo() {
     models, modelTelemetry: summarizeDemoModelTelemetry(accounts, models), settings, keyCount: 2,
     prefixCache: {
       enabled: true, entries: 5, available: 4, leased: 1, maxEntries: 128, maxEntriesPerOwner: 8,
-      idleTtlMs: 1500000, maxAgeMs: 3600000, maxTurnsPerConversation: 64,
+      idleTtlMs: 3600000, maxAgeMs: 10800000, maxTurnsPerConversation: 64,
       hits: 42, misses: 14, seeds: 14, fallbacks: 1, bypasses: 7, evictions: 3, savedWireBytes: 482304,
       commitRejections: {},
+      autoCleanup: { pending: 0, deleted: 12, failed: 0, skippedActive: 0, dropped: 0, sweeping: false },
       accounts: [
         { accountId: 'acct_primary', entries: 3, available: 2, leased: 1, turns: 19 },
         { accountId: 'acct_secondary', entries: 2, available: 2, leased: 0, turns: 8 },
@@ -2972,6 +3134,21 @@ async function demoApi(path, method, data) {
     if (data?.confirmed !== true) throw { code: 'CONFIRMATION_REQUIRED', status: 400 };
     if (a.authenticationStatus !== 'signed_in') throw { code: 'ACCOUNT_LOGIN_REQUIRED', status: 409 };
     a.terms = { status: 'accepted', acceptedAt: new Date().toISOString(), version: 1 }; audit('account.terms.accepted', a.id); return { terms: clone(a.terms), generationRequests: 0 };
+  }
+  const convCountMatch = /^\/accounts\/([^/]+)\/conversations\/count$/.exec(path);
+  if (convCountMatch && method === 'POST') {
+    const a = demo.accounts.find(a => a.id === decodeURIComponent(convCountMatch[1]));
+    if (!a) throw { code: 'ACCOUNT_NOT_FOUND', status: 404 };
+    return { ok: true, count: a.id === 'acct_primary' ? 7 : 2, truncated: false, code: null };
+  }
+  const convClearMatch = /^\/accounts\/([^/]+)\/conversations\/clear-all$/.exec(path);
+  if (convClearMatch && method === 'POST') {
+    const a = demo.accounts.find(a => a.id === decodeURIComponent(convClearMatch[1]));
+    if (!a) throw { code: 'ACCOUNT_NOT_FOUND', status: 404 };
+    if (data?.confirmed !== true) throw { code: 'CONFIRMATION_REQUIRED', status: 400 };
+    const discovered = a.id === 'acct_primary' ? 7 : 2;
+    audit('conversations.cleared', a.id);
+    return { ok: true, discovered, attempted: discovered, deleted: discovered, skippedActive: 0, failed: 0, remaining: 0, verified: true, truncated: false, code: null };
   }
   if (path.startsWith('/accounts/')) {
     const id = decodeURIComponent(path.slice('/accounts/'.length));

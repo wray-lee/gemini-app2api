@@ -110,7 +110,32 @@ export function buildGetConversationTurnRequest({
  *     - field 1: preview url, field 2: full-res download_url, field 8: file_attachment (12: mime_type),
  *       field 11: content_metadata (1: generated_animated_image URI), field 13: download/attachment metadata, field 14: image_size (1: w, 2: h)
  */
-export function decodeGeneratedVideosDetailed(fields) {
+const VIDEO_TOOL_IDS = new Set(['video_generation', 'veo', 'veo_tool', 'generate_video']);
+
+function hasVideoToolQuotaLimit(fields, { saved = false } = {}) {
+  const reportFieldNumber = saved ? 6 : 8;
+  for (const repField of fields) {
+    if (repField.number !== reportFieldNumber || repField.wire !== 2) continue;
+    const repParsed = parseMessageStrict(repField.payload);
+    if (repParsed.malformed) continue;
+    for (const inner of repParsed.fields) {
+      if (inner.number !== 2 || inner.wire !== 2) continue;
+      const innerParsed = parseMessageStrict(inner.payload);
+      if (innerParsed.malformed) continue;
+      const toolId = optionalString(innerParsed.fields, 1);
+      if (!toolId || !VIDEO_TOOL_IDS.has(toolId)) continue;
+      const toolStatus = optionalScalar(innerParsed.fields, 3);
+      if (toolStatus !== 4) continue;
+      const f4 = firstMessageFieldsStrict(innerParsed.fields, 4);
+      const f42 = firstMessageFieldsStrict(f4.fields, 2);
+      const f429 = firstMessageFieldsStrict(f42.fields, 9);
+      if (optionalScalar(f429.fields, 1) === 1) return true;
+    }
+  }
+  return false;
+}
+
+export function decodeGeneratedVideosDetailed(fields, { saved = false } = {}) {
   const videos = [];
   const gifs = [];
   const pending = [];
@@ -120,17 +145,22 @@ export function decodeGeneratedVideosDetailed(fields) {
   let malformed = false;
   let sawVideoBlock = false;
   let hasGeneratedVideoEvidence = false;
+  let hasCommittedVideoEvidence = false;
+  let hasTerminalVideoEvidence = false;
 
   for (const model of fields) {
-    if (model.number !== 1 || model.wire !== 2) continue;
+    if (model.number !== 1) continue;
+    if (model.wire !== 2) { malformed = true; continue; }
     const modelParsed = parseMessageStrict(model.payload);
     if (modelParsed.malformed) { malformed = true; continue; }
     for (const treeField of modelParsed.fields) {
-      if (treeField.number !== 5 || treeField.wire !== 2) continue;
+      if (treeField.number !== 5) continue;
+      if (treeField.wire !== 2) { malformed = true; continue; }
       const treeParsed = parseMessageStrict(treeField.payload);
       if (treeParsed.malformed) { malformed = true; continue; }
       for (const nodeField of treeParsed.fields) {
-        if (nodeField.number !== 1 || nodeField.wire !== 2) continue;
+        if (nodeField.number !== 1) continue;
+        if (nodeField.wire !== 2) { malformed = true; continue; }
         const nodeParsed = parseMessageStrict(nodeField.payload);
         if (nodeParsed.malformed) { malformed = true; continue; }
         for (const blockField of nodeParsed.fields) {
@@ -178,6 +208,8 @@ export function decodeGeneratedVideosDetailed(fields) {
               if (!isGifArtifact) continue;
               sawVideoBlock = true;
               hasGeneratedVideoEvidence = true;
+              hasCommittedVideoEvidence = true;
+              hasTerminalVideoEvidence = true;
               const gifUrl = downloadRes.value || att8UrlRes.value || att1324UrlRes.value || previewRes.value;
               if (!gifUrl || seenGifUrls.has(gifUrl)) continue;
               seenGifUrls.add(gifUrl);
@@ -196,16 +228,20 @@ export function decodeGeneratedVideosDetailed(fields) {
           }
           if (blockField.number !== 38) continue;
           sawVideoBlock = true;
-          if (blockField.wire !== 2) { malformed = true; continue; }
+          if (blockField.wire !== 2) { malformed = true; hasCommittedVideoEvidence = true; hasTerminalVideoEvidence = true; continue; }
           const blockParsed = parseMessageStrict(blockField.payload);
-          if (blockParsed.malformed) { malformed = true; continue; }
+          if (blockParsed.malformed) { malformed = true; hasCommittedVideoEvidence = true; hasTerminalVideoEvidence = true; continue; }
+          let sawRecognizedStateInBlock = false;
           for (const vidField of blockParsed.fields) {
             if (vidField.number !== 1) continue;
-            if (vidField.wire !== 2) { malformed = true; continue; }
+            if (vidField.wire !== 2) { malformed = true; hasCommittedVideoEvidence = true; hasTerminalVideoEvidence = true; continue; }
             const vidParsed = parseMessageStrict(vidField.payload);
-            if (vidParsed.malformed) { malformed = true; continue; }
+            if (vidParsed.malformed) { malformed = true; hasCommittedVideoEvidence = true; hasTerminalVideoEvidence = true; continue; }
             for (const stateField of vidParsed.fields) {
               if (stateField.number === 1) {
+                sawRecognizedStateInBlock = true;
+                hasCommittedVideoEvidence = true;
+                hasTerminalVideoEvidence = true;
                 if (stateField.wire !== 2) { malformed = true; continue; }
                 const availParsed = parseMessageStrict(stateField.payload);
                 if (availParsed.malformed) { malformed = true; continue; }
@@ -278,6 +314,8 @@ export function decodeGeneratedVideosDetailed(fields) {
                   ...(Number.isSafeInteger(veoMode) && veoMode > 0 ? { veoMode } : {}),
                 });
               } else if (stateField.number === 2) {
+                sawRecognizedStateInBlock = true;
+                hasCommittedVideoEvidence = true;
                 if (stateField.wire !== 2) { malformed = true; continue; }
                 hasGeneratedVideoEvidence = true;
                 const pendParsed = parseMessageStrict(stateField.payload);
@@ -290,31 +328,58 @@ export function decodeGeneratedVideosDetailed(fields) {
                   pending.push({ statusMessage: msgRes.value || null });
                 }
               } else if (stateField.number === 3) {
-                if (stateField.wire !== 2) { malformed = true; continue; }
+                sawRecognizedStateInBlock = true;
+                if (stateField.wire !== 2) { malformed = true; hasCommittedVideoEvidence = true; hasTerminalVideoEvidence = true; continue; }
                 hasGeneratedVideoEvidence = true;
                 const errParsed = parseMessageStrict(stateField.payload);
                 if (errParsed.malformed) {
                   malformed = true;
+                  hasCommittedVideoEvidence = true;
+                  hasTerminalVideoEvidence = true;
                   errors.push({ errorType: 0, errorName: 'UNSPECIFIED', userMessage: null });
                 } else {
                   const errorType = optionalScalar(errParsed.fields, 1) ?? 0;
                   const msgRes = optionalStringStrict(errParsed.fields, 2);
-                  if (msgRes.malformed) malformed = true;
+                  if (msgRes.malformed) {
+                    malformed = true;
+                    hasCommittedVideoEvidence = true;
+                    hasTerminalVideoEvidence = true;
+                  }
+                  const errorName = VIDEO_ERROR_TYPES[errorType] || 'UNSPECIFIED';
+                  if (errorName !== 'OUT_OF_QUOTA') {
+                    hasCommittedVideoEvidence = true;
+                    hasTerminalVideoEvidence = true;
+                  }
                   errors.push({
                     errorType,
-                    errorName: VIDEO_ERROR_TYPES[errorType] || 'UNSPECIFIED',
+                    errorName,
                     userMessage: msgRes.value || null,
                   });
                 }
+              } else {
+                hasCommittedVideoEvidence = true;
+                hasTerminalVideoEvidence = true;
               }
             }
+          }
+          if (!sawRecognizedStateInBlock) {
+            hasCommittedVideoEvidence = true;
+            hasTerminalVideoEvidence = true;
           }
         }
       }
     }
   }
 
-  return { videos, gifs, pending, errors, malformed, sawVideoBlock, hasGeneratedVideoEvidence };
+  if (errors.length === 0 && videos.length === 0 && gifs.length === 0 && pending.length === 0 && hasVideoToolQuotaLimit(fields, { saved })) {
+    errors.push({
+      errorType: 5,
+      errorName: 'OUT_OF_QUOTA',
+      userMessage: 'Google Gemini video generation quota is temporarily exhausted.',
+    });
+  }
+
+  return { videos, gifs, pending, errors, malformed, sawVideoBlock, hasGeneratedVideoEvidence, hasCommittedVideoEvidence, hasTerminalVideoEvidence };
 }
 
 /** Decode ClientGetConversationTurnResponse (field 1 = ConversationTurn -> field 4 = response)
@@ -354,7 +419,7 @@ export function decodeConversationTurnVideosDetailed(bytes) {
     unsafe = inspectNativeToolReports(respParsed.fields, 'video_generation', 256, { saved: true }).unexpected > 0;
   } catch { /* malformed tool metadata */ }
   if (unsafe) return { unexpectedTool: true, videos: [], gifs: [], pending: [], errors: [], text: '' };
-  const detailed = decodeGeneratedVideosDetailed(respParsed.fields);
+  const detailed = decodeGeneratedVideosDetailed(respParsed.fields, { saved: true });
   const attribution = optionalString(respParsed.fields, 17);
   const modelDisplayName = optionalString(respParsed.fields, 30);
   let text = '';

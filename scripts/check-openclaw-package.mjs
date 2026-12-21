@@ -61,7 +61,7 @@ export async function verifyOpenClawPackageStaging({ baseRoot } = {}) {
     assert.ok(catalogProvider && VALID_OPENCLAW_APIS.has(catalogProvider.api), `Invalid OpenClaw model API: ${catalogProvider?.api}`);
     assert.deepEqual(
       catalogProvider.models.map((m) => m.id),
-      ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite', 'gemini-auto'],
+      ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-auto'],
     );
 
     const expectedRuntime = traceOpenClawRuntimeClosure({ baseRoot });
@@ -104,8 +104,8 @@ export async function verifyOpenClawPackageStaging({ baseRoot } = {}) {
     assert.equal(typeof registeredProviders[0].createStreamFn, 'function');
     assert.equal(typeof registeredProviders[0].refreshOAuth, 'function');
     assert.equal(typeof registeredProviders[0].fetchUsageSnapshot, 'function');
-    assert.equal(registeredCommands.length, 1);
-    assert.equal(registeredCommands[0].name, 'gemini-quota');
+    assert.equal(registeredCommands.length, 2);
+    assert.deepEqual(registeredCommands.map((c) => c.name), ['gemini-quota', 'gemini-clear-chats']);
 
     return {
       verified: true,

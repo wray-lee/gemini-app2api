@@ -31,7 +31,7 @@
 
 ---
 
-启用 `GATEWAY_PERSISTENT_CHAT=1` 可为普通 Chat/Responses 使用持久会话，实测恢复 Neon 和 Helium，Carbon 仍返回 `MODEL_DOWNGRADE_REJECTED`。会话沿用现有 continuation cache，闲置 25 分钟失效，自动清理另留 5 分钟余量，每 60 秒检查。未复用的会话在 turn 结束后即可删除。待删 ID 持久化，失败保留并 backoff 重试，重启补删。仅删除网关自身记录的会话。Google 历史在删除成功前可见，无法保证 Google 后端副本立即清除，也无法撤销先前的 memory、训练或人工审阅。默认关闭，media、native search/YouTube 和账号测试保持原来的 temporary chat 行为，账号测试仍可能报告降级。
+启用 `GATEWAY_PERSISTENT_CHAT=1` 可为普通 Chat/Responses 使用持久会话，实测恢复 Neon 和 Helium，Carbon 仍返回 `MODEL_DOWNGRADE_REJECTED`。会话沿用现有 continuation cache，闲置 60 分钟失效，自动清理另留 5 分钟余量，每 60 秒检查。未复用的会话在 turn 结束后即可删除。待删 ID 持久化，失败保留并 backoff 重试，重启补删。仅删除网关自身记录的会话。Google 历史在删除成功前可见，无法保证 Google 后端副本立即清除，也无法撤销先前的 memory、训练或人工审阅。默认关闭，media、native search/YouTube 和账号测试保持原来的 temporary chat 行为，账号测试仍可能报告降级。
 
 <a id="quick-start"></a>
 ## 快速开始
@@ -39,7 +39,12 @@
 <a id="account-privacy"></a>
 ### 登录前：建议自用与账户隐私
 
-**建议个人自建自用，并使用专用 Google 账户（勿用主力私人账户）。** 明确指定模型（**Neon（默认）、Carbon、Helium**）及可选 **YouTube 视频分析** 必须开启 **Gemini 历史记录**，并会创建普通（非临时）对话；提示词、源代码、工具结果与附件均会保存在该 Google 账户的历史记录中，**账户持有人可直接查看全部对话**。共用同一个 Google 账户时，API 密钥**无法**隔离不同用户；`store: false` 或关闭前缀复用也不会改变 Google 的保留设置。（**Auto、搜索、生图、音乐、视频／GIF** 均维持临时对话。）
+**建议个人自建自用，并使用专用 Google 账户（勿用主力私人账户）。**
+
+- **本地网关与扩展：** 本地磁盘**零提示词／回复存储**。多轮对话续接仅在纯内存使用**前缀缓存**（网关默认闲置 `60m`／最长 `3h`），且只保存不透明续接句柄。
+- **Google 上游保留政策：** `gemini-auto`、搜索、生图与音乐均以零记录临时对话运行（`gemini-auto` 支持 `1014` 续接前缀缓存）。明确指定模型（**`gemini-neon`（默认）、`gemini-carbon`、`gemini-helium`**）、Veo **视频／GIF 生成**及可选 **YouTube 视频分析**必须开启 **Gemini 历史记录**并以非临时对话运行（Veo 与 YouTube 完成后会自动尽力执行 `DeleteConversation` 清理，但若清理失败仍可能留存于 Gemini 历史记录中；共用同一账户时 API 密钥**无法**隔离不同用户；`store: false` 或关闭前缀缓存也不会改变 Google 的保留设置）。
+- **请求触发自动删除（默认开启）：** 在新请求进入或回合结束时自动删除上游已淘汰／逐出、未命中缓存或失败／中断的明确指定模型对话——**零后台 Worker、定时器或守护进程**。可在后台 **设置** 开关，或通过 `GATEWAY_AUTO_DELETE_CONVERSATIONS=0`（网关）／`GEMINI_AUTO_DELETE_CONVERSATIONS=0`（扩展）停用。
+- **仅限人工操作的 Clear ALL 清除全部对话：** 可通过 **管理台 → 账户**、**MCP App 面板**（`gemini_account`）、`gemini-app conversations clear-all`、`mcp-gemini-app conversations clear-all` 或 Pi／OpenClaw 的 `/gemini-clear-chats` 手动永久清除账户上所有已保存的 Gemini 对话——绝不暴露给任何 LLM 可调用工具。
 
 请逐一检查账户池中**每个账户**（含备用账户）：
 
@@ -57,14 +62,14 @@
 
 | 客户端 | 安装／运行命令 | 登录与常用命令 | 包链接与说明 |
 |---|---|---|---|
-| **Antigravity（`agy-gemini-app`）** | `agy plugin install https://github.com/ShawTim/gemini-app2api/tree/main/extensions/antigravity` *（本地：`agy plugin install ./extensions/antigravity`）* | **Gemini App Bridge** 面板一键 **Sign in with Google** · Tool Routing 开关 · `gemini-app-worker` | [说明](extensions/antigravity/README.md) · [MCP 核心](extensions/mcp/README.md) |
+| **Antigravity（`agy-gemini-app`）** | `agy plugin install https://github.com/ShawTim/gemini-app2api/tree/main/extensions/antigravity` *（本地：`agy plugin install ./extensions/antigravity`）* | **Gemini App Bridge** 面板一键 **Sign in with Google** · Tool Routing 与 **Worker 子代理（`ask_gemini`）** 开关 · 一键 Gateway 模式模型路由 | [说明](extensions/antigravity/README.md) · [MCP 核心](extensions/mcp/README.md) |
 | **Pi / GooeyPi** | `pi install npm:pi-gemini-app` | `/login gemini-app` · `/gemini-quota` | [npm](https://www.npmjs.com/package/pi-gemini-app) · [Pi Packages](https://pi.dev/packages/pi-gemini-app?name=pi-gemini-app) · [说明](extensions/pi/README.md) |
 | **OpenClaw** | `openclaw plugins install openclaw-gemini-app` *（或 `npm:openclaw-gemini-app`）* | `openclaw models auth login --provider gemini-app` · `/usage` | [npm](https://www.npmjs.com/package/openclaw-gemini-app) · [ClawHub](https://clawhub.ai/shawtim/plugins/openclaw-gemini-app) · [说明](extensions/openclaw/README.md) |
 | **OpenCode** | V2：`opencode plugin add opencode-gemini-app`（V1：在 `opencode.json` 中加入 `"plugin": ["opencode-gemini-app"]`） | `/connect`（`gemini-app`） | [npm](https://www.npmjs.com/package/opencode-gemini-app) · [说明](extensions/opencode/README.md) |
 | **独立 MCP（stdio）** | `npx -y mcp-gemini-app` | `npx -y mcp-gemini-app login` · `quota` · 三语 MCP App 面板（`gemini_account`）· `gemini_generate_{image,music,video}` | [npm](https://www.npmjs.com/package/mcp-gemini-app) · [说明](extensions/mcp/README.md) |
 | **独立 CLI** | `npm i -g gemini-app-cli` *（或 `npx -y gemini-app-cli ask "..."`）* | `gemini-app login` · `ask` · `search` · `image` · `--schema` · `--tools readonly` | [npm](https://www.npmjs.com/package/gemini-app-cli) · [说明](extensions/cli/README.md) · [SKILL](extensions/cli/SKILL.md) |
 
-全部 6 个独立扩展均以单账户 Google OAuth 直连原生 HTTP/2，零第三方运行时依赖（无需启动网关服务器；支持 `15s` PING 保活、`HTTPS_PROXY`、256 工具声明、并发多图与 PDF 上传、免费账户自动切换 `gemini-auto`）。**Antigravity 插件（`agy-gemini-app`）** 提供支持 `hostContext.locale` 自动检测的三语（`EN`/`繁`/`简`）交互式 MCP App 设置与配额面板、按 profile 隔离的 Tool Routing 开关（Nano Banana 生图、Lyria 3.5 音乐、Veo MP4/GIF 视频及图生片、Google 搜索、YouTube 摘要）以及内置 `gemini-app-worker` 子代理。独立 CLI（`gemini-app-cli`）专为单次 pipeline、CI 与支持 bash 的编码 Agent 设计，提供经校验的 JSON Schema 结构化输出（`--schema`）、原生 Nano Banana 生图／改图（`image`）、Lyria 3.5 音乐（`music`）、Veo MP4/GIF 视频与图生片（`video --format mp4|gif`）、本地文件／图片／PDF 附加（`-f`/`-i`/`--pdf`），以及可选的只读工作区分析循环（`--tools readonly`，支持 `read`/`grep`/`find`/`ls`，零写文件、零 shell 执行）。
+全部 6 个独立扩展均以单账户 Google OAuth 直连原生 HTTP/2，零第三方运行时依赖（无需启动网关服务器；支持 `15s` PING 保活、`HTTPS_PROXY`、256 工具声明、并发多图与 PDF 上传、免费账户自动切换 `gemini-auto`）。**Antigravity 插件（`agy-gemini-app`）** 提供支持 `hostContext.locale` 自动检测的三语（`EN`/`繁`/`简`）交互式 MCP App 设置与配额面板、按 profile 隔离的 Tool Routing 开关（Nano Banana 生图、Lyria 3.5 音乐、Veo MP4/GIF 视频及图生片、Google 搜索、YouTube 摘要）、一键 **Worker 子代理（`ask_gemini`）** 开关、**Gateway 模式**一键 Antigravity 全局模型路由，以及内置 `gemini-app-worker` 子代理。独立 CLI（`gemini-app-cli`）专为单次 pipeline、CI 与支持 bash 的编码 Agent 设计，提供经校验的 JSON Schema 结构化输出（`--schema`）、原生 Nano Banana 生图／改图（`image`）、Lyria 3.5 音乐（`music`）、Veo MP4/GIF 视频与图生片（`video --format mp4|gif`）、本地文件／图片／PDF 附加（`-f`/`-i`/`--pdf`），以及可选的只读工作区分析循环（`--tools readonly`，支持 `read`/`grep`/`find`/`ls`，零写文件、零 shell 执行）。
 
 ### 路线 B — 自托管多账户 OpenAI 兼容与 MCP 网关服务器
 
@@ -117,8 +122,7 @@ docker run -d --name gemini-app2api --init --restart unless-stopped \
 | **Base URL** | `http://127.0.0.1:18989/v1` *（或 Compose 内网 `http://gateway:18989/v1`／自定义 HTTPS 代理）* |
 | **MCP 端点** | `http://127.0.0.1:18989/mcp` *（Streamable HTTP；可在后台 **设置** 一键开关；stdio 桥接可用 `bin/gemini-gateway mcp`）* |
 | **API Key** | 在后台 **API 密钥** 中创建的客户端密钥 *（同时鉴权 `/v1/*` 与 `/mcp`）* |
-| **模型** | `gemini-neon` *（旗舰 Pro；`gemini-argon` 自动别名为此）*、`gemini-carbon` *（Gemini 4 Carbon；符合资格的 Google AI Pro / Ultra 账户）*、`gemini-helium` *（高速）*、`gemini-helium-low` *（高速・固定低 thinking；Free 可选）*、`gemini-flash-lite`（[参考型号对照](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)） |
-
+| **模型** | `gemini-neon` *（旗舰 Pro；`gemini-argon` 自动别名为此）*、`gemini-carbon` *（Gemini 4 Carbon；符合资格的 Google AI Pro / Ultra 账户）*、`gemini-helium` *（高速；旧称 `gemini-hydrogen` 别名为此）*、`gemini-auto` *（智能动态路由、零存储历史＋`1014` 前缀缓存；网关 `/v1/*` 与全扩展一等支持、Free 默认；旧 ID `gemini-helium-low` 与 `gemini-flash-lite` 静默别名为此）*（[参考型号对照](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)） |
 | **端点** | `GET /v1/models` · `POST /v1/chat/completions` · `POST /v1/responses` · `POST /v1/images/generations` · `POST /v1/music/generations` · `POST /v1/videos/generations` · `POST /mcp`（[完整规格](docs/API_SUPPORT.md)） |
 
 ```sh
@@ -177,10 +181,9 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
 | **`gemini-neon`** | Gemini 4 Neon 旗舰 Pro 深度推理与开发（`gemini-argon` 自动别名为此） | `PRO` (`3`) | `512,000` |
 | **`gemini-carbon`** | Gemini 4 Carbon（Gemini 应用模式 8）；适用于符合资格的 Google AI Pro / Ultra 账户（排除 Free 及 Plus；实际权限视账户而定）。`512,000` 与 Neon 为同一建议值（走同一应用路径），尚未对 Carbon 做过大海捞针测试 | `ULTRA` (`8`) | `512,000` |
 | **`gemini-helium`** | FAST 快速模式（旧名称：`gemini-hydrogen`） | `FAST` (`1`) | `256,000` |
-| **`gemini-helium-low`** | 与 Helium 相同的 FAST 请求，但固定送出 thinking level `1`；**没有 thinking 控制**（调用端传入的 `thinking_level` / `reasoning_effort` / `reasoning.effort` 会被忽略，而非拒绝）。Free 方案账户可与 `gemini-auto` 一并选用。与 `gemini-helium` 一样会写入 Google 账户的 Gemini 历史，并可用前缀复用。不支持 `native_search` / `native_youtube` | `FAST` (`1`) | `128,000` |
-| **`gemini-flash-lite`** | 模式 6 兼容名称，Google 可能使用 Auto | `6` | — |
+| **`gemini-auto`** | 智能动态路由（网关 `/v1/*` 与所有扩展一等支持；Free 默认；旧 ID `gemini-helium-low` 与 `gemini-flash-lite` 静默别名为此）。以零记录临时对话运行并支持 `1014` 前缀缓存续接；支持 `native_search`；**无 thinking 控制**（纯对话不发送 thinking level）。 | `Auto` | `128,000` |
 
-**Free 方案账户**在所有扩展中只可选 `gemini-auto` 与 `gemini-helium-low`（默认仍为 `gemini-auto`）。Pi 与 OpenClaw 只把可选型号清单限制于这两个 ID；OpenCode、MCP 与 CLI 另外会把已确认 Free 账户上的其他明确型号请求解析为 `gemini-auto`。网关账户池亦永不把已发布的 `gemini-helium` 聊天模型（thinking level `2`）路由到已确认 Free 账户，并在池中没有付费账户时返回 `400 MODEL_REQUIRES_PAID_PLAN`。两者皆没有 thinking effort 选项：`gemini-auto`（智能选择）不送 thinking level，`gemini-helium-low` 永远送 `1`。
+**Free 方案账户**在网关及所有扩展统一使用 `gemini-auto`（零存储历史、`1014` 前缀缓存、无 thinking 控制；旧 `gemini-helium-low` 与 `gemini-flash-lite` 会静默别名至 `gemini-auto`）。各扩展会自动将 Free 账户请求解析为 `gemini-auto`；网关账户池亦永不把 `gemini-neon`、`gemini-carbon` 或 `gemini-helium` 明确聊天请求路由到已确认 Free 账户（池中没有付费账户时返回 `400 MODEL_REQUIRES_PAID_PLAN`）。
 
 Gemini AI Pro 账户实测 `GetUsageInfo` 参考数据（`neon_pro_policy`，非官方 SLA 承诺）：
 

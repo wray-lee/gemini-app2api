@@ -84,10 +84,10 @@ export function inspectNativeOutput(fields, preParsedModelFields = null, { inclu
     nativeStructuredOutputPresent: structured, nativeRefusalPresent: refusal,
     ...(Number.isSafeInteger(completenessState) && completenessState >= 0 && completenessState <= 0x7fffffff ? { nativeCompletenessState: completenessState } : {}) };
 }
-export function isVerifiedEmptyResponse(error, model, { allowAutoModel = false } = {}) {
+export function isVerifiedEmptyResponse(error, model, { allowAutoModel: _allowAutoModel = false } = {}) {
   const resolvedModel = canonicalModel(model);
   const e = error?.nativeEvidence;
-  const isAuto = allowAutoModel === true && resolvedModel === 'gemini-auto';
+  const isAuto = resolvedModel === 'gemini-auto';
   const modeOk = isAuto
     ? (e?.observedMode === null || e?.observedMode === undefined || (Number.isSafeInteger(e.observedMode) && e.observedMode >= 0 && e.observedMode <= 64))
     : (MODEL_MODES[resolvedModel] !== undefined && e?.observedMode === MODEL_MODES[resolvedModel]);

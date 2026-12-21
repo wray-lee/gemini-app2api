@@ -21,18 +21,44 @@ import {
   DEFAULT_VIDEO_GEN_TIMEOUT_MS,
   MAX_VIDEO_GEN_REFERENCE_IMAGES,
 } from '../../src/gateway/native-video-generation.mjs';
-import { NATIVE_ATTACHMENT_EXTENSIONS } from '../../native-wire/robin-current.mjs';
 import { automaticRecoveryKind } from '../../src/gateway/automatic-recovery.mjs';
-import { FREE_TIER_MODELS, MODEL_SPECS, canonicalModel, freeTierEffectiveModel } from '../../src/openai-contract.mjs';
+import { FREE_TIER_MODELS, MODEL_MODES, MODEL_SPECS, canonicalModel, freeTierEffectiveModel, temporaryChatForMode } from '../../src/openai-contract.mjs';
+import {
+  deleteNativeConversation as defaultDeleteNativeConversation,
+  listAllNativeConversations as defaultListAllNativeConversations,
+  clearAllNativeConversations as defaultClearAllNativeConversations,
+} from '../../src/gateway/native-conversation-cleanup.mjs';
+import { createConversationAutoCleanup } from '../../src/gateway/conversation-auto-cleanup.mjs';
+import { parseOptOutBooleanEnv } from '../../src/gateway/continuation-turn.mjs';
 import {
   createValidatedImageCache,
-  decodeDocumentDataUrl,
-  decodeImageBytes,
-  decodeImageDataUrl,
-  decodeMediaBytes,
-  MAX_IMAGE_BYTES,
-  MAX_TOTAL_IMAGE_BYTES,
 } from '../../src/image-input.mjs';
+import {
+  detectImageMime,
+  readLocalImageBounded,
+  readLocalImageBoundedAsync,
+  validateImageEntryList,
+  parseImageEntry,
+  createAttachmentByteBudget,
+  consumeAttachmentBytes,
+  loadLocalOrInlineImageParts,
+  loadLocalOrInlineImagePartsAsync,
+  validateDocumentEntryList,
+  parseDocumentEntry,
+  loadLocalOrInlineDocumentParts,
+  loadLocalOrInlineDocumentPartsAsync,
+  loadReferenceImagesAsync,
+  preflightGeneratedImageOutputPath,
+  saveGeneratedMediaFile,
+  saveGeneratedImageFile,
+} from './tools-attachments.js';
+import { createAntigravityUiActions } from './tools-antigravity.js';
+
+export {
+  preflightGeneratedImageOutputPath,
+  saveGeneratedMediaFile,
+  saveGeneratedImageFile,
+} from './tools-attachments.js';
 import { createImageBlobCache } from '../../src/gateway/image-upload.mjs';
 import { fetchGoogleUsageInfo as defaultFetchGoogleUsageInfo } from '../../src/gateway/quota-transport.mjs';
 import {
@@ -80,8 +106,18 @@ import {
   FEATURE_DEFINITIONS,
   SAFE_GATEWAY_MODEL_RE,
   createMcpFeatureSettingsStore,
+  normalizeConnectionMode,
 } from './settings.js';
 import { createGatewayClient } from './gateway-client.js';
+import {
+  createAntigravityRoutingManager,
+  validateAntigravityGatewayUrl,
+} from './antigravity-routing.js';
+import {
+  probeDirectBridge as defaultProbeDirectBridge,
+  readDirectBridgeConfig as defaultReadDirectBridgeConfig,
+  resolveDirectBridgeConfigPath,
+} from './direct-bridge-config.js';
 import { createUpdateChecker } from '../../src/gateway/update-check.mjs';
 
 const DEFAULT_TIMEOUT_MS = 180_000;
@@ -187,14 +223,27 @@ function buildStandaloneToolDefinitions({ includeYoutube = false, gatewayMode = 
               'check_privacy',
               'set_history',
               'set_memory',
+              'count_conversations',
+              'clear_all_conversations',
               'check_updates',
+              'enable_antigravity_routing',
+              'disable_antigravity_routing',
+              'refresh_antigravity_routing',
             ],
           },
           manual: { type: 'boolean' },
           accept_terms: { type: 'boolean' },
           confirmed: { type: 'boolean' },
+          force: { type: 'boolean' },
           expected_account_epoch: { type: 'integer', minimum: 0 },
           expected_server_instance_id: { type: 'string' },
+          expected_connection_mode: {
+            type: 'string',
+            enum: ALLOWED_CONNECTION_MODES,
+          },
+          expected_gateway_fingerprint: { type: 'string' },
+          expected_managed_fingerprint: { type: 'string' },
+          expected_ownership_state: { type: 'string' },
           flow_id: { type: 'string' },
           callback_url: { type: 'string' },
           feature: {
@@ -284,351 +333,6 @@ export function parseMcpNativeYoutubeEnv(raw) {
   );
 }
 
-function detectImageMime(bytes, filePath) {
-  if (bytes.length >= 8 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) {
-    return 'image/png';
-  }
-  if (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) {
-    return 'image/jpeg';
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes.toString('latin1', 0, 4) === 'RIFF' &&
-    bytes.toString('latin1', 8, 12) === 'WEBP'
-  ) {
-    return 'image/webp';
-  }
-  if (
-    bytes.length >= 6 &&
-    (bytes.toString('latin1', 0, 6) === 'GIF87a' || bytes.toString('latin1', 0, 6) === 'GIF89a')
-  ) {
-    return 'image/gif';
-  }
-  const ext = path.extname(filePath || '').toLowerCase();
-  if (ext === '.png') return 'image/png';
-  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
-  if (ext === '.webp') return 'image/webp';
-  if (ext === '.gif') return 'image/gif';
-  throw Object.assign(new Error('Unsupported image format; only PNG, JPEG, WebP, and GIF are supported.'), {
-    code: 'UNSUPPORTED_IMAGE_FORMAT',
-  });
-}
-
-function readLocalImageBounded(filePath, byteBudget = null) {
-  const resolved = path.resolve(filePath);
-  // Use O_NONBLOCK alongside O_NOFOLLOW so a FIFO path cannot stall the event loop before fstatSync rejects it.
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
-  let fd;
-  try {
-    fd = fs.openSync(resolved, flags);
-  } catch (err) {
-    throw Object.assign(new Error(`Image file not found or symlink refused: ${filePath}`), {
-      code: 'INVALID_IMAGE_PATH',
-      cause: err,
-    });
-  }
-  try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) {
-      throw Object.assign(new Error(`Image path is not a regular file: ${filePath}`), {
-        code: 'INVALID_IMAGE_PATH',
-      });
-    }
-    if (stat.size <= 0 || stat.size > MAX_IMAGE_BYTES) {
-      throw Object.assign(new Error(`Image file size must be between 1 byte and ${MAX_IMAGE_BYTES} bytes`), {
-        code: 'IMAGE_TOO_LARGE',
-      });
-    }
-    if (byteBudget && byteBudget.usedBytes + stat.size > byteBudget.maxTotalBytes) {
-      throw Object.assign(
-        new Error(`Total attachments size exceeds maximum budget (${byteBudget.maxTotalBytes} bytes)`),
-        { code: 'IMAGES_TOO_LARGE', status: 413 },
-      );
-    }
-    // Bounded read directly from the validated fd to prevent TOCTOU swaps/growth.
-    const chunks = [];
-    let total = 0;
-    const buf = Buffer.allocUnsafe(64 * 1024);
-    while (true) {
-      const n = fs.readSync(fd, buf, 0, buf.length, null);
-      if (n === 0) break;
-      total += n;
-      if (total > MAX_IMAGE_BYTES) {
-        throw Object.assign(new Error(`Image file exceeds maximum size (${MAX_IMAGE_BYTES} bytes)`), {
-          code: 'IMAGE_TOO_LARGE',
-        });
-      }
-      if (byteBudget && byteBudget.usedBytes + total > byteBudget.maxTotalBytes) {
-        throw Object.assign(
-          new Error(`Total attachments size exceeds maximum budget (${byteBudget.maxTotalBytes} bytes)`),
-          { code: 'IMAGES_TOO_LARGE', status: 413 },
-        );
-      }
-      chunks.push(Buffer.from(buf.subarray(0, n)));
-    }
-    if (total === 0) {
-      throw Object.assign(new Error('Image file is empty'), { code: 'INVALID_IMAGE_BYTES' });
-    }
-    return Buffer.concat(chunks, total);
-  } finally {
-    try {
-      fs.closeSync(fd);
-    } catch {}
-  }
-}
-
-async function readLocalImageBoundedAsync(filePath, byteBudget = null) {
-  const resolved = path.resolve(filePath);
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
-  let handle;
-  try {
-    handle = await fs.promises.open(resolved, flags);
-  } catch (err) {
-    throw Object.assign(new Error(`Image file not found or symlink refused: ${filePath}`), {
-      code: 'INVALID_IMAGE_PATH',
-      cause: err,
-    });
-  }
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile()) {
-      throw Object.assign(new Error(`Image path is not a regular file: ${filePath}`), {
-        code: 'INVALID_IMAGE_PATH',
-      });
-    }
-    if (stat.size <= 0 || stat.size > MAX_IMAGE_BYTES) {
-      throw Object.assign(new Error(`Image file size must be between 1 byte and ${MAX_IMAGE_BYTES} bytes`), {
-        code: 'IMAGE_TOO_LARGE',
-      });
-    }
-    if (byteBudget && byteBudget.usedBytes + stat.size > byteBudget.maxTotalBytes) {
-      throw Object.assign(
-        new Error(`Total attachments size exceeds maximum budget (${byteBudget.maxTotalBytes} bytes)`),
-        { code: 'IMAGES_TOO_LARGE', status: 413 },
-      );
-    }
-    // Bounded read directly from the validated FileHandle to prevent TOCTOU swaps/growth.
-    const chunks = [];
-    let total = 0;
-    const buf = Buffer.allocUnsafe(64 * 1024);
-    while (true) {
-      const { bytesRead } = await handle.read(buf, 0, buf.length, null);
-      if (bytesRead === 0) break;
-      total += bytesRead;
-      if (total > MAX_IMAGE_BYTES) {
-        throw Object.assign(new Error(`Image file exceeds maximum size (${MAX_IMAGE_BYTES} bytes)`), {
-          code: 'IMAGE_TOO_LARGE',
-        });
-      }
-      if (byteBudget && byteBudget.usedBytes + total > byteBudget.maxTotalBytes) {
-        throw Object.assign(
-          new Error(`Total attachments size exceeds maximum budget (${byteBudget.maxTotalBytes} bytes)`),
-          { code: 'IMAGES_TOO_LARGE', status: 413 },
-        );
-      }
-      chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
-    }
-    if (total === 0) {
-      throw Object.assign(new Error('Image file is empty'), { code: 'INVALID_IMAGE_BYTES' });
-    }
-    return Buffer.concat(chunks, total);
-  } finally {
-    try {
-      await handle.close();
-    } catch {}
-  }
-}
-
-function validateImageEntryList(images, { maxImages = MAX_MCP_TOOL_IMAGES } = {}) {
-  if (images === undefined) return null;
-  if (!Array.isArray(images)) {
-    throw Object.assign(new Error('`images` must be an array'), { code: 'INVALID_ARGUMENTS' });
-  }
-  if (images.length > maxImages) {
-    throw Object.assign(new Error(`Too many images (max ${maxImages})`), { code: 'IMAGE_COUNT_EXCEEDED' });
-  }
-  return images;
-}
-
-function parseImageEntry(item) {
-  if (!item || typeof item !== 'object' || Array.isArray(item)) {
-    throw Object.assign(new Error('Each image entry must be an object with `path` or `url`'), {
-      code: 'INVALID_ARGUMENTS',
-    });
-  }
-  const hasPath = typeof item.path === 'string' && item.path.trim().length > 0;
-  const hasUrl = typeof item.url === 'string' && item.url.trim().length > 0;
-  if (hasPath === hasUrl) {
-    throw Object.assign(new Error('Each image entry must specify exactly one of `path` or `url`'), {
-      code: 'INVALID_ARGUMENTS',
-    });
-  }
-  return hasUrl ? { kind: 'url', value: item.url.trim() } : { kind: 'path', value: item.path.trim() };
-}
-
-function createAttachmentByteBudget(maxTotalBytes = MAX_TOTAL_IMAGE_BYTES) {
-  return { usedBytes: 0, maxTotalBytes };
-}
-
-function consumeAttachmentBytes(budget, bytes, label = 'attachments') {
-  if (!budget) return;
-  budget.usedBytes += bytes;
-  if (budget.usedBytes > budget.maxTotalBytes) {
-    throw Object.assign(
-      new Error(`Total ${label} size exceeds maximum budget (${budget.maxTotalBytes} bytes)`),
-      { code: 'IMAGES_TOO_LARGE', status: 413 },
-    );
-  }
-}
-
-function loadLocalOrInlineImageParts(images, { imageCache, byteBudget } = {}) {
-  const list = validateImageEntryList(images);
-  if (!list) return [];
-  const budget = byteBudget ?? createAttachmentByteBudget();
-  const parts = [];
-  for (const item of list) {
-    const entry = parseImageEntry(item);
-    if (entry.kind === 'url') {
-      const decoded = decodeImageDataUrl(entry.value);
-      consumeAttachmentBytes(budget, decoded.data.length);
-      const url = imageCache ? imageCache.decodeDataUrl(decoded.url).url : decoded.url;
-      parts.push({ type: 'image_url', image_url: { url, detail: 'auto' } });
-      continue;
-    }
-    const bytes = readLocalImageBounded(entry.value, budget);
-    consumeAttachmentBytes(budget, bytes.length);
-    const mimeType = detectImageMime(bytes, entry.value);
-    const url = imageCache
-      ? imageCache.encodeBytes(bytes, mimeType).url
-      : `data:${mimeType};base64,${decodeImageBytes(bytes, mimeType).data.toString('base64')}`;
-    parts.push({
-      type: 'image_url',
-      image_url: { url, detail: 'auto' },
-    });
-  }
-  return parts;
-}
-
-async function loadLocalOrInlineImagePartsAsync(images, { imageCache, byteBudget } = {}) {
-  const list = validateImageEntryList(images);
-  if (!list) return [];
-  const budget = byteBudget ?? createAttachmentByteBudget();
-  const parts = [];
-  for (const item of list) {
-    const entry = parseImageEntry(item);
-    if (entry.kind === 'url') {
-      const decoded = decodeImageDataUrl(entry.value);
-      consumeAttachmentBytes(budget, decoded.data.length);
-      const url = imageCache ? imageCache.decodeDataUrl(decoded.url).url : decoded.url;
-      parts.push({ type: 'image_url', image_url: { url, detail: 'auto' } });
-      continue;
-    }
-    const bytes = await readLocalImageBoundedAsync(entry.value, budget);
-    consumeAttachmentBytes(budget, bytes.length);
-    const mimeType = detectImageMime(bytes, entry.value);
-    const url = imageCache
-      ? imageCache.encodeBytes(bytes, mimeType).url
-      : `data:${mimeType};base64,${decodeImageBytes(bytes, mimeType).data.toString('base64')}`;
-    parts.push({
-      type: 'image_url',
-      image_url: { url, detail: 'auto' },
-    });
-  }
-  return parts;
-}
-
-function validateDocumentEntryList(documents, { maxDocuments = MAX_MCP_TOOL_IMAGES } = {}) {
-  if (documents === undefined) return null;
-  if (!Array.isArray(documents)) {
-    throw Object.assign(new Error('`documents` must be an array'), { code: 'INVALID_ARGUMENTS' });
-  }
-  if (documents.length > maxDocuments) {
-    throw Object.assign(new Error(`Too many documents (max ${maxDocuments})`), { code: 'IMAGE_COUNT_EXCEEDED' });
-  }
-  return documents;
-}
-
-function parseDocumentEntry(item) {
-  if (!item || typeof item !== 'object' || Array.isArray(item)) {
-    throw Object.assign(new Error('Each document entry must be an object with `path` or `url`'), {
-      code: 'INVALID_ARGUMENTS',
-    });
-  }
-  const hasPath = typeof item.path === 'string' && item.path.trim().length > 0;
-  const hasUrl = typeof item.url === 'string' && item.url.trim().length > 0;
-  if (hasPath === hasUrl) {
-    throw Object.assign(new Error('Each document entry must specify exactly one of `path` or `url`'), {
-      code: 'INVALID_ARGUMENTS',
-    });
-  }
-  return hasUrl ? { kind: 'url', value: item.url.trim() } : { kind: 'path', value: item.path.trim() };
-}
-
-function loadLocalOrInlineDocumentParts(documents, { imageCache, byteBudget } = {}) {
-  const list = validateDocumentEntryList(documents);
-  if (!list) return [];
-  const budget = byteBudget ?? createAttachmentByteBudget();
-  const parts = [];
-  for (const item of list) {
-    const entry = parseDocumentEntry(item);
-    if (entry.kind === 'url') {
-      const decoded = decodeDocumentDataUrl(entry.value, imageCache);
-      consumeAttachmentBytes(budget, decoded.data.length);
-      parts.push({ type: 'file', file: { file_data: decoded.url } });
-      continue;
-    }
-    const bytes = readLocalImageBounded(entry.value, budget);
-    consumeAttachmentBytes(budget, bytes.length);
-    const url = imageCache
-      ? imageCache.encodeDocumentBytes(bytes, 'application/pdf').url
-      : (decodeMediaBytes(bytes, 'application/pdf'), `data:application/pdf;base64,${bytes.toString('base64')}`);
-    parts.push({ type: 'file', file: { file_data: url } });
-  }
-  return parts;
-}
-
-async function loadLocalOrInlineDocumentPartsAsync(documents, { imageCache, byteBudget } = {}) {
-  const list = validateDocumentEntryList(documents);
-  if (!list) return [];
-  const budget = byteBudget ?? createAttachmentByteBudget();
-  const parts = [];
-  for (const item of list) {
-    const entry = parseDocumentEntry(item);
-    if (entry.kind === 'url') {
-      const decoded = decodeDocumentDataUrl(entry.value, imageCache);
-      consumeAttachmentBytes(budget, decoded.data.length);
-      parts.push({ type: 'file', file: { file_data: decoded.url } });
-      continue;
-    }
-    const bytes = await readLocalImageBoundedAsync(entry.value, budget);
-    consumeAttachmentBytes(budget, bytes.length);
-    const url = imageCache
-      ? imageCache.encodeDocumentBytes(bytes, 'application/pdf').url
-      : (decodeMediaBytes(bytes, 'application/pdf'), `data:application/pdf;base64,${bytes.toString('base64')}`);
-    parts.push({ type: 'file', file: { file_data: url } });
-  }
-  return parts;
-}
-
-async function loadReferenceImagesAsync(rawImages, maxImages) {
-  if (rawImages === undefined) return undefined;
-  const list = validateImageEntryList(rawImages, { maxImages });
-  const budget = createAttachmentByteBudget();
-  const loaded = [];
-  for (const item of list) {
-    const entry = parseImageEntry(item);
-    if (entry.kind === 'url') {
-      loaded.push(entry.value);
-    } else {
-      const bytes = await readLocalImageBoundedAsync(entry.value, budget);
-      consumeAttachmentBytes(budget, bytes.length);
-      const mimeType = detectImageMime(bytes, entry.value);
-      loaded.push({ data: bytes, mimeType });
-    }
-  }
-  return loaded;
-}
-
 function formatFriendlyMcpError(err, loginCommand = 'npx mcp-gemini-app login') {
   const code = err?.code || '';
   if (code === 'MCP_AUTH_REQUIRED') {
@@ -665,100 +369,6 @@ function formatFriendlyMcpError(err, loginCommand = 'npx mcp-gemini-app login') 
 
 const MAX_INLINE_MCP_IMAGE_BYTES = 512 * 1024;
 
-export function preflightGeneratedImageOutputPath(requestedPath, baseDir = process.cwd()) {
-  if (!requestedPath) return null;
-  if (typeof requestedPath !== 'string' || requestedPath.includes('\0')) {
-    throw Object.assign(new Error('Invalid `output_path`: contains NUL byte'), { code: 'INVALID_OUTPUT_PATH' });
-  }
-  const targetPath = path.resolve(baseDir, requestedPath);
-  const existing = fs.lstatSync(targetPath, { throwIfNoEntry: false });
-  if (existing) {
-    throw Object.assign(
-      new Error(`Refusing to overwrite existing file at ${targetPath}; choose a new output_path.`),
-      { code: 'OUTPUT_FILE_EXISTS' },
-    );
-  }
-  return targetPath;
-}
-
-export async function saveGeneratedMediaFile(
-  bytes,
-  mimeType,
-  requestedPath,
-  defaultDir,
-  {
-    filenamePrefix = 'gemini-media',
-    createDefaultDirMode = 0o700,
-    baseDir = process.cwd(),
-    mediaLabel = 'media',
-    saveErrorCode = 'MEDIA_SAVE_FAILED',
-  } = {},
-) {
-  const ext = NATIVE_ATTACHMENT_EXTENSIONS[mimeType] || 'bin';
-  const noFollow = fs.constants.O_NOFOLLOW || 0;
-  const nonBlock = fs.constants.O_NONBLOCK || 0;
-  // Create-only semantics (O_EXCL) prevent truncating or overwriting existing files,
-  // hard-linked files, symlinks, or blocking on special files like FIFOs.
-  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow | nonBlock;
-  let targetPath;
-  if (requestedPath) {
-    if (requestedPath.includes('\0')) {
-      throw Object.assign(new Error('Invalid `output_path`: contains NUL byte'), { code: 'INVALID_OUTPUT_PATH' });
-    }
-    targetPath = path.resolve(baseDir, requestedPath);
-    await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
-  } else {
-    await fs.promises.mkdir(defaultDir, { recursive: true, mode: createDefaultDirMode });
-    const stamp = Date.now();
-    const rand = crypto.randomBytes(4).toString('hex');
-    targetPath = path.join(defaultDir, `${filenamePrefix}-${stamp}-${rand}.${ext}`);
-  }
-  let handle;
-  try {
-    handle = await fs.promises.open(targetPath, flags, 0o600);
-    const stat = await handle.stat();
-    if (!stat.isFile()) {
-      throw Object.assign(new Error(`Output path is not a regular file: ${targetPath}`), {
-        code: 'INVALID_OUTPUT_PATH',
-      });
-    }
-    await handle.writeFile(bytes);
-    return targetPath;
-  } catch (err) {
-    if (err?.code === 'INVALID_OUTPUT_PATH') throw err;
-    if (err?.code === 'EEXIST') {
-      throw Object.assign(
-        new Error(`Refusing to overwrite existing file at ${targetPath}; choose a new output_path.`),
-        { code: 'OUTPUT_FILE_EXISTS', cause: err },
-      );
-    }
-    throw Object.assign(new Error(`Failed to save generated ${mediaLabel} to ${targetPath}: ${err?.message || err}`), {
-      code: saveErrorCode,
-      cause: err,
-    });
-  } finally {
-    try {
-      await handle?.close();
-    } catch {}
-  }
-}
-
-export async function saveGeneratedImageFile(
-  bytes,
-  mimeType,
-  requestedPath,
-  defaultDir,
-  { filenamePrefix = 'gemini-img', createDefaultDirMode = 0o700, baseDir = process.cwd() } = {},
-) {
-  return await saveGeneratedMediaFile(bytes, mimeType, requestedPath, defaultDir, {
-    filenamePrefix,
-    createDefaultDirMode,
-    baseDir,
-    mediaLabel: 'image',
-    saveErrorCode: 'IMAGE_SAVE_FAILED',
-  });
-}
-
 export function createMcpToolHandlers({
   authManager,
   clientLabel = 'mcp-gemini-app',
@@ -774,6 +384,8 @@ export function createMcpToolHandlers({
   defaultMusicOutputDir = path.join(os.tmpdir(), 'gemini-app-music'),
   defaultVideoOutputDir = path.join(os.tmpdir(), 'gemini-app-videos'),
   deleteConversation,
+  listAllConversations = defaultListAllNativeConversations,
+  clearAllConversations = defaultClearAllNativeConversations,
   fetchGoogleUsageInfo,
   fetchGoogleSubscription,
   fetchGoogleHistory,
@@ -789,6 +401,13 @@ export function createMcpToolHandlers({
   enableYoutube = false,
   featureSettings,
   gatewayFetch,
+  antigravityRoutingManager,
+  directBridgeConfigPath,
+  probeDirectBridge = defaultProbeDirectBridge,
+  readDirectBridgeConfig = defaultReadDirectBridgeConfig,
+  directBridgeSupervisor = null,
+  directBridgeHooks = null,
+  env = process.env,
 } = {}) {
   const youtubeEnabled = enableYoutube === true;
   const usageFetch = fetchGoogleUsageInfo || defaultFetchGoogleUsageInfo;
@@ -804,7 +423,48 @@ export function createMcpToolHandlers({
   let memorySnapshot = null; // { accountEpoch, enabled: boolean|null, checkedAt: string }
   let memoryBusy = false;
   let memoryAttempt = null; // { accountEpoch, at } — throttles repeat Google reads
+  let conversationsSnapshot = null; // { accountEpoch, checked, count, truncated, checkedAt, lastClear }
+  let conversationsBusy = false;
+  let activeDirectTurns = 0;
+  if (directBridgeHooks && typeof directBridgeHooks === 'object') {
+    directBridgeHooks.isBusy = () => conversationsBusy;
+    directBridgeHooks.onTurnStart = () => {
+      activeDirectTurns += 1;
+    };
+    directBridgeHooks.onTurnEnd = () => {
+      activeDirectTurns = Math.max(0, activeDirectTurns - 1);
+    };
+  }
+  const autoDeleteConversations = parseOptOutBooleanEnv(env?.GEMINI_AUTO_DELETE_CONVERSATIONS);
+  const effectiveDeleteConversation =
+    deleteConversation ??
+    (openTurn === defaultOpenDirectTurn ? defaultDeleteNativeConversation : async () => ({ ok: true }));
+  const conversationAutoCleanup = createConversationAutoCleanup({
+    enabled: autoDeleteConversations,
+    deleteConversation: effectiveDeleteConversation,
+  });
+  const autoCleanupAccountId = (cred) =>
+    Number.isSafeInteger(cred?.accountEpoch) ? `epoch:${cred.accountEpoch}` : 'default';
+  const getAutoCleanupAccessToken = async (accountId) => {
+    try {
+      const match = /^epoch:(\d+)$/.exec(String(accountId || ''));
+      const expectedAccountEpoch = match ? Number(match[1]) : undefined;
+      const c = await authManager.getValidCredential(
+        expectedAccountEpoch !== undefined ? { expectedAccountEpoch } : {},
+      );
+      return typeof c?.access === 'string' && c.access ? c.access : null;
+    } catch {
+      return null;
+    }
+  };
+  const triggerAutoCleanupSweep = () => {
+    if (!autoDeleteConversations) return;
+    try {
+      void conversationAutoCleanup.triggerSweep({ getAccessToken: getAutoCleanupAccessToken }).catch(() => {});
+    } catch {}
+  };
   const gatewayClient = createGatewayClient({ fetchImpl: gatewayFetch || fetch });
+  const routingManager = antigravityRoutingManager ?? createAntigravityRoutingManager({ env });
   const serverInstanceId = crypto.randomBytes(8).toString('hex');
   let accountStateSeq = 0;
   let lastGatewayProbe = null;
@@ -988,6 +648,8 @@ export function createMcpToolHandlers({
         }
       }
       throw err;
+    } finally {
+      triggerAutoCleanupSweep();
     }
   }
 
@@ -1042,6 +704,21 @@ export function createMcpToolHandlers({
   }
 
   async function callDirectNative(payload, { signal, onTextDelta, timeoutMs: reqTimeoutMs, imageCache, modelExplicit = true } = {}) {
+    if (conversationsBusy) {
+      throw Object.assign(
+        new Error('Cannot start a direct Gemini generation while Clear ALL conversations is running; retry once cleanup completes.'),
+        { code: 'CONVERSATIONS_BUSY', status: 409 },
+      );
+    }
+    activeDirectTurns += 1;
+    try {
+      return await callDirectNativeInner(payload, { signal, onTextDelta, timeoutMs: reqTimeoutMs, imageCache, modelExplicit });
+    } finally {
+      activeDirectTurns = Math.max(0, activeDirectTurns - 1);
+    }
+  }
+
+  async function callDirectNativeInner(payload, { signal, onTextDelta, timeoutMs: reqTimeoutMs, imageCache, modelExplicit = true } = {}) {
     const cred = await authManager.getValidCredential({ signal });
     const confirmedTier = cred.subscriptionRpc === 'GetUserStatus' ? cred.subscriptionTier : 'unknown';
     const configuredDefault =
@@ -1064,6 +741,13 @@ export function createMcpToolHandlers({
       effectiveModel,
       { nativeTool: Boolean(payload.native_search || payload.native_youtube) },
     );
+    const isTemporaryTurn = Boolean(
+      effectivePayload.native_search ||
+      effectivePayload.native_youtube ||
+      effectiveModel === 'gemini-auto' ||
+      temporaryChatForMode(MODEL_MODES[effectiveModel]),
+    );
+    triggerAutoCleanupSweep();
     const effectiveTimeout = reqTimeoutMs ?? timeoutMs;
     const deadlineAt = effectiveTimeout > 0 ? Date.now() + effectiveTimeout : null;
     const remainingTimeoutMs = () => {
@@ -1145,21 +829,39 @@ export function createMcpToolHandlers({
           timeoutMs: attemptTimeout,
         },
       );
-      const turnResult = await provider.runTurn(clientLabel, effectivePayload, onDelta, {
-        incrementalOutput: wantStream,
-        ...(wantStream
-          ? {
-              getOutputCommitState: () => ({
-                publishedBytes: committed ? publishedBytes : 0,
-                toolCallCount: 0,
-              }),
-            }
-          : {}),
-        ...(recoveryCode ? { recoveryCode, recoveryReason } : {}),
-        ...(imageCache?.size ? { imageCache } : {}),
-        signal,
-        timeoutMs: attemptTimeout,
-      });
+      let turnResult;
+      try {
+        turnResult = await provider.runTurn(clientLabel, effectivePayload, onDelta, {
+          incrementalOutput: wantStream,
+          captureContinuation: !isTemporaryTurn,
+          ...(wantStream
+            ? {
+                getOutputCommitState: () => ({
+                  publishedBytes: committed ? publishedBytes : 0,
+                  toolCallCount: 0,
+                }),
+              }
+            : {}),
+          ...(recoveryCode ? { recoveryCode, recoveryReason } : {}),
+          ...(imageCache?.size ? { imageCache } : {}),
+          signal,
+          timeoutMs: attemptTimeout,
+        });
+      } catch (err) {
+        if (!isTemporaryTurn) {
+          const errConvId = err?.conversationId ?? err?.partialResult?.conversationId ?? null;
+          if (errConvId) {
+            conversationAutoCleanup.enqueue(autoCleanupAccountId(cred), errConvId);
+          }
+        }
+        throw err;
+      }
+      if (!isTemporaryTurn) {
+        const resultConvId = turnResult?.conversationId ?? turnResult?.continuationHandle?.conversationId ?? null;
+        if (resultConvId) {
+          conversationAutoCleanup.enqueue(autoCleanupAccountId(cred), resultConvId);
+        }
+      }
       const content = typeof turnResult?.content === 'string' ? turnResult.content : '';
       const toolCalls = Array.isArray(turnResult?.calls) ? turnResult.calls : [];
       const incomplete = Boolean(turnResult?.incomplete);
@@ -1231,6 +933,8 @@ export function createMcpToolHandlers({
         return await invokeWithRecovery(refreshed.access);
       }
       throw err;
+    } finally {
+      triggerAutoCleanupSweep();
     }
   }
 
@@ -1503,6 +1207,9 @@ export function createMcpToolHandlers({
         : null,
       connected: Boolean(matchedGatewayProbe?.ok),
       models: matchedGatewayProbe?.ok && Array.isArray(matchedGatewayProbe.models) ? matchedGatewayProbe.models : [],
+      routableModels: matchedGatewayProbe?.ok && Array.isArray(matchedGatewayProbe.routableModels)
+        ? matchedGatewayProbe.routableModels
+        : null,
       mcpAvailable: matchedGatewayProbe?.ok ? Boolean(matchedGatewayProbe.mcpAvailable) : null,
       mcpNote: matchedGatewayProbe?.ok ? (matchedGatewayProbe.mcpNote || null) : null,
       quotaParsed: matchedGatewayProbe?.ok ? (matchedGatewayProbe.quotaParsed || null) : null,
@@ -2043,6 +1750,7 @@ export function createMcpToolHandlers({
         pollTurn: pollVideoTurn,
         downloadVideo: downloadGeneratedVideo,
         downloadThumbnail: downloadGeneratedImage,
+        deleteConversation: effectiveDeleteConversation,
       });
 
     let result;
@@ -2887,6 +2595,313 @@ export function createMcpToolHandlers({
     );
   }
 
+  function conversationsStatusSnapshot() {
+    const settingsState = settingsStore.readState();
+    if (settingsState.corrupt || settingsState.connectionMode === CONNECTION_MODE_GATEWAY) {
+      return { checked: false, count: null, truncated: false, checkedAt: null, lastClear: null };
+    }
+    const st = typeof authManager.status === 'function' ? authManager.status({ includeLoginUrl: false }) : { signedIn: false };
+    if (!st.signedIn) return { checked: false, count: null, truncated: false, checkedAt: null, lastClear: null };
+    const epoch = Number.isSafeInteger(st.accountEpoch) ? st.accountEpoch : 0;
+    if (!conversationsSnapshot || conversationsSnapshot.accountEpoch !== epoch) {
+      return { checked: false, count: null, truncated: false, checkedAt: null, lastClear: null };
+    }
+    return {
+      checked: conversationsSnapshot.checked === true,
+      count: typeof conversationsSnapshot.count === 'number' ? conversationsSnapshot.count : null,
+      truncated: Boolean(conversationsSnapshot.truncated),
+      checkedAt: conversationsSnapshot.checkedAt || null,
+      lastClear: conversationsSnapshot.lastClear || null,
+    };
+  }
+
+  function gatewayConversationsResult(settingsState = settingsStore.readState()) {
+    const msg = 'Gemini conversations for Gateway pool accounts are managed in the Gateway Admin Panel → Accounts. While Gateway connection mode is active this panel does not query or clear any Google account.';
+    return {
+      isError: true,
+      content: [{ type: 'text', text: `[GATEWAY_MODE_ACTIVE] ${msg}` }],
+      structuredContent: buildAccountStructuredState({ settingsState, includeLoginUrl: false, errorMessage: msg }),
+    };
+  }
+
+  function conversationsBusyResult(settingsState, message) {
+    const msg = message || 'Another Gemini conversations operation is still running. Wait for it to finish, then try again.';
+    return {
+      isError: true,
+      content: [{ type: 'text', text: `[CONVERSATIONS_BUSY] ${msg}` }],
+      structuredContent: buildAccountStructuredState({ settingsState, includeLoginUrl: false, errorMessage: msg }),
+    };
+  }
+
+  function conversationsAccountChangedResult(message, settingsState) {
+    const msg = message || 'Active Google account or connection route changed. Review the signed-in account and try again.';
+    return {
+      isError: true,
+      content: [{ type: 'text', text: `[OAUTH_ACCOUNT_CHANGED] ${msg}` }],
+      structuredContent: buildAccountStructuredState({ settingsState, includeLoginUrl: false, errorMessage: msg }),
+    };
+  }
+
+  async function handleCountConversations({ signal } = {}) {
+    const settingsState = settingsStore.readState();
+    if (!settingsState.corrupt && settingsState.connectionMode === CONNECTION_MODE_GATEWAY) {
+      return gatewayConversationsResult(settingsState);
+    }
+    assertDirectAccountActionAllowed('count_conversations');
+    const { st, epoch, epochKnown } = historyAccountEpoch();
+    if (!st.signedIn) {
+      const msg = 'Not signed in to Google Gemini, so Gemini conversations cannot be counted.';
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `[MCP_AUTH_REQUIRED] ${msg}` }],
+        structuredContent: buildAccountStructuredState({ settingsState, includeLoginUrl: false, errorMessage: msg }),
+      };
+    }
+    if (conversationsBusy) return conversationsBusyResult(settingsState);
+    if (activeDirectTurns > 0) {
+      return conversationsBusyResult(
+        settingsState,
+        'Cannot count conversations while a direct Gemini generation is active; wait for it to finish and retry.',
+      );
+    }
+    conversationsBusy = true;
+    try {
+      const cred = await authManager.getValidCredential({ signal, ...(epochKnown ? { expectedAccountEpoch: epoch } : {}) });
+      if (signal?.aborted) {
+        throw Object.assign(new Error('Gemini conversations count was cancelled.'), { code: 'CLEANUP_ABORTED', status: 499 });
+      }
+      const credEpochMismatch = Number.isSafeInteger(cred?.accountEpoch) && epochKnown && cred.accountEpoch !== epoch;
+      const before = historyAccountEpoch();
+      if (!historyDirectRouteActive() || credEpochMismatch || !before.st.signedIn || (epochKnown && (!before.epochKnown || before.epoch !== epoch))) {
+        conversationsSnapshot = null;
+        return conversationsAccountChangedResult(null, settingsStore.readState());
+      }
+      const res = await listAllConversations(cred.access, { signal, timeoutMs: HISTORY_RPC_TIMEOUT_MS });
+      if (signal?.aborted) {
+        throw Object.assign(new Error('Gemini conversations count was cancelled.'), { code: 'CLEANUP_ABORTED', status: 499 });
+      }
+      const after = historyAccountEpoch();
+      if (!historyDirectRouteActive() || credEpochMismatch || !after.st.signedIn || (epochKnown && (!after.epochKnown || after.epoch !== epoch))) {
+        conversationsSnapshot = null;
+        return conversationsAccountChangedResult(
+          'Active Google account or connection route changed while counting Gemini conversations. Check the current account again.',
+          settingsStore.readState(),
+        );
+      }
+      if (!res?.ok) {
+        const code = typeof res?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(res.code) ? res.code : 'CLEANUP_LIST_FAILED';
+        throw Object.assign(new Error(`Gemini conversations could not be listed (${code}).`), { code, status: 502 });
+      }
+      const count = Array.isArray(res.conversations) ? res.conversations.length : 0;
+      const truncated = Boolean(res.truncated);
+      const checkedAt = new Date(now()).toISOString();
+      conversationsSnapshot = {
+        accountEpoch: epoch,
+        checked: true,
+        count,
+        truncated,
+        checkedAt,
+        lastClear: null,
+      };
+      const notice = `Saved Gemini conversations on this Google account: ${count}${truncated ? ' (listing truncated at limit)' : ''}.`;
+      return {
+        content: [{ type: 'text', text: notice }],
+        structuredContent: buildAccountStructuredState({
+          settingsState: settingsStore.readState(),
+          includeLoginUrl: false,
+          notice,
+          noticeKind: 'info',
+        }),
+      };
+    } finally {
+      conversationsBusy = false;
+    }
+  }
+
+  async function handleClearAllConversations(args = {}, { signal } = {}) {
+    const settingsState = settingsStore.readState();
+    if (!settingsState.corrupt && settingsState.connectionMode === CONNECTION_MODE_GATEWAY) {
+      return gatewayConversationsResult(settingsState);
+    }
+    assertDirectAccountActionAllowed('clear_all_conversations');
+    if (args?.confirmed !== true) {
+      throw Object.assign(new Error('Explicit user confirmation (`confirmed: true`) is required to clear all Gemini conversations.'), {
+        code: 'INVALID_CONVERSATIONS_CONFIRMATION',
+      });
+    }
+    const expectedAccountEpoch = args?.expected_account_epoch;
+    if (!Number.isSafeInteger(expectedAccountEpoch) || expectedAccountEpoch < 0) {
+      throw Object.assign(new Error('Expected account snapshot (`expected_account_epoch`) is required to clear all Gemini conversations.'), {
+        code: 'INVALID_CONVERSATIONS_CONFIRMATION',
+      });
+    }
+    const expectedServerInstanceId = args?.expected_server_instance_id;
+    if (typeof expectedServerInstanceId !== 'string' || !expectedServerInstanceId) {
+      throw Object.assign(new Error('Expected MCP server snapshot (`expected_server_instance_id`) is required to clear all Gemini conversations.'), {
+        code: 'INVALID_CONVERSATIONS_CONFIRMATION',
+      });
+    }
+    if (expectedServerInstanceId !== serverInstanceId) {
+      const msg = 'MCP server reconnected since this panel loaded. Review the active account and try again.';
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `[OAUTH_ACCOUNT_CHANGED] ${msg}` }],
+        structuredContent: buildAccountStructuredState({ settingsState, includeLoginUrl: false, errorMessage: msg }),
+      };
+    }
+    const { st, epoch, epochKnown } = historyAccountEpoch();
+    if (!st.signedIn) {
+      const msg = 'Not signed in to Google Gemini, so conversations cannot be cleared.';
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `[MCP_AUTH_REQUIRED] ${msg}` }],
+        structuredContent: buildAccountStructuredState({ settingsState, includeLoginUrl: false, errorMessage: msg }),
+      };
+    }
+    if (!epochKnown) {
+      throw Object.assign(new Error('Active Google account snapshot is unavailable; refresh the panel and try again.'), {
+        code: 'INVALID_CONVERSATIONS_CONFIRMATION',
+      });
+    }
+    if (epoch !== expectedAccountEpoch) {
+      conversationsSnapshot = null;
+      return conversationsAccountChangedResult(
+        'Active Google account changed before conversations could be cleared. Review the current account and try again.',
+        settingsState,
+      );
+    }
+    if (conversationsBusy) return conversationsBusyResult(settingsState);
+    if (activeDirectTurns > 0) {
+      return conversationsBusyResult(
+        settingsState,
+        'Cannot clear all conversations while a direct Gemini generation is active; wait for it to finish and retry.',
+      );
+    }
+    conversationsBusy = true;
+    try {
+      const cred = await authManager.getValidCredential({ signal, expectedAccountEpoch: epoch });
+      if (signal?.aborted) {
+        throw Object.assign(new Error('Clearing Gemini conversations was cancelled.'), { code: 'CLEANUP_ABORTED', status: 499 });
+      }
+      const credEpochMismatch = Number.isSafeInteger(cred?.accountEpoch) && cred.accountEpoch !== epoch;
+      const before = historyAccountEpoch();
+      if (!historyDirectRouteActive() || credEpochMismatch || !before.st.signedIn || !before.epochKnown || before.epoch !== epoch) {
+        conversationsSnapshot = null;
+        return conversationsAccountChangedResult(
+          'Active Google account changed before conversations could be cleared.',
+          settingsStore.readState(),
+        );
+      }
+      conversationsSnapshot = null;
+      const res = await clearAllConversations({
+        getAccessToken: async () => {
+          const latest = historyAccountEpoch();
+          if (!historyDirectRouteActive() || !latest.st.signedIn || !latest.epochKnown || latest.epoch !== epoch) {
+            return null;
+          }
+          const latestCred = await authManager.getValidCredential({ signal, expectedAccountEpoch: epoch });
+          const mismatch = Number.isSafeInteger(latestCred?.accountEpoch) && latestCred.accountEpoch !== epoch;
+          return !mismatch && typeof latestCred?.access === 'string' && latestCred.access ? latestCred.access : null;
+        },
+        signal,
+        timeoutMs: HISTORY_RPC_TIMEOUT_MS,
+      });
+      if (signal?.aborted) {
+        throw Object.assign(new Error('Clearing Gemini conversations was cancelled.'), { code: 'CLEANUP_ABORTED', status: 499 });
+      }
+      const after = historyAccountEpoch();
+      if (!historyDirectRouteActive() || !after.st.signedIn || !after.epochKnown || after.epoch !== epoch) {
+        conversationsSnapshot = null;
+        return conversationsAccountChangedResult(
+          'Active Google account or connection route changed while clearing Gemini conversations. Verify the current account.',
+          settingsStore.readState(),
+        );
+      }
+      const discovered = res?.discovered ?? 0;
+      const attempted = res?.attempted ?? 0;
+      const deleted = res?.deleted ?? 0;
+      const skippedActive = res?.skippedActive ?? 0;
+      const failed = res?.failed ?? 0;
+      const remaining = res?.remaining ?? 0;
+      const verified = Boolean(res?.verified);
+      const truncated = Boolean(res?.truncated);
+      const ok = res?.ok === true;
+      const code = typeof res?.code === 'string' && res.code ? res.code : null;
+      const checkedAt = new Date(now()).toISOString();
+      conversationsSnapshot = {
+        accountEpoch: epoch,
+        checked: verified,
+        count: verified ? remaining : null,
+        truncated,
+        checkedAt,
+        lastClear: {
+          ok,
+          discovered,
+          attempted,
+          deleted,
+          skippedActive,
+          failed,
+          remaining,
+          verified,
+          truncated,
+          code,
+          at: checkedAt,
+        },
+      };
+      if (ok) {
+        conversationAutoCleanup.removeAccount(autoCleanupAccountId({ accountEpoch: epoch }));
+        const notice = `Cleared Gemini conversations: deleted ${deleted}, failed ${failed}, remaining ${remaining}, verified ${verified}.`;
+        return {
+          content: [{ type: 'text', text: notice }],
+          structuredContent: buildAccountStructuredState({
+            settingsState: settingsStore.readState(),
+            includeLoginUrl: false,
+            notice,
+            noticeKind: 'ok',
+          }),
+        };
+      }
+      const errCode = code && /^[A-Z0-9_]{1,64}$/.test(code) ? code : 'CLEANUP_FAILED';
+      const msg = `Failed to clear all Gemini conversations (${errCode}): deleted ${deleted}, failed ${failed}, remaining ${remaining}, verified ${verified}.`;
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `[${errCode}] ${msg}` }],
+        structuredContent: buildAccountStructuredState({
+          settingsState: settingsStore.readState(),
+          includeLoginUrl: false,
+          errorMessage: msg,
+        }),
+      };
+    } finally {
+      conversationsBusy = false;
+    }
+  }
+
+  const {
+    antigravityRoutingSnapshot,
+    handleRefreshAntigravityRouting,
+    handleEnableAntigravityRouting,
+    handleDisableAntigravityRouting,
+  } = createAntigravityUiActions({
+    routingManager,
+    settingsStore,
+    serverInstanceId,
+    gatewayConfigFingerprint,
+    resolveRequestRoute,
+    probeActiveGateway,
+    assertRouteUnchanged,
+    buildAccountStructuredState,
+    formatFriendlyMcpError,
+    loginCommand,
+    validateAntigravityGatewayUrl,
+    authManager,
+    env,
+    directBridgeConfigPath: directBridgeConfigPath ?? resolveDirectBridgeConfigPath({ env }),
+    probeDirectBridge,
+    readDirectBridgeConfig,
+    directBridgeSupervisor,
+  });
+
   async function runAccountUiAction(args = {}, { signal } = {}) {
     const action = typeof args?.action === 'string' && args.action.trim() ? args.action.trim() : '';
     if (![
@@ -2908,17 +2923,50 @@ export function createMcpToolHandlers({
       'check_privacy',
       'set_history',
       'set_memory',
+      'count_conversations',
+      'clear_all_conversations',
+      'enable_antigravity_routing',
+      'disable_antigravity_routing',
+      'refresh_antigravity_routing',
     ].includes(action)) {
       throw Object.assign(new Error(`Invalid gemini_account_ui_action: ${action}`), { code: 'INVALID_ARGUMENTS' });
     }
+    if (action === 'refresh_antigravity_routing') return await handleRefreshAntigravityRouting(args, { signal });
+    if (action === 'enable_antigravity_routing') return await handleEnableAntigravityRouting(args, { signal });
+    if (action === 'disable_antigravity_routing') return await handleDisableAntigravityRouting(args, { signal });
     if (action === 'check_history') return await handleHistoryCheck({ signal });
     if (action === 'check_privacy') return await handlePrivacyCheck({ signal });
     if (action === 'set_history') return await handleSetHistory(args, { signal });
     if (action === 'set_memory') return await handleSetMemory(args, { signal });
+    if (action === 'count_conversations') return await handleCountConversations({ signal });
+    if (action === 'clear_all_conversations') return await handleClearAllConversations(args, { signal });
+    function checkAntigravityModeSwitchLock(currentState) {
+      const agy = antigravityRoutingSnapshot(currentState);
+      if (agy?.supported === true && agy.modeSwitchLocked === true) {
+        const msg = '[ANTIGRAVITY_ROUTING_ACTIVE] Antigravity Global Model Routing is currently active. Click Disable & Restore before switching connection mode.';
+        const structuredContent = buildAccountStructuredState({
+          errorMessage: msg,
+          includeLoginUrl: true,
+        });
+        structuredContent.antigravityRouting = agy;
+        return {
+          isError: true,
+          content: [{ type: 'text', text: msg }],
+          structuredContent,
+        };
+      }
+      return null;
+    }
     if (action === 'set_connection_mode') {
+      const currentState = settingsStore.readState();
+      const rawMode = typeof args?.connection_mode === 'string' ? args.connection_mode.trim() : args?.connection_mode;
+      const targetMode = normalizeConnectionMode(rawMode);
+      if (targetMode !== currentState.connectionMode) {
+        const locked = checkAntigravityModeSwitchLock(currentState);
+        if (locked) return locked;
+      }
       const beforeSig = enabledToolsSignature();
-      const mode = typeof args?.connection_mode === 'string' ? args.connection_mode.trim() : '';
-      const next = settingsStore.setConnectionMode(mode);
+      const next = settingsStore.setConnectionMode(targetMode);
       if (enabledToolsSignature() !== beforeSig) emitToolsChanged();
       let gatewayProbe;
       let gatewayError = null;
@@ -2945,6 +2993,11 @@ export function createMcpToolHandlers({
       };
     }
     if (action === 'save_gateway_config') {
+      const currentState = settingsStore.readState();
+      if (currentState.connectionMode !== CONNECTION_MODE_GATEWAY) {
+        const locked = checkAntigravityModeSwitchLock(currentState);
+        if (locked) return locked;
+      }
       const beforeSig = enabledToolsSignature();
       const rawUrl = typeof args?.gateway_url === 'string' ? args.gateway_url : '';
       const rawKey = typeof args?.gateway_api_key === 'string' ? args.gateway_api_key : '';
@@ -3285,6 +3338,8 @@ export function createMcpToolHandlers({
         notice: 'Signed out of Google Gemini.',
         noticeKind: 'info',
       });
+      conversationsSnapshot = null;
+      conversationAutoCleanup.removeAccount(autoCleanupAccountId(st));
       return {
         content: [{ type: 'text', text: 'Signed out of Google Gemini.' }],
         structuredContent,
@@ -3309,8 +3364,8 @@ export function createMcpToolHandlers({
   }
 
   // App-only boundary: every `gemini_account_ui_action` result carries the in-memory
-  // Gemini History snapshot for the panel UI. Ordinary model-callable tools
-  // (`gemini_account`, `gemini_quota`, generation tools) never include it.
+  // Gemini History snapshot and Antigravity config.json routing state for the panel UI.
+  // Ordinary model-callable tools (`gemini_account`, `gemini_quota`, generation tools) never include them.
   async function handleGeminiAccountUiAction(args = {}, { signal } = {}) {
     const action = typeof args?.action === 'string' ? args.action.trim() : '';
     if (action === 'check_updates') {
@@ -3330,6 +3385,8 @@ export function createMcpToolHandlers({
       const next = { ...result.structuredContent };
       if (!Object.hasOwn(next, 'history')) next.history = historyStatusSnapshot();
       if (!Object.hasOwn(next, 'memory')) next.memory = memoryStatusSnapshot();
+      if (!Object.hasOwn(next, 'conversations')) next.conversations = conversationsStatusSnapshot();
+      if (!Object.hasOwn(next, 'antigravityRouting')) next.antigravityRouting = antigravityRoutingSnapshot();
       result.structuredContent = next;
     }
     return result;
@@ -3338,7 +3395,20 @@ export function createMcpToolHandlers({
   function featureDisabledResult(toolName) {
     const def = FEATURE_BY_TOOL[toolName];
     if (!def) return null;
-    if (settingsStore.isToolEnabled(toolName)) return null;
+    const state = settingsStore.readState();
+    if (state.corrupt) {
+      const code = state.corruptKind === 'unsupported_version' ? 'SETTINGS_UNSUPPORTED_VERSION' : 'SETTINGS_CORRUPT';
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: `[${code}] ${state.errorMessage || 'Settings file is unreadable or corrupt; reset settings in the Gemini App panel before running tools.'}`,
+          },
+        ],
+      };
+    }
+    if (settingsStore.isToolEnabled(toolName, state)) return null;
     if (toolName === 'gemini_youtube') {
       return {
         isError: true,
@@ -3346,6 +3416,17 @@ export function createMcpToolHandlers({
           {
             type: 'text',
             text: '[FEATURE_DISABLED] (NATIVE_YOUTUBE_DISABLED) YouTube Summary is disabled in Gemini App settings. Enable it in the Gemini App panel under Tool Routing (or set GEMINI_MCP_NATIVE_YOUTUBE=1 / --enable-youtube).',
+          },
+        ],
+      };
+    }
+    if (toolName === 'ask_gemini') {
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: `[FEATURE_DISABLED] ${def.label} is disabled in Gemini App settings. Enable it in the Gemini App panel under Worker Subagent.`,
           },
         ],
       };
@@ -3405,6 +3486,9 @@ export function createMcpToolHandlers({
 
   function dispose() {
     authManager.dispose?.();
+    try {
+      Promise.resolve(directBridgeSupervisor?.dispose?.()).catch(() => {});
+    } catch {}
   }
 
   return {

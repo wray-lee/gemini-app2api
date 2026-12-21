@@ -20,16 +20,142 @@ function validateConfig({ clientId, scopes, refreshScopes, redirectHost, listenH
   if (listenHost !== undefined && !['127.0.0.1','0.0.0.0'].includes(listenHost)) throw new Error('Unsupported bind address');
   if (nativeLoopback !== undefined && typeof nativeLoopback !== 'boolean') throw new Error('Invalid native mode');
 }
+function classifyTokenFetchError(err, callerSignal, boundedSignal) {
+  if (callerSignal?.aborted) {
+    return Object.assign(new Error('OAuth token exchange aborted'), { name: 'AbortError', code: 'LOGIN_ABORTED' });
+  }
+  const msg = typeof err?.message === 'string' ? err.message : '';
+  const causeCode = typeof err?.cause?.code === 'string' ? err.cause.code : typeof err?.code === 'string' ? err.code : '';
+  if (
+    err?.name === 'TimeoutError' ||
+    (boundedSignal?.aborted && !callerSignal?.aborted) ||
+    msg === 'PROXY_CONNECT_TIMEOUT' ||
+    causeCode === 'UND_ERR_CONNECT_TIMEOUT' ||
+    causeCode === 'ETIMEDOUT'
+  ) {
+    return Object.assign(new Error('OAuth token exchange timed out'), {
+      code: 'OAUTH_TIMEOUT',
+      httpStatus: 504,
+    });
+  }
+  if (
+    msg.startsWith('PROXY_CONNECT_') ||
+    msg === 'PROXY_SOCKET_CLOSED' ||
+    msg === 'PROXY_TUNNEL_CLOSED' ||
+    msg === 'PROXY_TUNNEL_DESTROYED'
+  ) {
+    return Object.assign(new Error('OAuth token exchange failed via proxy'), {
+      code: 'OAUTH_PROXY_ERROR',
+      httpStatus: 502,
+    });
+  }
+  return Object.assign(new Error('OAuth token exchange failed due to a network error'), {
+    code: 'OAUTH_NETWORK_ERROR',
+    httpStatus: 502,
+  });
+}
+
+const ALLOWED_OAUTH_ERRORS = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client', 'invalid_scope', 'access_denied']);
+function boundedHttpStatus(status) {
+  return Number.isSafeInteger(status) && status >= 100 && status <= 599 ? status : null;
+}
+
+function loopbackTokenFailureResponse(error) {
+  const upstream = boundedHttpStatus(error?.upstreamHttpStatus);
+  switch (error?.code) {
+    case 'OAUTH_TIMEOUT':
+      return {
+        status: 504,
+        body: 'Token exchange timed out; check your network or proxy settings (e.g. HTTPS_PROXY) and try again. No credentials were saved.',
+      };
+    case 'OAUTH_PROXY_ERROR':
+      return {
+        status: 502,
+        body: 'Token exchange failed through the configured proxy; check your proxy settings and try again. No credentials were saved.',
+      };
+    case 'OAUTH_NETWORK_ERROR':
+      return {
+        status: 502,
+        body: 'Could not reach Google to complete token exchange; check your network or proxy settings and try again. No credentials were saved.',
+      };
+    case 'OAUTH_INVALID_RESPONSE':
+      return {
+        status: 502,
+        body: `Google returned an invalid token response${upstream !== null ? ` (HTTP ${upstream})` : ''}; no credentials were saved.`,
+      };
+    default: {
+      const details = [];
+      if (ALLOWED_OAUTH_ERRORS.has(error?.code)) details.push(error.code);
+      if (upstream !== null) details.push(`HTTP ${upstream}`);
+      const suffix = details.length ? ` (${details.join(', ')})` : '';
+      return {
+        status: 400,
+        body: `Token exchange was rejected${suffix}; no credentials were saved.`,
+      };
+    }
+  }
+}
+
 async function tokenRequest(body, config, { fetchImpl = fetchWithProxy, timeoutMs = 12_000, signal } = {}) {
   const boundedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
-  const response = await fetchImpl(config.nativeLoopback ? NATIVE_TOKEN : TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, redirect: 'error', signal: boundedSignal });
+  let response;
+  try {
+    response = await fetchImpl(config.nativeLoopback ? NATIVE_TOKEN : TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, redirect: 'error', signal: boundedSignal });
+  } catch (err) {
+    throw classifyTokenFetchError(err, signal, boundedSignal);
+  }
+  const upstreamHttpStatus = boundedHttpStatus(response.status);
   let data;
-  try { data = await response.json(); } catch { throw new Error(`OAuth token response invalid (HTTP ${response.status})`); }
+  if (typeof response.text === 'function') {
+    let rawText;
+    try {
+      rawText = await response.text();
+    } catch (err) {
+      throw classifyTokenFetchError(err, signal, boundedSignal);
+    }
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      throw Object.assign(new Error(`OAuth token response invalid (HTTP ${response.status})`), {
+        code: 'OAUTH_INVALID_RESPONSE',
+        httpStatus: 502,
+        ...(upstreamHttpStatus !== null ? { upstreamHttpStatus } : {}),
+      });
+    }
+  } else {
+    try {
+      data = await response.json();
+    } catch (err) {
+      if (signal?.aborted || boundedSignal?.aborted || !(err instanceof SyntaxError)) {
+        throw classifyTokenFetchError(err, signal, boundedSignal);
+      }
+      throw Object.assign(new Error(`OAuth token response invalid (HTTP ${response.status})`), {
+        code: 'OAUTH_INVALID_RESPONSE',
+        httpStatus: 502,
+        ...(upstreamHttpStatus !== null ? { upstreamHttpStatus } : {}),
+      });
+    }
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw Object.assign(new Error(`OAuth token response invalid (HTTP ${response.status})`), {
+      code: 'OAUTH_INVALID_RESPONSE',
+      httpStatus: 502,
+      ...(upstreamHttpStatus !== null ? { upstreamHttpStatus } : {}),
+    });
+  }
+  if (response.ok && typeof data.access_token !== 'string' && typeof data.error !== 'string') {
+    throw Object.assign(new Error(`OAuth token response invalid (HTTP ${response.status})`), {
+      code: 'OAUTH_INVALID_RESPONSE',
+      httpStatus: 502,
+      ...(upstreamHttpStatus !== null ? { upstreamHttpStatus } : {}),
+    });
+  }
   if (!response.ok || typeof data.access_token !== 'string') {
     // Never echo token endpoint bodies: they can contain credentials or account data.
-    const allowed = new Set(['invalid_grant','invalid_client','unauthorized_client','invalid_scope','access_denied']);
     const error = new Error(`OAuth exchange rejected (HTTP ${response.status})`);
-    error.code = allowed.has(data?.error) ? data.error : 'OAUTH_REJECTED';
+    error.code = ALLOWED_OAUTH_ERRORS.has(data?.error) ? data.error : 'OAUTH_REJECTED';
+    error.httpStatus = 400;
+    if (upstreamHttpStatus !== null) error.upstreamHttpStatus = upstreamHttpStatus;
     throw error;
   }
   return { accessToken: data.access_token, refreshToken: typeof data.refresh_token === 'string' ? data.refresh_token : null,
@@ -75,7 +201,12 @@ export async function startLoopbackLogin(config, dependencies = {}) {
         res.end('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Google sign-in complete</title><h1>Google sign-in completed</h1><p>Return to the application to finish the remaining setup. You can keep this tab open or close it manually.</p><p lang="zh-HK">Google 登入已完成。請返回管理台查看其餘設定結果；你可以保留或手動關閉此分頁。</p></html>');
         resolveDone(tokens);
       } catch (error) {
-        if (!res.destroyed) { res.writeHead(400); res.end('Token exchange was rejected; no credentials were saved.'); } rejectDone(error);
+        if (!res.destroyed) {
+          const failure = loopbackTokenFailureResponse(error);
+          res.writeHead(failure.status, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(failure.body);
+        }
+        rejectDone(error);
       } finally { clearTimeout(timer); server.close(); }
     } catch {
       // Invalid requests must neither escape this async listener nor cancel

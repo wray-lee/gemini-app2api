@@ -1,7 +1,7 @@
 {
   "name": "openclaw-gemini-app",
-  "version": "0.1.29",
-  "description": "Zero-dependency native Google Gemini HTTP/2 provider plugin for OpenClaw (Gemini Neon, Carbon, Helium, Flash Lite, Auto) using your Google Gemini subscription via OAuth.",
+  "version": "0.1.30",
+  "description": "Zero-dependency native Google Gemini HTTP/2 provider plugin for OpenClaw (Gemini Neon, Carbon, Helium, Auto) using your Google Gemini subscription via OAuth.",
   "license": "MIT",
   "author": "shawtim",
   "homepage": "https://github.com/ShawTim/gemini-app2api#readme",

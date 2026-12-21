@@ -36,11 +36,11 @@ export function toolRecoveryInstruction(code, reason = null) {
   }
   return null;
 }
-export function automaticRecoveryKind(error, model, { allowAutoModel = false } = {}) {
+export function automaticRecoveryKind(error, model, { allowAutoModel: _allowAutoModel = false } = {}) {
   const resolvedModel = canonicalModel(model);
   if (isExplicitQuotaFailure(error)) return 'quota';
-  if (isVerifiedEmptyResponse(error, resolvedModel, { allowAutoModel })) return 'empty_response';
-  const isAuto = allowAutoModel === true && resolvedModel === 'gemini-auto';
+  if (isVerifiedEmptyResponse(error, resolvedModel, { allowAutoModel: _allowAutoModel })) return 'empty_response';
+  const isAuto = resolvedModel === 'gemini-auto';
   const expected = MODEL_MODES[resolvedModel];
   if (!isAuto && expected === undefined) return null;
   const modeOk = mode => isAuto

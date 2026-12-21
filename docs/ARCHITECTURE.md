@@ -1,0 +1,205 @@
+# Architecture Overview / 系統架構總覽
+
+> Codebase architecture map for **`gemini-app2api`** — a zero-dependency Node.js (`>=22`) native Gemini App HTTP/2 gateway, standalone MCP server, CLI, and coding-agent extension suite.
+>
+> Related contracts and runbooks:
+> - [API_SUPPORT.md](API_SUPPORT.md) — OpenAI compatibility contract (`/v1/*`), models, and caller-owned tools
+> - [COMPLETION_CONTRACT.md](COMPLETION_CONTRACT.md) — streaming delivery, partial-output completion, and zero-output failures
+> - [ACCOUNT_LIFECYCLE.md](ACCOUNT_LIFECYCLE.md) — OAuth onboarding, subscription tiers, Gemini History/Memory, and quota
+> - [LOCKS_AND_LIMITS.md](LOCKS_AND_LIMITS.md) & [OPERATIONS.md](OPERATIONS.md) — concurrency limits, locks, and ops
+
+---
+
+## 1. Top-Level Directory Map / 頂層目錄總覽
+
+| Path | Purpose |
+| :--- | :--- |
+| `bin/` | CLI binary (`bin/gemini-gateway`) for starting the gateway, running `login`, and checking `status`. |
+| `src/` | Core HTTP gateway (`src/gateway/`), OpenAI contract normalization, `NativeDirectProvider`, shared schemas/codecs, and Admin Console V2 (`src/admin-v2/`). |
+| `native-wire/` | Pure protobuf framing, Robin `ROBINRequestMetadata` / `ClientGenerate` codecs, caller-tool schema wire codec, and OAuth PKCE loopback. |
+| `extensions/` | Standalone zero-dependency packages and plugins sharing `src/` and `native-wire/`: `mcp/`, `cli/`, `pi/`, `opencode/`, `openclaw/`, and `antigravity/`. |
+| `scripts/` | Offline/live test runners, parallel pre-release orchestrator, package builders/verifiers (`build-*-package.mjs`, `check-*-package.mjs`), and local service tooling. |
+| `test/` | Offline unit/contract/integration suites (`*.test.mjs`, `*-offline.mjs`), Playwright UI E2E specs (`test/browser/`), and Python OpenAI SDK smoke (`test/sdk/`). |
+| `docs/` | Public contracts, operational runbooks, architecture map, demo screenshots (`docs/assets/`), and internal engineering logs (`docs/internal/`). |
+
+---
+
+## 2. Core Gateway & Native Wire Architecture / 核心閘道與原生協定層
+
+### Request Flow / 請求處理流程
+
+```text
+OpenAI Client / MCP / Coding Agent
+        │
+        ▼
+src/gateway-server.mjs          (boot, .env, StateStore lock, bounded shutdown)
+        │
+        ▼
+src/gateway/app.mjs             (HTTP routes, AdmissionQueue, AccountPool, ContinuationCache)
+        │
+        ├──► src/openai-contract.mjs      (OpenAI Chat/Responses normalization & SSE/JSON writers)
+        │
+        ├──► src/native-provider.mjs      (NativeDirectProvider: single bounded turn, prefix check, deadlines)
+        │        │
+        │        ▼
+        └──► src/gateway/native-transport.mjs   (HTTP/2 ProcessQuery 3-frame gRPC stream & keepalive PING)
+                 │
+                 ├──► native-wire/robin-current.mjs        (ROBINRequestMetadata, ClientGenerate, capabilities)
+                 └──► native-wire/consumer-tool-codec.mjs  (Caller-owned tool schema protobuf/JSON codec)
+```
+
+### Gateway & Wire Modules / 核心模組分工
+
+- **`src/gateway-server.mjs`**: Product entrypoint (`npm start`). Loads local `.env` (`environment.mjs`), parses env overrides, acquires and locks `StateStore`, mounts `createGateway(...)`, and executes bounded shutdown (`closeBounded`).
+- **`src/gateway/app.mjs`**: Main HTTP server (`createGateway`). Routes `/v1/chat/completions`, `/v1/responses`, `/v1/models`, `/v1/images/generations`, `/v1/music/generations`, `/v1/videos/generations`, `POST /mcp`, `/health`, `/ready`, and `/admin/*` (plus `src/admin-v2/` static assets). Coordinates `AdmissionQueue`, `AccountPool`, `ContinuationCache`, `RequestResumption`, and `QuotaRefreshJobs`.
+- **`src/openai-contract.mjs`**: OpenAI v1 compatibility contract (`normalizeChatRequest`, `normalizeResponsesRequest`, `writeChatResponse`, `writeResponsesResponse`, `buildCanonicalPrompt`). Defines `NATIVE_MODELS` (`gemini-neon`, `gemini-carbon`, `gemini-helium`, `gemini-auto`), `MODEL_ALIASES` (`gemini-argon -> gemini-neon`, `gemini-hydrogen -> gemini-helium`, `gemini-helium-low -> gemini-auto`, `gemini-flash-lite -> gemini-auto`), `MODEL_MODES`, `temporaryChatForMode` (temporary chat restricted to Auto/mode 6), and `native_search` / `native_youtube` thinking-level eligibility.
+- **`src/native-provider.mjs`**: `NativeDirectProvider` and `selectIdleDeadline`. Runs a single bounded native turn with zero internal retries or tool execution; enforces monotonic UTF-8 prefix verification, idle/post-complete/post-tool-error deadline priority, tool-call fence splitting, structured output validation, and passive quota capture.
+- **`src/gateway/native-transport.mjs`**: `openDirectTurn` HTTP/2 transport targeting `robinfrontend-pa.googleapis.com` (`/assistant.mobile.robin.RobinService/ProcessQuery`). Packs the 3-frame gRPC request wire, enforces `MIN_CONNECT_ATTEMPT_TIMEOUT_MS` (`5000ms`) for Happy Eyeballs over VPNs, and configures HTTP/2 keepalive `PING`.
+- **`native-wire/robin-current.mjs`**: Pure protobuf wire codec (`buildRequestMetadata`, `buildClientGenerate`, `GrpcMessageReader`, `frameGrpcMessage`, `decodeClientGenerateResponseFields`, `decodeContinuationResponse`, `inspectNativeToolReports`) and capability IDs for image, music, video, and client tools. Zero network, credential, or IPC I/O.
+- **`native-wire/consumer-tool-codec.mjs`**: `buildConsumerToolInitial`, `TOOL_LIMITS`, `ConsumerToolError`. Pure protobuf/JSON conversion for caller-defined tool schemas and tool calls; zero tool executor or network logic.
+
+### Gateway HTTP Surface / 閘道 HTTP 介面
+
+| Route Group | Endpoints | Handled By |
+| :--- | :--- | :--- |
+| Health & Readiness | `GET /health`, `GET /ready` | `src/gateway/app.mjs` |
+| OpenAI Text & Tools | `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/responses` | `app.mjs`, `openai-contract.mjs`, `native-provider.mjs` |
+| OpenAI-Style Media | `POST /v1/images/generations`, `POST /v1/music/generations`, `POST /v1/videos/generations` | `app.mjs`, `native-{image,music,video}-generation.mjs` |
+| Streamable HTTP MCP | `POST /mcp` | `app.mjs`, `mcp-core.mjs` |
+| Admin UI & Control API | `GET /admin/*`, `/admin/api/{login,session,logout,overview,accounts,keys,settings,prefix-cache,diagnostics,playground}` | `app.mjs`, `security.mjs`, `src/admin-v2/*` |
+
+### Shared Root `src/` & `native-wire/` Helpers / 共用協定與格式輔助模組
+
+| File | Role |
+| :--- | :--- |
+| `native-wire/protobuf.mjs` | Low-level protobuf varint, length-delimited field builders, and frame parser. |
+| `native-wire/robin-assets.mjs` & `robin-video.mjs` | Native asset/video protobuf payload helpers. |
+| `src/tool-protocol.mjs` | Caller-owned tool policy compilation, argument validation, and streaming fence splitter. |
+| `src/prompt-tool-schema.mjs` & `src/responses-tool-namespaces.mjs` | Prompt tool limits/schema stripping and OpenAI Responses namespace normalization. |
+| `src/openai-usage.mjs` | OpenAI token usage estimation and Responses usage mapping. |
+| `src/image-input.mjs` & `src/image-url.mjs` | Multimodal image/audio/video/PDF input validation and safe web URL checks. |
+
+---
+
+## 3. Key Subsystems & File Pointers / 核心子系統與檔案定位
+
+### Auth, OAuth, Proxy & Account Pool / 驗證、帳號池與代理
+
+> *(Note: Auth and OAuth responsibilities are split by layer across `native-wire/`, `src/gateway/`, and per-extension `auth.js` modules; there is no `src/gateway/auth.mjs`.)*
+
+| Area | File(s) | Key Exports / Responsibilities |
+| :--- | :--- | :--- |
+| OAuth Loopback | `native-wire/oauth-loopback.mjs` | `startLoopbackLogin` (PKCE loopback server), `refreshNativeCredential`. |
+| OAuth Defaults & ID | `src/gateway/oauth-client-defaults.mjs`, `src/gateway/oauth-identity.mjs`, `src/gateway/oauth-login-policy.mjs` | Default OAuth client profile, `identifyGoogleAccount`, `validateIdentity`, canonical OAuth login error mapping & three-state granted-scope policy. |
+| CLI Login & Terms | `src/gateway/cli-login.mjs`, `src/gateway/terms.mjs` | `runCliLogin` (live/offline login), Google main Terms acceptance RPC. |
+| Gateway Auth & State | `src/gateway/security.mjs`, `src/gateway/state.mjs`, `src/gateway/environment.mjs` | Admin session/CSRF/API key auth (`Security`), `StateStore` persistence & Win32 locking/ACLs, `.env` loader. |
+| Accounts & Pool | `src/gateway/accounts.mjs`, `src/gateway/pool.mjs` | `Accounts` store; `AccountPool` sticky routing, `classifyFailure`, `planRetry`, downgrade backoff (`4s`/`9s`). |
+| Routing & Admission | `src/gateway/routing-policy.mjs`, `src/gateway/admission-queue.mjs` | Account routing policy parsing; bounded `AdmissionQueue` & socket caps. |
+| Subscription | `src/gateway/subscription.mjs`, `src/gateway/subscription-transport.mjs` | `decodeSubscription`, tier model exclusions (`free`/`plus`/`pro`/`ultra`), `GetUserStatus` & History/Memory RPCs. |
+| Quota & Failover | `src/gateway/quota.mjs`, `src/gateway/quota-transport.mjs`, `src/gateway/quota-failover.mjs`, `src/gateway/quota-refresh-jobs.mjs` | `decodeUsageInfo`, `decodePassiveQuota`, `mergeQuotaObservation`, `GetUsageInfo`, quota downgrade classification, background refresh jobs. |
+| Outbound Proxy | `src/gateway/outbound-proxy.mjs` | `resolveOutboundProxy`, `createConnectTunnel`, `connectHttp2`, `fetchWithProxy`, `resolveOutboundUserAgent`. |
+
+### Prefix Cache & Continuation / 前綴快取與續接
+
+- **`src/gateway/continuation-cache.mjs`**: `ContinuationCache` (bounded LRU with per-owner caps, idle/max-age TTLs, and max turns per conversation) and `buildContinuationPlan` (matches exact canonical prompt prefixes to reuse upstream conversation state and send delta turns; cleanly bypasses on mismatch).
+- **`src/gateway/continuation-turn.mjs`**: `createContinuationTurn` and pre-output fallback code sets (`GATEWAY_PRE_OUTPUT_CONTINUATION_FALLBACK_CODES`, `PLUGIN_PRE_OUTPUT_CONTINUATION_FALLBACK_CODES`) enabling safe fallback to full-history replay when a continued turn fails before emitting output.
+- **`src/gateway/request-identity.mjs`**: `resolveSessionIdentity` (derives isolated owner/session keys from request headers and API key credentials) and `describeRequest`.
+
+### Media, Native Tools & Reliability / 多媒體、原生工具與容錯
+
+- **Native Media Generation & Attachments**:
+  - `src/gateway/native-image-generation.mjs`: Nano Banana image generation & editing (`runNativeImageGeneration`, reference image limits, quality routing, download validation).
+  - `src/gateway/native-music-generation.mjs`: Lyria 3.5 music generation (`runNativeMusicGeneration`, `mp3`/`mp4` formats, bounded downloads).
+  - `src/gateway/native-video-generation.mjs`: Veo video/GIF generation (`runNativeVideoGeneration`, `16:9`/`9:16`, `mp4`/`gif`, async turn polling via `pollNativeVideoTurn`).
+  - `src/gateway/native-media-turn.mjs`, `src/gateway/image-upload.mjs`, `src/gateway/image-download.mjs`, `src/gateway/contribution-media-download.mjs`: Media turn diagnostics, upstream image upload/blob cache, and SSRF-safe media downloads.
+- **Native Search, YouTube & Cleanup**:
+  - `src/gateway/native-search-diagnostic.mjs`: `runNativeSearchDiagnostic` and `runNativeToolTurn` (executes `native_search` and `native_youtube` tool turns).
+  - `src/gateway/native-search-citations.mjs`, `src/gateway/native-search-metadata.mjs`, `src/gateway/native-diagnostic.mjs`, `src/gateway/native-evidence.mjs`: Citation extraction, metadata, safe diagnostics, and non-PII native evidence.
+  - `src/gateway/native-conversation-cleanup.mjs`: `deleteNativeConversation`, `listNativeConversationsPage` / `listAllNativeConversations` (`ListConversations` RPC), and `clearAllNativeConversations` human-only account wipe helper.
+  - `src/gateway/conversation-auto-cleanup.mjs`: `createConversationAutoCleanup` request-triggered auto-delete queue (default ON, zero background timers/daemons; sweeps retired/evicted, uncached, failed, or aborted conversations on incoming requests/turn completions).
+
+### Recovery, Delivery, Telemetry & Shared Gateway Core / 容錯、交付、遙測與共用核心
+
+| File(s) | Role |
+| :--- | :--- |
+| `src/gateway/automatic-recovery.mjs`, `output-recovery.mjs` | Tool/empty-response recovery rules (`TOOL_ERRORS`, `inspectNativeOutput`, `canCompleteInterruptedOutput`). |
+| `src/gateway/soft-error.mjs`, `structured-output.mjs` | Soft-error detection (`softErrorReason`) and JSON Schema `response_format` / `text.format` validation. |
+| `src/gateway/response-delivery.mjs`, `request-resumption.mjs`, `request-timings.mjs` | SSE/JSON stream delivery (`createResponseDelivery`, `classifyInterruptEnding`), `RequestResumption`, and per-attempt timing metrics. |
+| `src/gateway/native-response-limits.mjs`, `native-unary.mjs`, `provider-state.mjs` | Native frame/ID bounds, `robinUnary` RPC helper, and account-level model attribution/subscription eligibility (`modelState`, `modelRoutingAllowed`). |
+| `src/gateway/model-telemetry.mjs`, `mcp-core.mjs`, `update-check.mjs` | `ModelTelemetry` counters, shared MCP JSON-RPC dispatcher/arg normalizers (`createMcpDispatcher`), and non-blocking `notifyUpdate`. |
+
+### Admin Console V2 / 管理後台 V2
+
+- **`src/admin-v2/`** (`index.html`, `app.js`, `styles.css`, `logo.png`): Zero-build static SPA served by the gateway at `/admin/` (standalone offline preview via `npm run preview:admin` / `test/browser/server.mjs`). Organizes daily workflows across Accounts, Access/Keys, and Playground/Diagnostics with EN / `zh-HK` / `zh-CN` i18n and dark/light themes.
+
+---
+
+## 4. Extensions Map / 擴充套件與客戶端整合
+
+### `extensions/mcp/` (`mcp-gemini-app`)
+
+Standalone zero-dependency stdio MCP server, Gateway Mode client, and Antigravity bridge:
+
+| Module(s) | Role |
+| :--- | :--- |
+| `cli.js`, `server.js` | CLI entry (`serve`, `login`/`status`/`quota`/`proxy`/`antigravity-routing`) & stdio JSON-RPC server (`DEFAULT_MAX_CONCURRENT_REQUESTS = 8`). |
+| `tools.js` | Core MCP tool handlers (`ask_gemini`, `gemini_search`, `gemini_generate_image`, `gemini_generate_music`, `gemini_generate_video`, `gemini_quota`, `gemini_account`). |
+| `tools-attachments.js` | Local image, audio, video, and PDF attachment validation, MIME detection, and payload limits. |
+| `tools-antigravity.js` | App-only UI actions for Antigravity Gateway / Direct Bridge routing, model profiles, and bridge health checks. |
+| `account-app.js`, `account-app-i18n.js`, `account-app-styles.js` | Interactive MCP App (`ui://gemini-app/account.html`) HTML, CSS, and i18n (`en`, `zh-HK`, `zh-CN`) for OAuth, quota, and routing. |
+| `direct-bridge.js`, `direct-bridge-config.js` | Loopback OpenAI-compatible HTTP bridge (`mcp-gemini-app proxy`, default `127.0.0.1:49690`) for Direct OAuth Antigravity routing, with `0600` atomic bridge config (`direct-bridge.json`), bearer auth, and `/health` probing. |
+| `direct-bridge-supervisor.js` | In-process lifecycle supervisor for the Direct OpenAI Bridge: single-flight startup, leader/follower handoff across MCP windows, and clean shutdown without child processes. |
+| `antigravity-routing.js`, `antigravity-routing-io.js`, `antigravity-routing-models.js` | Transactional `~/.gemini/config/config.json` manager (`gateway` & `models` keys only) supporting Gateway and Direct Bridge (`enable --direct`) targets with `O_NOFOLLOW`/symlink guards, cross-process locking, HTTPS/loopback validation, and MDM/env override checks. |
+| `gateway-client.js` | HTTP client for Gateway Connection Mode (`/v1/*` + optional `POST /mcp`). |
+| `settings.js`, `auth.js` | Profile-scoped feature/worker settings (`0600` atomic store) and OAuth loopback/token/terms manager. |
+
+### CLI, Coding-Agent & Antigravity Extensions / 命令列與代理整合套件
+
+| Package / Path | Files | Role |
+| :--- | :--- | :--- |
+| `extensions/cli/` (`gemini-app-cli`) | `cli.js`, `readonly-tools.js` | Non-interactive CLI (`ask`, `search`, `image`, `music`, `video`, `quota`, `models`) with JSON Schema outputs and opt-in sandboxed `read`/`grep`/`find`/`ls`. |
+| `extensions/pi/` (`pi-gemini-app`) | `index.js`, `provider.js`, `auth.js`, `stream.js`, `transcript.js` | In-process Pi coding-agent provider over direct HTTP/2. |
+| `extensions/opencode/` (`opencode-gemini-app`) | `index.js`, `auth.js`, `fetch.js`, `media.js`, `models.js`, `icon.js`, `v2.js` | OpenCode virtual-URL provider and Magpie reasoning variants. |
+| `extensions/openclaw/` (`openclaw-gemini-app`) | `index.js`, `auth.js`, `models.js`, `stream.js`, `usage.js`, `openclaw.plugin.json` | OpenClaw provider plugin reusing `pi/stream.js` and `src/gateway/`. |
+| `extensions/antigravity/` (`agy-gemini-app`) | `plugin.json`, `mcp_config.json`, `rules/AGENTS.md`, `agents/gemini-app-worker.md`, `assets/logo.png` | Antigravity IDE/App plugin manifest, MCP bridge wiring, routing rules, and worker subagent definition. |
+
+---
+
+## 5. Packaging, Invariants & Test Groups / 打包、安全不變量與測試分組
+
+### Extension Packaging & Zero-`child_process` Invariant / 套件打包與安全不變量
+
+- **Builders & Checkers**: Each npm-published extension (`cli`, `mcp`, `openclaw`, `opencode`, `pi`) uses `scripts/build-<name>-package.mjs` and `scripts/check-<name>-package.mjs` backed by `scripts/lib/package-builder.mjs`, `scripts/js-module-scanner.mjs`, and `scripts/release-files.mjs`.
+- **Runtime Closure & Forbidden Modules**: `traceZeroDepRuntimeClosure` and `scanEcmaModule` statically trace every import from the package entrypoint, enforce zero external npm `dependencies`, reject symlinks, strip build markers before `npm pack`, and enforce `DEFAULT_FORBIDDEN_MODULES` — banning `node:child_process`, `child_process`, `node:worker_threads`, `node:vm`, `node:module`, and `node:inspector` in published extension runtime closures.
+
+### Test Groups / 測試分組
+
+| Group | Command | Scope & Runner |
+| :--- | :--- | :--- |
+| Fast Current-Contract | `npm run test:current-contract` | 6 focused offline contract checks (`scripts/run-current-contract.mjs`). |
+| Offline Product Suite | `npm test` / `npm run test:product` | 87 isolated offline product test files with synthetic upstreams (`scripts/run-offline-product.mjs`). |
+| Admin UI & Browser | `npm run test:admin`, `npm run test:browser` | Admin V2 static checks (`test/admin-v2-static.test.mjs`) & Playwright E2E specs (`test/browser/*.spec.mjs`). |
+| Python SDK Smoke | `npm run test:python` | Python OpenAI SDK compatibility check (`scripts/sdk-smoke.mjs` -> `test/sdk/smoke.py`). |
+| Release Package Checks | `npm run test:release` | Runs `check-release` + all 5 `check-*-package` pack/unpack/smoke checks in parallel (`scripts/run-parallel.mjs --release`). |
+| Full Pre-Release | `npm run test:prerelease` (`:nodocker`) | Parallel run of runner self-check, `test:current-contract`, `test:product`, `test:browser`, `test:python`, `test:release`, and `docker-build+smoke`. |
+| Live Upstream (Opt-In) | `npm run test:live` | Real upstream account acceptance (`scripts/live-acceptance.mjs`); explicit opt-in only, never in offline CI. |
+
+---
+
+## 6. Quick Lookup: Where to Look for X / 快速索引
+
+| Task / Question | Primary File(s) |
+| :--- | :--- |
+| Add/update a model ID, alias, mode, or thinking level | `src/openai-contract.mjs` (`NATIVE_MODELS`, `MODEL_MODES`, `MODEL_ALIASES`) |
+| Adjust `/v1/chat/completions` or `/v1/responses` parsing/SSE | `src/openai-contract.mjs`, `src/gateway/app.mjs`, `src/gateway/response-delivery.mjs` |
+| Debug native HTTP/2 framing, keepalive PING, or `ProcessQuery` wire | `src/gateway/native-transport.mjs`, `native-wire/robin-current.mjs` |
+| Debug turn deadlines, partial output, or non-monotonic guards | `src/native-provider.mjs` (`selectIdleDeadline`, `NativeDirectProvider`) |
+| Change caller-defined tool schema validation or fence splitting | `native-wire/consumer-tool-codec.mjs`, `src/tool-protocol.mjs`, `src/prompt-tool-schema.mjs` |
+| Modify OAuth loopback login, token refresh, or Terms acceptance | `native-wire/oauth-loopback.mjs`, `src/gateway/cli-login.mjs`, `src/gateway/terms.mjs` |
+| Adjust multi-account sticky sessions, cooldowns, or tier failover | `src/gateway/pool.mjs`, `src/gateway/quota-failover.mjs`, `src/gateway/subscription.mjs` |
+| Debug outbound HTTP/HTTPS/SOCKS proxy or `User-Agent` | `src/gateway/outbound-proxy.mjs` |
+| Inspect prefix-cache hit/miss, eviction, or pre-output fallback | `src/gateway/continuation-cache.mjs`, `src/gateway/continuation-turn.mjs`, `src/gateway/request-identity.mjs` |
+| Debug request-triggered conversation auto-delete or human-only Clear ALL | `src/gateway/conversation-auto-cleanup.mjs`, `src/gateway/native-conversation-cleanup.mjs`, `src/gateway/app.mjs` |
+| Change Nano Banana image, Lyria music, or Veo video generation | `src/gateway/native-image-generation.mjs`, `native-music-generation.mjs`, `native-video-generation.mjs` |
+| Update Admin Console V2 UI, i18n, or account/quota views | `src/admin-v2/index.html`, `src/admin-v2/app.js`, `src/admin-v2/styles.css` |
+| Modify `mcp-gemini-app` tools, MCP App UI, or Antigravity routing | `extensions/mcp/tools*.js`, `extensions/mcp/account-app*.js`, `extensions/mcp/antigravity-routing*.js` |

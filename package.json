@@ -1,6 +1,6 @@
 {
   "name": "gemini-app2api",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "description": "Zero-dependency native Gemini App HTTP/2 gateway, Antigravity plugin, MCP server, CLI & coding-agent extensions (Pi, OpenClaw, OpenCode) — Gemini 4 Neon/Carbon/Helium, native Search, Nano Banana images, Lyria music, Veo video/GIF & multimodal PDF/media.",
   "private": true,
   "repository": {
@@ -51,6 +51,7 @@
     "native-wire/oauth-loopback.mjs",
     "extensions/pi/",
     "docs/API_SUPPORT.md",
+    "docs/ARCHITECTURE.md",
     "docs/COMPLETION_CONTRACT.md",
     "docs/ACCOUNT_LIFECYCLE.md",
     "docs/OPERATIONS.md",
@@ -87,7 +88,7 @@
     "test": "node scripts/run-offline-product.mjs --run",
     "test:current-contract": "node scripts/run-current-contract.mjs --run",
     "test:historical": "node scripts/run-historical-tests.mjs --run",
-    "test:admin": "node --test test/admin-v2-static.test.mjs",
+    "test:admin": "node --test test/admin-v2-static-core.test.mjs test/admin-v2-static-views.test.mjs",
     "test:product": "node scripts/run-offline-product.mjs --run",
     "test:browser": "playwright test --config test/browser/playwright.config.mjs",
     "build:pi-package": "node scripts/build-pi-package.mjs",

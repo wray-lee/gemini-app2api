@@ -14,11 +14,11 @@ Give **Claude Code**, **Cursor**, **Codex**, **OpenCode**, **Antigravity**, or a
 
 | Tool | Description |
 |---|---|
-| `ask_gemini` | Ask Gemini (`gemini-neon`, `gemini-carbon` (eligible Google AI Pro / Ultra accounts), `gemini-helium`, `gemini-helium-low` (fast, fixed low thinking, ignores `thinking_level`), `gemini-flash-lite`, or `gemini-auto`) with optional `system` instructions, `thinking_level` (`0`–`2` or `off`–`high`; ignored by `gemini-helium-low` and `gemini-auto`), and up to 16 PNG/JPEG/WebP/GIF images (`path` or `data:` URL; GIFs pass through unchanged with upstream first-frame handling). When `model` is omitted, uses the configured Worker Default Model (or automatic plan-aware default). |
+| `ask_gemini` | Ask Gemini (`gemini-neon`, `gemini-carbon` (eligible Google AI Pro / Ultra accounts), `gemini-helium`, or `gemini-auto` (legacy `gemini-helium-low` and `gemini-flash-lite` alias here)) with optional `system` instructions, `thinking_level` (`0`–`2` or `off`–`high`; ignored by `gemini-auto`), and up to 16 PNG/JPEG/WebP/GIF images (`path` or `data:` URL; GIFs pass through unchanged with upstream first-frame handling). When `model` is omitted, uses the configured Worker Default Model (or automatic plan-aware default). |
 | `gemini_search` | Run a Google Search-grounded query via Gemini Auto (`native_search`, temporary chat) and return the answer with a verified Markdown `Sources` list. |
 | `gemini_generate_image` | Generate or edit images natively via Google Nano Banana (`aspect_ratio`, optional `quality`: `"auto"` / `"high"` / `"hd"` / `"standard"` for account tier routing, not a resolution guarantee, up to 4 reference `images`, and optional create-only `output_path`). |
 | `gemini_generate_music` | Generate full original music tracks natively via Google Lyria 3.5 (`format`: `mp3` or `mp4` with album art, optional `include_cover`, and create-only `output_path` / `cover_output_path`). |
-| `gemini_generate_video` | Generate original MP4 videos or animated GIFs natively via Google Veo (`format`: `mp4` default or `gif`; `aspect_ratio`: `16:9` or `9:16`; optional up to `3` reference `images` for I2V/R2V, `include_thumbnail`, and create-only `output_path` / `thumbnail_output_path`; requires AI Plus / Pro / Ultra; uses temporary chat). |
+| `gemini_generate_video` | Generate original MP4 videos or animated GIFs natively via Google Veo (`format`: `mp4` default or `gif`; `aspect_ratio`: `16:9` or `9:16`; optional up to `3` reference `images` for I2V/R2V, `include_thumbnail`, and create-only `output_path` / `thumbnail_output_path`; requires AI Plus / Pro / Ultra; non-temporary chat with best-effort `DeleteConversation` cleanup). |
 | `gemini_youtube` *(opt-in)* | Watch and analyze a public YouTube video via Google native `youtube_tool` with best-effort post-turn `DeleteConversation` cleanup. **Off by default** — enable with `GEMINI_MCP_NATIVE_YOUTUBE=1`, `--enable-youtube`, or the interactive settings panel. |
 | `gemini_quota` | Check your Google Gemini subscription tier (`Free`, `AI Plus`, `AI Pro`, `AI Ultra`) and remaining quota windows. |
 | `gemini_account` | Open the interactive MCP App Account & Settings panel (Google OAuth sign-in/out, signed-in account email, Gemini Terms acceptance, profile-scoped Tool Routing switches, Worker Default Model selector, live quota windows, and the chat-privacy reminder with Gemini History status) or check/manage account state. |
@@ -27,7 +27,7 @@ Give **Claude Code**, **Cursor**, **Codex**, **OpenCode**, **Antigravity**, or a
 
 ## Chat Privacy, Gemini History & Memory
 
-> **Explicit models require Gemini History ON.** `gemini-neon`, `gemini-helium`, `gemini-carbon`, and opt-in `gemini_youtube` run as **normal Gemini conversations, not temporary chats**, so Google may store prompts, code and tool results in **Gemini History** on the signed-in Google account. `gemini-auto`, Search, Image, Music and Video (Veo) all use temporary chat.
+> **Explicit models require Gemini History ON.** `gemini-neon`, `gemini-helium`, `gemini-carbon`, Veo `gemini_generate_video`, and opt-in `gemini_youtube` run as **normal Gemini conversations, not temporary chats** (Veo and YouTube run best-effort `DeleteConversation` cleanup automatically), so Google may store prompts, code and tool results in **Gemini History** on the signed-in Google account. `gemini-auto`, Search, Image, and Music all use temporary chat.
 
 - **Use a dedicated Google account** for coding agents instead of your primary personal account.
 - **Keep Gemini History ON** if you use explicit models (`gemini-neon`, `gemini-helium`, `gemini-carbon`) or `gemini_youtube`: when History is off, Google forces Auto model selection and those calls fail until History is turned on (via the confirmed toggle in the panel or at [Google Gemini Activity](https://myactivity.google.com/product/gemini)). No automatic or background History changes ever occur.
@@ -58,7 +58,7 @@ On a headless VPS / remote SSH box, use manual callback paste:
 npx -y mcp-gemini-app login --remote
 ```
 
-Credentials are saved locally with `0600` permissions at `~/.gemini-app2api-mcp/auth.json`. Completing `mcp-gemini-app login` also submits acceptance of native Google Gemini Terms of Service (disclosed in the login prompt; pass `--no-accept-terms` for sign-in only) and prints the chat-privacy notice (EN / 繁體中文 / 简体中文) to **stderr**: explicit models and YouTube summary require Gemini History ON and run as normal Gemini chats, so prefer a dedicated Google account (`gemini-auto`, Search, Image, Music and Video use temporary chat).
+Credentials are saved locally with `0600` permissions at `~/.gemini-app2api-mcp/auth.json`. Completing `mcp-gemini-app login` also submits acceptance of native Google Gemini Terms of Service (disclosed in the login prompt; pass `--no-accept-terms` for sign-in only) and prints the chat-privacy notice (EN / 繁體中文 / 简体中文) to **stderr**: explicit models, Veo video, and YouTube summary require Gemini History ON and run as normal Gemini chats, so prefer a dedicated Google account (`gemini-auto`, Search, Image, and Music use temporary chat).
 
 ### 2. Register in your MCP client
 
@@ -85,7 +85,11 @@ claude mcp add gemini-app -- npx -y mcp-gemini-app
 npx -y mcp-gemini-app status   # Check auth status & token validity
 npx -y mcp-gemini-app quota    # Print subscription tier & remaining quota
 npx -y mcp-gemini-app logout   # Remove locally stored credentials
+npx -y mcp-gemini-app proxy    # Start local Direct OAuth bridge (127.0.0.1:49690)
+npx -y mcp-gemini-app antigravity-routing enable --direct  # Route Antigravity via Direct Bridge
 ```
+
+- **Antigravity Direct OAuth Bridge**: In Antigravity Direct OAuth mode, clicking **Enable for Antigravity** in the **Antigravity Model Routing** card (`gemini_account`) automatically starts the built-in loopback OpenAI bridge inside `mcp-gemini-app` — no separate terminal process or Gateway required. It auto-starts and stops with Antigravity with automatic leader/follower handoff across windows; click **Disable & Restore** (or run `antigravity-routing disable`) before disabling or removing the plugin so `~/.gemini/config/config.json` is cleanly restored. If you prefer an independent persistent process (or are using CLI routing outside the MCP panel), `npx -y mcp-gemini-app proxy` remains available alongside `npx -y mcp-gemini-app antigravity-routing enable --direct`, `status`, and `disable [--force]`. Bridge port and dedicated loopback bearer key are stored in `~/.gemini-app2api-mcp/direct-bridge.json` (`0600`).
 
 ## Bridge runtime updates
 

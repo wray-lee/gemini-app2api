@@ -1002,6 +1002,14 @@ export function createMcpAuthManager({
     INVALID_LOGIN_STATE: 'Redirect URL state did not match this sign-in session.',
     LOGIN_ALREADY_USED: 'This sign-in flow has already been completed.',
     OAUTH_LISTENER_UNAVAILABLE: 'Could not bind localhost OAuth callback listener.',
+    OAUTH_TIMEOUT: 'Timed out contacting Google to complete sign-in. Check your network or proxy settings (set HTTPS_PROXY or enable TUN mode on Windows) and try again.',
+    OAUTH_PROXY_ERROR: 'Could not reach Google through the configured proxy during sign-in. Check your proxy settings and try again.',
+    OAUTH_NETWORK_ERROR: 'Network error contacting Google during sign-in. Check your network or proxy settings (set HTTPS_PROXY or enable TUN mode on Windows) and try again.',
+    OAUTH_INVALID_RESPONSE: 'Received an invalid response from Google during sign-in. Try signing in again.',
+    OAUTH_REJECTED: 'Google rejected the sign-in token exchange. Start a new sign-in and try again.',
+    invalid_grant: 'The sign-in authorization code expired or was already used. Start a new sign-in and try again.',
+    invalid_scope: 'Google did not grant the required Gemini scope. Start a new sign-in and try again.',
+    access_denied: 'Google sign-in access was denied.',
     OAUTH_REFRESH_FAILED: 'Could not exchange a scoped Gemini access token. Try signing in again.',
     UNSAFE_AUTH_OVERWRITE: 'Cannot overwrite an external or read-only credential file.',
     OAUTH_ACCOUNT_CHANGED: 'Another session updated the signed-in Google account while this sign-in was pending. Review the active account and retry if needed.',
@@ -1436,7 +1444,7 @@ export function createMcpAuthManager({
     try {
       await flow.session.completeCallbackUrl(raw);
     } catch (err) {
-      const safe = sanitizeLoginError(err, 'INVALID_CALLBACK_URL');
+      const safe = sanitizeLoginError(err, 'OAUTH_LOGIN_FAILED');
       throw Object.assign(new Error(safe.message), { code: safe.code });
     }
     await flow.completion;

@@ -11,10 +11,9 @@ import { decodeSubscription as defaultDecodeSubscription } from '../../src/gatew
 import { identifyGoogleAccount as defaultIdentifyGoogleAccount } from '../../src/gateway/oauth-identity.mjs';
 import { FREE_TIER_MODELS } from '../../src/openai-contract.mjs';
 import { DEFAULT_OAUTH_PROFILE } from '../../src/gateway/oauth-client-defaults.mjs';
-import { ContinuationCache } from '../../src/gateway/continuation-cache.mjs';
 import { resolveOAuthConfig } from '../pi/auth.js';
 import { PROVIDER_ID, PROVIDER_NAME, buildOpenCodeV2Models, isModelExcludedForTier } from './models.js';
-import { createOpenCodeFetch } from './fetch.js';
+import { createOpenCodeAutoCleanup, createOpenCodeFetch } from './fetch.js';
 import {
   parseOpenCodeTimeoutMs,
   resolveOpenCodeAcceptTerms,
@@ -439,6 +438,8 @@ export function createGeminiAppOpenCodeV2Plugin(deps = {}) {
     defaultProfile = DEFAULT_OAUTH_PROFILE,
     openTurn,
     uploadImages,
+    autoDeleteConversations,
+    deleteConversation,
     now = Date.now,
     timeoutMs = undefined,
     maxBodyBytes = MAX_BRIDGE_BODY_BYTES,
@@ -454,7 +455,13 @@ export function createGeminiAppOpenCodeV2Plugin(deps = {}) {
       let appliedModelTier = 'unknown';
       let accountEpoch = 0;
       const prefixCacheEnabled = Boolean(prefixCache);
-      const continuationCache = prefixCacheEnabled ? new ContinuationCache() : null;
+      const { autoCleanup, createContinuationCache, clearPrefixCache } = createOpenCodeAutoCleanup({
+        env,
+        ...(autoDeleteConversations !== undefined ? { autoDeleteConversations } : {}),
+        ...(openTurn ? { openTurn } : {}),
+        ...(deleteConversation !== undefined ? { deleteConversation } : {}),
+      });
+      const continuationCache = prefixCacheEnabled ? createContinuationCache() : null;
       const bumpAccountEpoch = () => {
         const prev = accountEpoch;
         accountEpoch++;
@@ -827,6 +834,10 @@ export function createGeminiAppOpenCodeV2Plugin(deps = {}) {
         streamThoughts: Boolean(streamThoughts),
         prefixCache: prefixCacheEnabled,
         ...(continuationCache ? { continuationCache } : {}),
+        autoCleanup,
+        ...(autoDeleteConversations !== undefined ? { autoDeleteConversations } : {}),
+        ...(deleteConversation !== undefined ? { deleteConversation } : {}),
+        env,
         timeoutMs: effectiveTimeoutMs,
       });
 
@@ -836,7 +847,7 @@ export function createGeminiAppOpenCodeV2Plugin(deps = {}) {
       const disposeAll = async () => {
         if (disposed) return;
         disposed = true;
-        continuationCache?.clear();
+        clearPrefixCache();
         eventAbort.abort(new Error('OpenCode V2 plugin unloaded'));
         for (const session of [...activeLoginSessions]) {
           try { session.close('PLUGIN_UNLOADED'); } catch {}

@@ -235,9 +235,10 @@ test('confirmed Free subscription clears stale pre-Free Neon access badge on car
     const heliumRow = page.locator('#account-drawer [data-provider-model="gemini-helium"]');
     await expect(heliumRow).toHaveAttribute('data-provider-state', 'verified');
     await expect(heliumRow).toHaveAttribute('data-plan-excluded', 'true');
-    await expect(heliumRow).toContainText('Free plan · not routed (use auto / helium-low)');
-    const lowRow = page.locator('#account-drawer [data-provider-model="gemini-helium-low"]');
-    await expect(lowRow).not.toHaveAttribute('data-plan-excluded', 'true');
+    await expect(heliumRow).toContainText('Free plan · not routed (use auto)');
+    const autoRow = page.locator('#account-drawer [data-provider-model="gemini-auto"]');
+    await expect(autoRow).not.toHaveAttribute('data-plan-excluded', 'true');
+    await expect(page.locator('#account-drawer [data-provider-model="gemini-helium-low"]')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(card.locator('[data-model-chip="gemini-neon"]')).toHaveClass(/unavailable/);
     await expect(card.locator('[data-model-chip="gemini-neon"]')).not.toHaveClass(/\bok\b/);
@@ -245,7 +246,8 @@ test('confirmed Free subscription clears stale pre-Free Neon access badge on car
     await expect(card.locator('[data-model-chip="gemini-carbon"]')).toHaveText('carbon');
     await expect(card.locator('[data-model-chip="gemini-helium"]')).toHaveClass(/unavailable/);
     await expect(card.locator('[data-model-chip="gemini-helium"]')).toHaveAttribute('data-plan-excluded', 'true');
-    await expect(card.locator('[data-model-chip="gemini-helium-low"]')).not.toHaveClass(/unavailable/);
+    await expect(card.locator('[data-model-chip="gemini-auto"]')).not.toHaveClass(/unavailable/);
+    await expect(card.locator('[data-model-chip="gemini-helium-low"]')).toHaveCount(0);
   } finally { await f.close(); }
 });
 

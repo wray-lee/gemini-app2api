@@ -67,7 +67,7 @@ test("HTTP health and readiness separate, models require API key and admin cooki
   const models = await f.api("/v1/models").then((r) => r.json());
   assert.deepEqual(
     models.data.map((m) => m.id),
-    ["gemini-neon", "gemini-carbon", "gemini-helium", "gemini-helium-low", "gemini-flash-lite"],
+    ["gemini-neon", "gemini-carbon", "gemini-helium", "gemini-auto"],
   );
   // Carbon is advertised with the same advisory window as Neon (not measured for Carbon).
   assert.equal(
@@ -287,7 +287,7 @@ test("chat tool first round and role tool result second round through actual HTT
 test("Responses preserves model instructions thinking and function output", async (t) => {
   const f = await setup(t, { turns: [toolBlock, "SYNTHETIC_FINAL"] });
   const body = {
-    model: "gemini-flash-lite",
+    model: "gemini-helium",
     instructions: "SYNTHETIC_SYSTEM",
     thinking_level: 4, // Non-default synchronous level; 3 is async Deep Think.
     input: "Synthetic request",
@@ -296,10 +296,10 @@ test("Responses preserves model instructions thinking and function output", asyn
   const firstRes = await f.api("/v1/responses", { method: "POST", body });
   assert.equal(firstRes.status, 200);
   const first = await firstRes.json();
-  assert.equal(first.model, "gemini-flash-lite");
+  assert.equal(first.model, "gemini-helium");
   const call = first.output.find((i) => i.type === "function_call");
   assert.ok(call);
-  assert.equal(f.seen[0].modeCategory, 6);
+  assert.equal(f.seen[0].modeCategory, 1);
   assert.equal(f.seen[0].thinkingLevel, 4);
   assert.ok(f.seen[0].messages[0].content.includes("SYNTHETIC_SYSTEM"));
   const secondRes = await f.api("/v1/responses", {
@@ -467,7 +467,7 @@ test("edited/rewound history and model/tool changes use fresh full replay withou
   assert.equal(
     (
       await send({
-        model: "gemini-flash-lite",
+        model: "gemini-helium",
         messages: [
           { role: "user", content: "original user" },
           { role: "assistant", content: "edited assistant" },
@@ -490,7 +490,7 @@ test("edited/rewound history and model/tool changes use fresh full replay withou
   );
   assert.match(f.seen[1].messages[0].content, /edited assistant/);
   assert.match(f.seen[1].messages[0].content, /new followup/);
-  assert.equal(f.seen[1].modeCategory, 6);
+  assert.equal(f.seen[1].modeCategory, 1);
   assert.match(f.seen[2].messages[0].content, /rewound replacement/);
   assert.doesNotMatch(
     f.seen[2].messages[0].content,

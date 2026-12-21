@@ -377,7 +377,7 @@ test("manual OAuth callback normalizes decline, token failure, loopback race, ex
   assert.equal(f.app.accounts.flow(declFlow.flowId).status, "failed");
   assert.equal(f.app.accounts.flow(declFlow.flowId).errorCode, "LOGIN_DECLINED");
 
-  // 3. Upstream invalid_grant (lowercase code, no .status) -> 502 OAUTH_LOGIN_FAILED (never 500)
+  // 3. Upstream invalid_grant (lowercase code, HTTP 400) -> 502 OAUTH_INVALID_GRANT with upstreamHttpStatus (never 500, no body leak)
   nextFetch = async () =>
     Response.json({ error: "invalid_grant", error_description: "SECRET_UPSTREAM_MSG" }, { status: 400 });
   const failFlow = await (await f.admin("accounts/login", { method: "POST", body: {} })).json();
@@ -388,11 +388,12 @@ test("manual OAuth callback normalizes decline, token failure, loopback race, ex
   });
   assert.equal(failRes.status, 502);
   const failText = await failRes.text();
-  assert.match(failText, /OAUTH_LOGIN_FAILED/);
+  assert.match(failText, /OAUTH_INVALID_GRANT/);
   assert.doesNotMatch(failText, /SECRET_UPSTREAM_MSG|invalid_grant/);
   await tick();
   assert.equal(f.app.accounts.flow(failFlow.flowId).status, "failed");
-  assert.equal(f.app.accounts.flow(failFlow.flowId).errorCode, "OAUTH_LOGIN_FAILED");
+  assert.equal(f.app.accounts.flow(failFlow.flowId).errorCode, "OAUTH_INVALID_GRANT");
+  assert.equal(f.app.accounts.flow(failFlow.flowId).upstreamHttpStatus, 400);
 
   // 4. Expired flow -> 409 OAUTH_FLOW_EXPIRED and GET poll shows OAUTH_EXPIRED
   const expFlow = await (await f.admin("accounts/login", { method: "POST", body: {} })).json();

@@ -56,8 +56,40 @@ test('denied login never exchanges credentials', async () => {
 test('exchange errors are redacted and cannot masquerade as login success', async () => {
   const session = await startLoopbackLogin(config, { fetchImpl: async () => reply({ error: 'unauthorized_client', error_description: 'PRIVATE_OAUTH_SECRET' }, 401) });
   const url = callback(session); url.search = new URLSearchParams({ state: new URL(session.authorizationUrl).searchParams.get('state'), code: 'fixture-code' });
-  const rejected = assert.rejects(session.done, error => error.code === 'unauthorized_client' && !error.message.includes('PRIVATE'));
-  const response = await fetch(url); assert.equal(response.status, 400); assert.equal((await response.text()).includes('PRIVATE'), false); await rejected;
+  const rejected = assert.rejects(session.done, error => error.code === 'unauthorized_client' && error.upstreamHttpStatus === 401 && !error.message.includes('PRIVATE'));
+  const response = await fetch(url); assert.equal(response.status, 400); const body = await response.text(); assert.equal(body.includes('PRIVATE'), false); assert.match(body, /unauthorized_client.*HTTP 401/); await rejected;
+});
+
+test('upstream 403 access_denied, HTML proxy errors and 200 missing token preserve bounded upstreamHttpStatus', async () => {
+  // 1. 403 access_denied preserves upstreamHttpStatus=403 without echoing error_description
+  const deniedSession = await startLoopbackLogin(config, {
+    fetchImpl: async () => reply({ error: 'access_denied', error_description: 'Account Restricted PRIVATE_DETAIL' }, 403),
+  });
+  const deniedUrl = callback(deniedSession);
+  deniedUrl.search = new URLSearchParams({ state: new URL(deniedSession.authorizationUrl).searchParams.get('state'), code: 'fixture-code' });
+  const deniedRejected = assert.rejects(deniedSession.done, err => err.code === 'access_denied' && err.upstreamHttpStatus === 403 && !err.message.includes('PRIVATE_DETAIL'));
+  const deniedRes = await fetch(deniedUrl);
+  assert.equal(deniedRes.status, 400);
+  const deniedText = await deniedRes.text();
+  assert.match(deniedText, /rejected \(access_denied, HTTP 403\)/);
+  assert.equal(deniedText.includes('PRIVATE_DETAIL'), false);
+  await deniedRejected;
+
+  // 2. HTML 503 from proxy/WAF produces OAUTH_INVALID_RESPONSE with upstreamHttpStatus=503
+  await assert.rejects(
+    refreshNativeCredential(config, 'fixture-refresh', {
+      fetchImpl: async () => new Response('<html>503 Service Unavailable</html>', { status: 503 }),
+    }),
+    err => err.code === 'OAUTH_INVALID_RESPONSE' && err.upstreamHttpStatus === 503,
+  );
+
+  // 3. HTTP 200 JSON missing access_token and error produces OAUTH_INVALID_RESPONSE with upstreamHttpStatus=200
+  await assert.rejects(
+    refreshNativeCredential(config, 'fixture-refresh', {
+      fetchImpl: async () => reply({ token_type: 'Bearer' }, 200),
+    }),
+    err => err.code === 'OAUTH_INVALID_RESPONSE' && err.upstreamHttpStatus === 200,
+  );
 });
 
 test('login timeout and explicit close terminate independently of App', async () => {

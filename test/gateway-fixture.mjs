@@ -57,8 +57,8 @@ export const textFrame = (
           ? [m(30, Buffer.from(attribution))]
           : []),
         v(31, 0),
-        v(41, mode),
-        v(42, thinking),
+        ...(mode !== null && mode !== undefined ? [v(41, mode)] : []),
+        ...(thinking !== null && thinking !== undefined ? [v(42, thinking)] : []),
       ]),
     ),
   );
@@ -182,13 +182,13 @@ export async function fixture({
                 code: "REQUEST_CANCELLED",
                 status: 499,
               });
-            const frameMode = next.mode ?? options.modeCategory;
+            const frameMode = next.mode ?? options.modeCategory ?? 6;
             yield {
               type: "frame",
               bytes: textFrame(
                 typeof next === "string" ? next : next.text,
                 frameMode,
-                next.thinking ?? options.thinkingLevel,
+                next.thinking ?? options.thinkingLevel ?? 1,
                 typeof next === "object" &&
                   next !== null &&
                   Object.hasOwn(next, "attribution")

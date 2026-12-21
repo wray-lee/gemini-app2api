@@ -13,804 +13,20 @@ export const ACCOUNT_APP_RESOURCE = Object.freeze({
   },
 });
 
-export const ACCOUNT_APP_LOCALES = Object.freeze(['en', 'zh-HK', 'zh-CN']);
 
-export function resolveAccountAppLocale(rawLocale) {
-  if (typeof rawLocale !== 'string') return 'en';
-  const cleaned = rawLocale.trim().split(/[.@]/)[0].trim().toLowerCase();
-  if (!cleaned) return 'en';
-  const parts = cleaned.split(/[-_]+/).filter(Boolean);
-  if (parts[0] !== 'zh') return 'en';
-  if (parts.length === 1) return 'zh-CN';
-  // Explicit script wins over region (e.g. zh-Hant-CN -> zh-HK, zh-Hans-HK -> zh-CN).
-  if (parts.includes('hant')) return 'zh-HK';
-  if (parts.includes('hans')) return 'zh-CN';
-  // Reject non-Han scripts such as zh-Latn.
-  if (parts.slice(1).some((p) => /^[a-z]{4}$/.test(p))) return 'en';
-  if (parts.includes('hk') || parts.includes('tw') || parts.includes('mo')) return 'zh-HK';
-  if (parts.includes('cn') || parts.includes('sg')) return 'zh-CN';
-  return 'en';
-}
+import {
+  ACCOUNT_APP_LOCALES,
+  resolveAccountAppLocale,
+  ACCOUNT_APP_I18N,
+  SERIALIZED_I18N,
+} from './account-app-i18n.js';
+import { ACCOUNT_APP_CSS, AVATAR_DATA_URI } from './account-app-styles.js';
 
-export const ACCOUNT_APP_I18N = Object.freeze({
-  updateTitle: { en: 'Bridge runtime updates', 'zh-HK': 'Bridge 版本更新', 'zh-CN': 'Bridge 版本更新' },
-  checkVersion: { en: 'Check npm', 'zh-HK': '檢查更新', 'zh-CN': '检查更新' },
-  versionChecking: { en: 'Checking…', 'zh-HK': '檢查中…', 'zh-CN': '检查中…' },
-  versionNew: { en: 'Update available: {current} → {latest}', 'zh-HK': '有新版本：{current} → {latest}', 'zh-CN': '有新版本：{current} → {latest}' },
-  versionCurrent: { en: 'Installed: {current} · Latest: {latest}', 'zh-HK': '目前版本：{current} · 最新版本：{latest}', 'zh-CN': '当前版本：{current} · 最新版本：{latest}' },
-  versionOffline: { en: 'Could not check npm.', 'zh-HK': '未能從 npm 取得版本資料。', 'zh-CN': '无法从 npm 获取版本信息。' },
-  versionGuide: { en: 'Checks mcp-gemini-app, not the Antigravity plugin. To use the latest runtime, set the npx package to mcp-gemini-app@latest and restart the MCP server when idle.', 'zh-HK': '只檢查 mcp-gemini-app，不包括 Antigravity 插件。若使用 npx，可將套件名稱改為 mcp-gemini-app@latest，等工作完成後再重啟 MCP 伺服器。', 'zh-CN': '只检查 mcp-gemini-app，不包括 Antigravity 插件。使用 npx 时，可将包名改为 mcp-gemini-app@latest，等任务完成后再重启 MCP 服务器。' },
-  updateNotes: { en: 'Release notes', 'zh-HK': '版本說明', 'zh-CN': '版本说明' },
-  copyPackage: { en: 'Copy package name', 'zh-HK': '複製套件名稱', 'zh-CN': '复制包名' },
-  packageCopied: { en: 'Copied', 'zh-HK': '已複製', 'zh-CN': '已复制' },
-  headerSubtitle: Object.freeze({
-    en: 'OAuth HTTP/2 · Separate Gemini App quota',
-    'zh-HK': 'OAuth HTTP/2 · 獨立 Gemini App 額度',
-    'zh-CN': 'OAuth HTTP/2 · 独立 Gemini App 额度',
-  }),
-  langSwitchLabel: Object.freeze({
-    en: 'Language',
-    'zh-HK': '語言',
-    'zh-CN': '语言',
-  }),
-  pillFinishingSignIn: Object.freeze({
-    en: 'Finishing sign-in…',
-    'zh-HK': '正在完成登入…',
-    'zh-CN': '正在完成登录…',
-  }),
-  pillSigningIn: Object.freeze({
-    en: 'Signing in…',
-    'zh-HK': '登入中…',
-    'zh-CN': '登录中…',
-  }),
-  pillSignedIn: Object.freeze({
-    en: 'Signed in',
-    'zh-HK': '已登入',
-    'zh-CN': '已登录',
-  }),
-  pillNotSignedIn: Object.freeze({
-    en: 'Not signed in',
-    'zh-HK': '未登入',
-    'zh-CN': '未登录',
-  }),
-  checkingAccountStatus: Object.freeze({
-    en: 'Checking Gemini App account status…',
-    'zh-HK': '正在檢查 Gemini App 帳號狀態…',
-    'zh-CN': '正在检查 Gemini App 账号状态…',
-  }),
-  exchangingToken: Object.freeze({
-    en: 'Exchanging scoped Gemini token…',
-    'zh-HK': '正在換取 Gemini 授權權杖…',
-    'zh-CN': '正在换取 Gemini 授权令牌…',
-  }),
-  chooseOpenSignIn: Object.freeze({
-    en: 'Choose how to open Google sign-in',
-    'zh-HK': '選擇開啟 Google 登入的方式',
-    'zh-CN': '选择打开 Google 登录的方式',
-  }),
-  finalizingDesc: Object.freeze({
-    en: 'Almost done. Verifying subscription tier and saving local credentials.',
-    'zh-HK': '即將完成，正在驗證訂閱方案並儲存本機憑證。',
-    'zh-CN': '即将完成，正在验证订阅方案并保存本地凭据。',
-  }),
-  pendingDesc: Object.freeze({
-    en: 'Open in your default browser or copy the link to paste into another browser profile. This panel updates automatically once sign-in completes.',
-    'zh-HK': '可直接在預設瀏覽器中開啟，或複製連結貼至其他瀏覽器設定檔。登入完成後此面板會自動更新。',
-    'zh-CN': '可在默认浏览器中打开，或复制链接粘贴到其他浏览器配置文件。登录完成后此面板会自动更新。',
-  }),
-  openGoogleSignIn: Object.freeze({
-    en: 'Open Google Sign-In',
-    'zh-HK': '開啟 Google 登入',
-    'zh-CN': '打开 Google 登录',
-  }),
-  copyLink: Object.freeze({
-    en: 'Copy Link',
-    'zh-HK': '複製連結',
-    'zh-CN': '复制链接',
-  }),
-  copied: Object.freeze({
-    en: 'Copied',
-    'zh-HK': '已複製',
-    'zh-CN': '已复制',
-  }),
-  cancel: Object.freeze({
-    en: 'Cancel',
-    'zh-HK': '取消',
-    'zh-CN': '取消',
-  }),
-  headlessCallbackSummary: Object.freeze({
-    en: 'Headless / SSH? Paste localhost redirect URL',
-    'zh-HK': '無頭環境 / SSH？貼上 localhost 回呼網址',
-    'zh-CN': '无头环境 / SSH？粘贴 localhost 回调 URL',
-  }),
-  submit: Object.freeze({
-    en: 'Submit',
-    'zh-HK': '提交',
-    'zh-CN': '提交',
-  }),
-  manualCopyAriaLabel: Object.freeze({
-    en: 'Google sign-in URL',
-    'zh-HK': 'Google 登入網址',
-    'zh-CN': 'Google 登录链接',
-  }),
-  signedOutIntro: Object.freeze({
-    en: 'Sign in with your Google account to use Gemini App quota (Neon, Carbon, Helium, Google Search, Nano Banana image generation, Lyria music, Veo video/GIF, and YouTube analysis) from Antigravity.',
-    'zh-HK': '登入您的 Google 帳號，即可在 Antigravity 中使用 Gemini App 額度（Neon、Carbon、Helium、Google 搜尋、Nano Banana 圖片生成、Lyria 音樂、Veo 影片/GIF 與 YouTube 分析）。',
-    'zh-CN': '登录你的 Google 账号，即可在 Antigravity 中使用 Gemini App 额度（Neon、Carbon、Helium、Google 搜索、Nano Banana 生图、Lyria 音乐、Veo 视频/GIF 与 YouTube 分析）。',
-  }),
-  acceptTermsCheckbox: Object.freeze({
-    en: 'Accept Gemini ToS (off: sign in only; you can accept later from the Account card or the official Gemini App).',
-    'zh-HK': '同時接受 Gemini 服務條款（未勾選則僅登入；之後可隨時在帳號卡片或官方 Gemini App 中接受）。',
-    'zh-CN': '同时接受 Gemini 服务条款（不勾选仅登录；之后可随时在账号卡片或官方 Gemini App 中接受）。',
-  }),
-  startingSignIn: Object.freeze({
-    en: 'Starting…',
-    'zh-HK': '正在啟動…',
-    'zh-CN': '正在启动…',
-  }),
-  signInWithGoogle: Object.freeze({
-    en: 'Sign in with Google',
-    'zh-HK': '以 Google 登入',
-    'zh-CN': '使用 Google 登录',
-  }),
-  accountSection: Object.freeze({
-    en: 'Account',
-    'zh-HK': '帳號',
-    'zh-CN': '账号',
-  }),
-  externalAuthBadge: Object.freeze({
-    en: 'External auth',
-    'zh-HK': '外部憑證',
-    'zh-CN': '外部凭据',
-  }),
-  signedInEmailUnavailable: Object.freeze({
-    en: 'Signed in (email unavailable)',
-    'zh-HK': '已登入（無法取得電郵）',
-    'zh-CN': '已登录（无法获取邮箱）',
-  }),
-  unconfirmedTier: Object.freeze({
-    en: 'Unconfirmed tier',
-    'zh-HK': '未確認方案',
-    'zh-CN': '未确认方案',
-  }),
-  externalAuthBanner: Object.freeze({
-    en: 'Using a read-only external auth file (GEMINI_MCP_AUTH_PATH). Sign-in and sign-out are managed externally.',
-    'zh-HK': '目前使用唯讀外部憑證檔（GEMINI_MCP_AUTH_PATH），登入與登出需由外部管理。',
-    'zh-CN': '当前使用只读外部凭据文件（GEMINI_MCP_AUTH_PATH），登录与退出需在外部管理。',
-  }),
-  confirmSignOut: Object.freeze({
-    en: 'Confirm Sign Out',
-    'zh-HK': '確認登出',
-    'zh-CN': '确认退出登录',
-  }),
-  signOut: Object.freeze({
-    en: 'Sign Out',
-    'zh-HK': '登出',
-    'zh-CN': '退出登录',
-  }),
-  keepSignedIn: Object.freeze({
-    en: 'Keep Signed In',
-    'zh-HK': '保持登入',
-    'zh-CN': '保持登录',
-  }),
-  geminiTermsLabel: Object.freeze({
-    en: 'Gemini terms',
-    'zh-HK': 'Gemini 條款',
-    'zh-CN': 'Gemini 条款',
-  }),
-  termsAcceptedVersion: Object.freeze({
-    en: 'Acceptance recorded (v{version})',
-    'zh-HK': '已記錄接受（v{version}）',
-    'zh-CN': '已记录接受（v{version}）',
-  }),
-  termsAcceptedPlain: Object.freeze({
-    en: 'Acceptance recorded',
-    'zh-HK': '已記錄接受',
-    'zh-CN': '已记录接受',
-  }),
-  termsSummaryOptional: Object.freeze({
-    en: 'Troubleshooting & Gemini Terms (optional)',
-    'zh-HK': '疑難排解與 Gemini 條款（可選）',
-    'zh-CN': '故障排查与 Gemini 条款（可选）',
-  }),
-  termsNotConfirmedDesc: Object.freeze({
-    en: 'If Gemini already works with this account, no action is needed. Local acceptance record unavailable (not confirmed locally).',
-    'zh-HK': '若此帳號已可正常使用 Gemini，則無需任何操作。本機暫無條款接受紀錄。',
-    'zh-CN': '如果该账号已经可以正常使用 Gemini，则无需任何操作。本地暂无条款接受记录。',
-  }),
-  confirmAcceptTerms: Object.freeze({
-    en: 'I agree · accept terms',
-    'zh-HK': '我同意 · 接受條款',
-    'zh-CN': '我同意 · 接受条款',
-  }),
-  acceptTermsBtn: Object.freeze({
-    en: 'Accept terms',
-    'zh-HK': '接受條款',
-    'zh-CN': '接受条款',
-  }),
-  toolRoutingSection: Object.freeze({
-    en: 'Tool Routing',
-    'zh-HK': '工具路由',
-    'zh-CN': '工具路由',
-  }),
-  profileBadge: Object.freeze({
-    en: 'profile: {profile}',
-    'zh-HK': '設定檔：{profile}',
-    'zh-CN': '配置档：{profile}',
-  }),
-  settingsUnreadable: Object.freeze({
-    en: 'Settings file is unreadable. Reset settings to restore defaults.',
-    'zh-HK': '設定檔無法讀取，請重設設定以還原預設值。',
-    'zh-CN': '配置文件无法读取，请重置设置以恢复默认值。',
-  }),
-  resetSettings: Object.freeze({
-    en: 'Reset Settings',
-    'zh-HK': '重設設定',
-    'zh-CN': '重置设置',
-  }),
-  toolRoutingFoot: Object.freeze({
-    en: 'When ON, ask Antigravity normally to generate images, music, or videos/GIFs, search the web, or summarize YouTube links; it routes through your Gemini App quota automatically. Turn OFF to use built-in tools.',
-    'zh-HK': '開啟後，日常直接請 Antigravity 生成圖片、音樂、影片/GIF、搜尋網頁或摘要 YouTube，即會自動使用您的 Gemini App 額度；關閉則改回內建工具。',
-    'zh-CN': '开启后，平时直接让 Antigravity 生图、生成音乐、生成视频/GIF、网页搜索或总结 YouTube，即自动走你的 Gemini App 额度；关闭则回退内置工具。',
-  }),
-  featureImageLabel: Object.freeze({
-    en: 'Image Generation (Nano Banana)',
-    'zh-HK': '圖片生成（Nano Banana）',
-    'zh-CN': '图像生成（Nano Banana）',
-  }),
-  featureImageDesc: Object.freeze({
-    en: 'Use Gemini App instead of built-in image-generator for creating and editing images.',
-    'zh-HK': '使用 Gemini App 取代內建圖片生成工具進行圖片生成與編輯。',
-    'zh-CN': '使用 Gemini App 替代内置生图工具进行图像生成与编辑。',
-  }),
-  featureMusicLabel: Object.freeze({
-    en: 'Music Generation (Lyria)',
-    'zh-HK': '音樂生成（Lyria）',
-    'zh-CN': '音乐生成（Lyria）',
-  }),
-  featureMusicDesc: Object.freeze({
-    en: 'Use Gemini App native Lyria 3.5 to generate full MP3/MP4 music tracks with album cover art.',
-    'zh-HK': '使用 Gemini App 原生 Lyria 3.5 生成完整 MP3/MP4 音樂及專輯封面。',
-    'zh-CN': '使用 Gemini App 原生 Lyria 3.5 生成完整 MP3/MP4 音乐及专辑封面。',
-  }),
-  featureVideoLabel: Object.freeze({
-    en: 'Video & GIF Generation (Veo)',
-    'zh-HK': '影片及 GIF 生成（Veo）',
-    'zh-CN': '视频与 GIF 生成（Veo）',
-  }),
-  featureVideoDesc: Object.freeze({
-    en: 'Use Gemini App native Veo to generate 16:9 / 9:16 MP4 videos with audio or animated GIFs (temporary chat; works even when History is off).',
-    'zh-HK': '使用 Gemini App 原生 Veo 生成 16:9 / 9:16 含音訊 MP4 影片或動態 GIF（暫時對話模式，即使關閉對話記錄亦可使用）。',
-    'zh-CN': '使用 Gemini App 原生 Veo 生成 16:9 / 9:16 带音频 MP4 视频或动态 GIF（临时对话模式，即使关闭对话记录也可使用）。',
-  }),
-  featureSearchLabel: Object.freeze({
-    en: 'Google Search',
-    'zh-HK': 'Google 搜尋',
-    'zh-CN': 'Google 搜索',
-  }),
-  featureSearchDesc: Object.freeze({
-    en: 'Use Gemini App instead of built-in web search for live search queries with citations.',
-    'zh-HK': '使用 Gemini App 取代內建網頁搜尋，取得即時搜尋結果與來源引用。',
-    'zh-CN': '使用 Gemini App 替代内置网页搜索，获取实时搜索结果与来源引用。',
-  }),
-  featureYoutubeLabel: Object.freeze({
-    en: 'YouTube Summary',
-    'zh-HK': 'YouTube 總結',
-    'zh-CN': 'YouTube 总结',
-  }),
-  featureYoutubeDesc: Object.freeze({
-    en: 'Opt-in: summarize public YouTube videos via Gemini App (non-temporary chat with best-effort cleanup; untrusted video content can carry prompt-injection risks when Workspace extensions are connected).',
-    'zh-HK': '自選開啟：透過 Gemini App 總結公開 YouTube 影片（非暫時對話並盡力清理；連接 Workspace 擴充時不受信任影片內容可能存在提示詞注入風險）。',
-    'zh-CN': '按需开启：通过 Gemini App 总结公开 YouTube 视频（非临时对话并尽力清理；连接 Workspace 扩展时不受信任的视频内容可能存在提示词注入风险）。',
-  }),
-  workerSection: Object.freeze({
-    en: 'Worker Subagent',
-    'zh-HK': 'Worker 子代理',
-    'zh-CN': 'Worker 子代理',
-  }),
-  workerDefaultModel: Object.freeze({
-    en: 'Default model',
-    'zh-HK': '預設模型',
-    'zh-CN': '默认模型',
-  }),
-  workerDefaultModelDesc: Object.freeze({
-    en: 'Used when gemini-app-worker runs without an explicit model.',
-    'zh-HK': '當 gemini-app-worker 未指定模型時預設使用。',
-    'zh-CN': '当 gemini-app-worker 未指定模型时默认使用。',
-  }),
-  workerDefaultModelAria: Object.freeze({
-    en: 'Worker subagent default model',
-    'zh-HK': 'Worker 子代理預設模型',
-    'zh-CN': 'Worker 子代理默认模型',
-  }),
-  workerAutoByPlan: Object.freeze({
-    en: 'Auto (by plan)',
-    'zh-HK': '自動（按方案）',
-    'zh-CN': '自动（按方案）',
-  }),
-  workerAutoByPlanResolved: Object.freeze({
-    en: 'Auto (by plan: {model})',
-    'zh-HK': '自動（按方案：{model}）',
-    'zh-CN': '自动（按方案：{model}）',
-  }),
-  workerModelUnavailableOpt: Object.freeze({
-    en: '{model} (unavailable on this plan)',
-    'zh-HK': '{model}（目前方案不適用）',
-    'zh-CN': '{model}（当前方案不可用）',
-  }),
-  workerModelFallbackNote: Object.freeze({
-    en: 'Saved model "{saved}" is unavailable on {tier}; currently falling back to {fallback}.',
-    'zh-HK': '已儲存模型「{saved}」在 {tier} 不適用，目前暫時回退至 {fallback}。',
-    'zh-CN': '已保存模型“{saved}”在 {tier} 中不可用，当前回退至 {fallback}。',
-  }),
-  thisPlan: Object.freeze({
-    en: 'this plan',
-    'zh-HK': '目前方案',
-    'zh-CN': '当前方案',
-  }),
-  usageAndModelsSection: Object.freeze({
-    en: 'Usage & Models',
-    'zh-HK': '額度與模型',
-    'zh-CN': '额度与模型',
-  }),
-  refreshing: Object.freeze({
-    en: 'Refreshing…',
-    'zh-HK': '重新整理中…',
-    'zh-CN': '刷新中…',
-  }),
-  refresh: Object.freeze({
-    en: 'Refresh',
-    'zh-HK': '重新整理',
-    'zh-CN': '刷新',
-  }),
-  availableModelsSummary: Object.freeze({
-    en: 'Available models ({count})',
-    'zh-HK': '可用模型（{count}）',
-    'zh-CN': '可用模型（{count}）',
-  }),
-  tierNotConfirmedDesc: Object.freeze({
-    en: 'Subscription tier not yet confirmed. Click Refresh to detect eligible models.',
-    'zh-HK': '訂閱方案尚未確認，按「重新整理」即可偵測可用模型。',
-    'zh-CN': '订阅方案尚未确认，点击“刷新”即可检测可用模型。',
-  }),
-  clickRefreshQuota: Object.freeze({
-    en: 'Click Refresh to fetch live Google Gemini rolling usage windows.',
-    'zh-HK': '按「重新整理」即可讀取即時 Google Gemini 滾動額度視窗。',
-    'zh-CN': '点击“刷新”即可获取实时 Google Gemini 滚动额度窗口。',
-  }),
-  quotaUsageWindow: Object.freeze({
-    en: 'Usage window',
-    'zh-HK': '使用視窗',
-    'zh-CN': '使用窗口',
-  }),
-  quotaPercentLeft: Object.freeze({
-    en: '{pct}% left',
-    'zh-HK': '剩餘 {pct}%',
-    'zh-CN': '剩余 {pct}%',
-  }),
-  quotaResets: Object.freeze({
-    en: 'resets {reset}',
-    'zh-HK': '重置於 {reset}',
-    'zh-CN': '重置于 {reset}',
-  }),
-  quotaAvailable: Object.freeze({
-    en: 'Available',
-    'zh-HK': '可用',
-    'zh-CN': '可用',
-  }),
-  footerNote: Object.freeze({
-    en: 'Official Google OAuth + native HTTP/2. Zero browser cookies or Keychain scraping. Unofficial interoperability tool.',
-    'zh-HK': '官方 Google OAuth + 原生 HTTP/2，絕不讀取瀏覽器 Cookie 或鑰匙圈。非官方互通工具。',
-    'zh-CN': '官方 Google OAuth + 原生 HTTP/2，不读取浏览器 Cookie 或钥匙串。非官方互通工具。',
-  }),
-  bannerSignedInAs: Object.freeze({
-    en: 'Signed in as {email}.',
-    'zh-HK': '已登入為 {email}。',
-    'zh-CN': '已登录为 {email}。',
-  }),
-  bannerSignedIn: Object.freeze({
-    en: 'Signed in to Google Gemini.',
-    'zh-HK': '已登入 Google Gemini。',
-    'zh-CN': '已登录 Google Gemini。',
-  }),
-  bannerOperationFailed: Object.freeze({
-    en: 'Operation failed',
-    'zh-HK': '操作失敗',
-    'zh-CN': '操作失败',
-  }),
-  bannerRequestFailed: Object.freeze({
-    en: 'Request failed',
-    'zh-HK': '請求失敗',
-    'zh-CN': '请求失败',
-  }),
-  bannerOperationCancelled: Object.freeze({
-    en: 'Operation was cancelled.',
-    'zh-HK': '操作已取消。',
-    'zh-CN': '操作已取消。',
-  }),
-  bannerUntrustedOpenUrl: Object.freeze({
-    en: 'Refused to open an untrusted sign-in URL.',
-    'zh-HK': '已拒絕開啟不受信任的登入網址。',
-    'zh-CN': '已拒绝打开不受信任的登录链接。',
-  }),
-  bannerBrowserDidNotOpen: Object.freeze({
-    en: 'Browser did not auto-open. Click "Copy Link" below and open it in your browser.',
-    'zh-HK': '瀏覽器未自動開啟，請點擊下方「複製連結」並在瀏覽器中開啟。',
-    'zh-CN': '浏览器未自动打开，请点击下方“复制链接”并在浏览器中打开。',
-  }),
-  bannerUntrustedCopyUrl: Object.freeze({
-    en: 'Refused to copy an untrusted sign-in URL.',
-    'zh-HK': '已拒絕複製不受信任的登入網址。',
-    'zh-CN': '已拒绝复制不受信任的登录链接。',
-  }),
-  bannerUrlCopied: Object.freeze({
-    en: 'Sign-in URL copied to clipboard.',
-    'zh-HK': '已複製登入連結至剪貼簿。',
-    'zh-CN': '已复制登录链接到剪贴板。',
-  }),
-  bannerClipboardBlocked: Object.freeze({
-    en: 'Clipboard access is blocked here. Select and copy the sign-in URL below.',
-    'zh-HK': '目前環境已封鎖剪貼簿存取，請直接選取並複製下方的登入網址。',
-    'zh-CN': '当前环境已限制剪贴板访问，请直接选中并复制下方登录链接。',
-  }),
-  bannerLoadStatusFailed: Object.freeze({
-    en: 'Could not load account status.',
-    'zh-HK': '無法載入帳號狀態。',
-    'zh-CN': '无法加载账号状态。',
-  }),
-  bannerHostConnectFailed: Object.freeze({
-    en: 'Failed to connect to host: {detail}',
-    'zh-HK': '無法連線到宿主環境：{detail}',
-    'zh-CN': '无法连接到宿主环境：{detail}',
-  }),
-  unknownError: Object.freeze({
-    en: 'unknown error',
-    'zh-HK': '未知錯誤',
-    'zh-CN': '未知错误',
-  }),
-  headerSubtitleGateway: Object.freeze({
-    en: 'Gateway Mode · Multi-account pool & failover',
-    'zh-HK': 'Gateway 模式 · 多帳號池與自動故障轉移',
-    'zh-CN': 'Gateway 模式 · 多账号池与自动故障转移',
-  }),
-  connectionModeLabel: Object.freeze({
-    en: 'Connection Mode',
-    'zh-HK': '連線模式',
-    'zh-CN': '连接模式',
-  }),
-  modeDirectOAuth: Object.freeze({
-    en: 'Direct OAuth',
-    'zh-HK': '直連 OAuth',
-    'zh-CN': '直连 OAuth',
-  }),
-  modeGateway: Object.freeze({
-    en: 'Gateway',
-    'zh-HK': 'Gateway',
-    'zh-CN': 'Gateway',
-  }),
-  pillGatewayConnected: Object.freeze({
-    en: 'Gateway connected',
-    'zh-HK': 'Gateway 已連線',
-    'zh-CN': 'Gateway 已连接',
-  }),
-  pillGatewayPoolNotReady: Object.freeze({
-    en: 'Pool not ready',
-    'zh-HK': '帳號池未就緒',
-    'zh-CN': '账号池未就绪',
-  }),
-  pillGatewayError: Object.freeze({
-    en: 'Connection error',
-    'zh-HK': '連線錯誤',
-    'zh-CN': '连接错误',
-  }),
-  pillGatewayConfigured: Object.freeze({
-    en: 'Gateway configured',
-    'zh-HK': '已設定 Gateway',
-    'zh-CN': '已配置 Gateway',
-  }),
-  pillGatewayNotConfigured: Object.freeze({
-    en: 'Not configured',
-    'zh-HK': '尚未設定',
-    'zh-CN': '未配置',
-  }),
-  gatewaySection: Object.freeze({
-    en: 'Gateway Connection',
-    'zh-HK': 'Gateway 連線',
-    'zh-CN': 'Gateway 连接',
-  }),
-  gatewayTierAccounts: Object.freeze({
-    en: '{count} acc',
-    'zh-HK': '{count} 個帳號',
-    'zh-CN': '{count} 个账号',
-  }),
-  gatewayTierAccountsPartial: Object.freeze({
-    en: '{total} acc ({snaps} recorded)',
-    'zh-HK': '{total} 個帳號（{snaps} 個已記錄）',
-    'zh-CN': '{total} 个账号（{snaps} 个已记录）',
-  }),
-  gatewayTierNonPctSnapshot: Object.freeze({
-    en: 'Quota snapshot recorded (inspect in Gateway /admin)',
-    'zh-HK': '已記錄額度快照（請於 Gateway /admin 檢視詳情）',
-    'zh-CN': '已记录额度快照（请在 Gateway /admin 查看详情）',
-  }),
-  gatewayTierAvgMin: Object.freeze({
-    en: 'avg {avg}% · min {min}%',
-    'zh-HK': '平均 {avg}% · 最低 {min}%',
-    'zh-CN': '平均 {avg}% · 最低 {min}%',
-  }),
-  gatewayTierNoSnapshot: Object.freeze({
-    en: 'No saved quota snapshot yet',
-    'zh-HK': '尚未記錄額度快照',
-    'zh-CN': '尚未记录额度快照',
-  }),
-  gatewayNoSnapshotsHint: Object.freeze({
-    en: 'No quota snapshots recorded yet. Refresh accounts in Gateway /admin to view per-tier usage.',
-    'zh-HK': '尚未記錄任何額度快照，請於 Gateway /admin 帳號頁重新整理後再檢視各方案用量。',
-    'zh-CN': '尚未记录任何额度快照，请在 Gateway /admin 账号页刷新后再查看各方案用量。',
-  }),
-  workerAutoGatewayDefaultResolved: Object.freeze({
-    en: 'Auto (Gateway: {model})',
-    'zh-HK': '自動（Gateway：{model}）',
-    'zh-CN': '自动（Gateway：{model}）',
-  }),
-  gatewayIntro: Object.freeze({
-    en: 'Connect to a local or remote gemini-app2api Gateway to share its multi-account pool, automatic failover, and per-tier quota.',
-    'zh-HK': '連線至本機或遠端 gemini-app2api Gateway，即可共用多帳號池、自動故障轉移與分方案額度。',
-    'zh-CN': '连接到本地或远程 gemini-app2api Gateway，即可共享多账号池、自动故障转移与分方案额度。',
-  }),
-  gatewayUrlLabel: Object.freeze({
-    en: 'Gateway URL',
-    'zh-HK': 'Gateway 網址',
-    'zh-CN': 'Gateway 地址',
-  }),
-  gatewayApiKeyLabel: Object.freeze({
-    en: 'API Key',
-    'zh-HK': 'API 金鑰',
-    'zh-CN': 'API 密钥',
-  }),
-  gatewayApiKeySavedPlaceholder: Object.freeze({
-    en: 'Saved ({mask}) — leave blank to keep',
-    'zh-HK': '已儲存（{mask}）— 留空以保留現有金鑰',
-    'zh-CN': '已保存（{mask}）— 留空以保留现有密钥',
-  }),
-  gatewayApiKeyOptionalPlaceholder: Object.freeze({
-    en: 'Bearer API key (optional for keyless gateways)',
-    'zh-HK': 'Bearer API 金鑰（無金鑰 Gateway 可留空）',
-    'zh-CN': 'Bearer API 密钥（无密钥 Gateway 可留空）',
-  }),
-  gatewaySaveAndTest: Object.freeze({
-    en: 'Save & Test',
-    'zh-HK': '儲存並測試',
-    'zh-CN': '保存并测试',
-  }),
-  gatewaySaving: Object.freeze({
-    en: 'Connecting…',
-    'zh-HK': '連線中…',
-    'zh-CN': '连接中…',
-  }),
-  gatewayTestBtn: Object.freeze({
-    en: 'Test',
-    'zh-HK': '測試連線',
-    'zh-CN': '测试连接',
-  }),
-  gatewayClearBtn: Object.freeze({
-    en: 'Clear',
-    'zh-HK': '清除',
-    'zh-CN': '清除',
-  }),
-  gatewayClearKeyCheckbox: Object.freeze({
-    en: 'Remove saved API key on save',
-    'zh-HK': '儲存時移除已儲存的 API 金鑰',
-    'zh-CN': '保存时移除已保存的 API 密钥',
-  }),
-  gatewayUrlRequired: Object.freeze({
-    en: 'Enter a Gateway URL (for example http://127.0.0.1:18989).',
-    'zh-HK': '請輸入 Gateway 網址（例如 http://127.0.0.1:18989）。',
-    'zh-CN': '请输入 Gateway 地址（例如 http://127.0.0.1:18989）。',
-  }),
-  gatewayPoolSection: Object.freeze({
-    en: 'Pool Status & Models',
-    'zh-HK': '帳號池狀態與模型',
-    'zh-CN': '账号池状态与模型',
-  }),
-  gatewayReadyLabel: Object.freeze({
-    en: 'Pool ready',
-    'zh-HK': '帳號池就緒',
-    'zh-CN': '账号池就绪',
-  }),
-  gatewayReadyYes: Object.freeze({
-    en: 'Yes',
-    'zh-HK': '是',
-    'zh-CN': '是',
-  }),
-  gatewayReadyNo: Object.freeze({
-    en: 'No',
-    'zh-HK': '否',
-    'zh-CN': '否',
-  }),
-  gatewayAccountsLabel: Object.freeze({
-    en: 'Eligible accounts',
-    'zh-HK': '可用帳號',
-    'zh-CN': '可用账号',
-  }),
-  gatewayAccountsValue: Object.freeze({
-    en: '{eligible} / {total} total ({verified} verified)',
-    'zh-HK': '{eligible} / 共 {total} 個（{verified} 個已驗證）',
-    'zh-CN': '{eligible} / 共 {total} 个（{verified} 个已验证）',
-  }),
-  gatewayTiersLabel: Object.freeze({
-    en: 'Subscription tiers',
-    'zh-HK': '訂閱方案分佈',
-    'zh-CN': '订阅方案分布',
-  }),
-  gatewayClickRefresh: Object.freeze({
-    en: 'Click Test or Refresh to check Gateway connection and pool status.',
-    'zh-HK': '點擊「測試連線」或「重新整理」以檢查 Gateway 連線與帳號池狀態。',
-    'zh-CN': '点击“测试连接”或“刷新”以检查 Gateway 连接与账号池状态。',
-  }),
-  gatewayDirectPreservedHint: Object.freeze({
-    en: 'Your Direct OAuth sign-in is kept intact — you can switch back anytime.',
-    'zh-HK': '您的直連 OAuth 登入狀態仍會保留，隨時可切換返回。',
-    'zh-CN': '你的直连 OAuth 登录状态仍会保留，随时可切换返回。',
-  }),
-  workerAutoGatewayDefault: Object.freeze({
-    en: 'Auto (Gateway default)',
-    'zh-HK': '自動（依 Gateway 預設）',
-    'zh-CN': '自动（按 Gateway 默认）',
-  }),
-  footerNoteGateway: Object.freeze({
-    en: 'Gateway mode forwards requests to your configured Gateway (/v1/* & optional /mcp quota). Credentials stay on the Gateway.',
-    'zh-HK': 'Gateway 模式會將請求轉發至您設定的 Gateway（/v1/* 與選用 /mcp 額度查詢），Google 憑證僅保留於 Gateway 端。',
-    'zh-CN': 'Gateway 模式会将请求转发至你配置的 Gateway（/v1/* 与可选 /mcp 额度查询），Google 凭据仅保留在 Gateway 端。',
-  }),
-  privacyCardTitle: Object.freeze({
-    en: 'Chat privacy & Gemini History',
-    'zh-HK': '對話私隱與 Gemini 記錄',
-    'zh-CN': '对话隐私与 Gemini 历史记录',
-  }),
-  privacyNoticeHeadline: Object.freeze({
-    en: 'Explicit models require Gemini History on',
-    'zh-HK': '明確指定模型需要開啟 Gemini 記錄',
-    'zh-CN': '明确指定模型需要开启 Gemini 历史记录',
-  }),
-  privacyNoticeBody: Object.freeze({
-    en: 'Neon, Helium and Carbon — and YouTube summary — require Gemini History on and run as normal Gemini conversations, so prompts, code and tool results may be saved in this account. Prefer a dedicated Google account for coding agents. Auto, Search, Image, Music and Video use temporary chat.',
-    'zh-HK': 'Neon、Helium、Carbon 與 YouTube 摘要需開啟 Gemini 記錄並以一般對話執行，提示詞、程式碼及工具結果可能會保存於此帳戶，建議使用專用 Google 帳戶；Auto、搜尋、圖片、音樂與影片使用暫時對話。',
-    'zh-CN': 'Neon、Helium、Carbon 与 YouTube 摘要需开启 Gemini 历史记录并以普通对话运行，提示词、代码及工具结果可能保存于此账号，建议使用专用 Google 账号；Auto、搜索、图片、音乐与视频使用临时对话。',
-  }),
-  privacyNoticeFoot: Object.freeze({
-    en: 'If Gemini History is turned off, Google forces Auto model selection and explicit models / YouTube will fail. This panel never changes Google account settings automatically — History and Memory changes always require your explicit confirmation.',
-    'zh-HK': '若關閉 Gemini 記錄，Google 會強制使用 Auto 模型，導致明確指定模型與 YouTube 摘要失敗。此面板不會自動更改 Google 帳戶設定，所有記錄或記憶變更均需您明確確認。',
-    'zh-CN': '若关闭 Gemini 历史记录，Google 会强制使用 Auto 模型，导致明确指定模型与 YouTube 摘要失败。此面板不会自动更改 Google 账号设置，所有历史记录或记忆变更均需你明确确认。',
-  }),
-  historyGatewayHeadline: Object.freeze({
-    en: 'Chats sent through the Gateway pool follow pool account settings',
-    'zh-HK': '經 Gateway 帳號池發送的對話依帳號池設定執行',
-    'zh-CN': '经 Gateway 账号池发送的对话按账号池设置运行',
-  }),
-  historyGatewayBody: Object.freeze({
-    en: 'Explicit models (Neon, Helium, Carbon) require Gemini History on and run as ordinary Gemini chats on the pool accounts; Auto, Search, Image, Music and Video use temporary chat. Gateway mode keeps credentials on the Gateway, so this panel never queries a Google account — check account status in the Gateway Admin Panel → Accounts.',
-    'zh-HK': '明確指定模型（Neon、Helium、Carbon）需帳號池開啟 Gemini 記錄並以普通對話執行；Auto、搜尋、圖片、音樂與影片使用暫時對話。Gateway 模式憑證留在 Gateway 端，此面板不會查詢 Google 帳戶，請在 Gateway Admin Panel → Accounts 查看狀態。',
-    'zh-CN': '明确指定模型（Neon、Helium、Carbon）需账号池开启 Gemini 历史记录并以普通对话运行；Auto、搜索、图片、音乐与视频使用临时对话。Gateway 模式凭据留在 Gateway 端，此面板不会查询 Google 账号，请在 Gateway Admin Panel → Accounts 查看状态。',
-  }),
-  historyLabelNotChecked: Object.freeze({
-    en: 'Not checked',
-    'zh-HK': '未查詢',
-    'zh-CN': '未查询',
-  }),
-  historyLabelOn: Object.freeze({
-    en: 'History on',
-    'zh-HK': '記錄已開啟',
-    'zh-CN': '历史已开启',
-  }),
-  historyLabelOff: Object.freeze({
-    en: 'History off',
-    'zh-HK': '記錄已關閉',
-    'zh-CN': '历史已关闭',
-  }),
-  historyLabelUnknown: Object.freeze({
-    en: 'History unknown',
-    'zh-HK': '記錄未能確認',
-    'zh-CN': '历史未能确认',
-  }),
-  historyLastChecked: Object.freeze({
-    en: 'Last checked: {time}',
-    'zh-HK': '上次查詢：{time}',
-    'zh-CN': '上次查询：{time}',
-  }),
-  historyStatusNotChecked: Object.freeze({
-    en: 'History setting has not been checked yet. Nothing is queried automatically.',
-    'zh-HK': '尚未查詢記錄設定，面板不會自動查詢。',
-    'zh-CN': '尚未查询历史记录设置，面板不会自动查询。',
-  }),
-  historyOffTitle: Object.freeze({
-    en: 'Gemini History is turned off',
-    'zh-HK': 'Gemini 記錄已關閉',
-    'zh-CN': 'Gemini 历史记录已关闭',
-  }),
-  historyOffWarning: Object.freeze({
-    en: 'Google forces Auto model selection while Gemini History is off — explicit models (Neon, Helium, Carbon) and YouTube summary will fail until you turn History on below or at Google Gemini Activity.',
-    'zh-HK': '關閉 Gemini 記錄時，Google 會強制使用 Auto 模型，導致明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要失敗。可在下方一鍵開啟記錄，或前往 Google Gemini 活動記錄設定。',
-    'zh-CN': '关闭 Gemini 历史记录时，Google 会强制使用 Auto 模型，导致明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要失败。可在下方一键开启历史记录，或前往 Google Gemini 活动记录设置。',
-  }),
-  historyRowLabel: Object.freeze({
-    en: 'Gemini History',
-    'zh-HK': 'Gemini 記錄',
-    'zh-CN': 'Gemini 历史记录',
-  }),
-  historyTurnOnBtn: Object.freeze({
-    en: 'Turn on History',
-    'zh-HK': '開啟記錄',
-    'zh-CN': '开启历史记录',
-  }),
-  historyTurnOffBtn: Object.freeze({
-    en: 'Turn off History',
-    'zh-HK': '關閉記錄',
-    'zh-CN': '关闭历史记录',
-  }),
-  historyConfirmTurnOn: Object.freeze({
-    en: 'Confirm turn on',
-    'zh-HK': '確認開啟',
-    'zh-CN': '确认开启',
-  }),
-  historyConfirmTurnOff: Object.freeze({
-    en: 'Confirm turn off',
-    'zh-HK': '確認關閉',
-    'zh-CN': '确认关闭',
-  }),
-  historyConfirmOnDesc: Object.freeze({
-    en: 'Turns on Gemini History for this Google account so explicit models (Neon, Helium, Carbon) and YouTube summary work. Prompts and tool results may be saved in Gemini Activity.',
-    'zh-HK': '為此 Google 帳戶開啟 Gemini 記錄，使明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要可正常運作。提示詞與工具結果可能會保存於 Gemini 活動記錄。',
-    'zh-CN': '为此 Google 账号开启 Gemini 历史记录，使明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要正常运行。提示词与工具结果可能保存在 Gemini 活动记录中。',
-  }),
-  historyConfirmOffDesc: Object.freeze({
-    en: 'Turns off Gemini History for this Google account. Google will force Auto model selection, so explicit models (Neon, Helium, Carbon) and YouTube summary will fail until turned back on.',
-    'zh-HK': '為此 Google 帳戶關閉 Gemini 記錄。關閉後 Google 會強制使用 Auto 模型，明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要將失敗，直到重新開啟。',
-    'zh-CN': '为此 Google 账号关闭 Gemini 历史记录。关闭后 Google 会强制使用 Auto 模型，明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要将失败，直到重新开启。',
-  }),
-  privacyRecheckBtn: Object.freeze({
-    en: 'Re-check',
-    'zh-HK': '重新檢查',
-    'zh-CN': '重新检查',
-  }),
-  memoryOnTitle: Object.freeze({
-    en: 'Gemini Memory is ON (strongly recommended to turn off)',
-    'zh-HK': 'Gemini 記憶已開啟（強烈建議關閉）',
-    'zh-CN': 'Gemini 记忆已开启（强烈建议关闭）',
-  }),
-  memoryOnWarning: Object.freeze({
-    en: 'Gemini Memory (Settings → Personal Intelligence → Memory) learns from chats on this Google account and can contaminate all other conversations. Turn it off for API/coding use — existing chats are not deleted and explicit models continue working.',
-    'zh-HK': 'Gemini 記憶（設定 → 個人化智能 → 記憶）會從此 Google 帳戶上的對話學習並污染其他所有對話。強烈建議在 API 與程式用途關閉；關閉不會刪除現有對話，明確模型亦可繼續正常運作。',
-    'zh-CN': 'Gemini 记忆（设置 → 个性化智能 → 记忆）会从此 Google 账号上的对话学习并污染其他所有对话。强烈建议在 API 与编程用途关闭；关闭不会删除现有对话，明确模型也可继续正常运行。',
-  }),
-  memoryTurnOffBtn: Object.freeze({
-    en: 'Turn off Memory',
-    'zh-HK': '一鍵關閉記憶',
-    'zh-CN': '一键关闭记忆',
-  }),
-  historyOpenActivityBtn: Object.freeze({
-    en: 'Open Google Gemini Activity',
-    'zh-HK': '開啟 Google Gemini 活動記錄',
-    'zh-CN': '打开 Google Gemini 活动记录',
-  }),
-  historyOpenActivityFailed: Object.freeze({
-    en: 'Could not open Google Gemini Activity. Visit https://myactivity.google.com/product/gemini manually.',
-    'zh-HK': '未能開啟 Google Gemini 活動記錄，請手動前往 https://myactivity.google.com/product/gemini。',
-    'zh-CN': '未能打开 Google Gemini 活动记录，请手动前往 https://myactivity.google.com/product/gemini。',
-  }),
-  privacyCheckIncompleteTitle: Object.freeze({
-    en: 'Could not verify Gemini History / Memory',
-    'zh-HK': '未能確認 Gemini 記錄／記憶狀態',
-    'zh-CN': '未能确认 Gemini 历史记录／记忆状态',
-  }),
-  privacyCheckIncompleteBody: Object.freeze({
-    en: 'One or more Google account privacy checks did not complete. Recheck to confirm History is ON and Memory is OFF.',
-    'zh-HK': '部分 Google 帳戶私隱狀態檢查未完成。請重新檢查，以確認 Gemini 記錄已開啟且記憶已關閉。',
-    'zh-CN': '部分 Google 账号隐私状态检查未完成。请重新检查，以确认 Gemini 历史记录已开启且记忆已关闭。',
-  }),
-});
-
-const SERIALIZED_I18N = JSON.stringify(ACCOUNT_APP_I18N).replace(/<\//g, '<\\/');
+export {
+  ACCOUNT_APP_LOCALES,
+  resolveAccountAppLocale,
+  ACCOUNT_APP_I18N,
+};
 
 const ACCOUNT_APP_HTML = `<!doctype html>
 <html lang="en">
@@ -819,506 +35,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Gemini App</title>
 <style>
-  :root {
-    --bg: var(--color-background-primary, #ffffff);
-    --bg-card: var(--color-background-secondary, #f6f7f9);
-    --bg-subtle: var(--color-background-tertiary, #eef0f4);
-    --fg: var(--color-text-primary, #17191c);
-    --fg-muted: var(--color-text-secondary, #5a6270);
-    --fg-faint: var(--color-text-tertiary, #7a8394);
-    --border: var(--color-border-primary, #dfe3ea);
-    --border-subtle: var(--color-border-secondary, #eceff4);
-    --accent: var(--color-ring-primary, #2563eb);
-    --ok-bg: var(--color-background-success, #e8f7ee);
-    --ok-fg: var(--color-text-success, #157347);
-    --warn-bg: var(--color-background-warning, #fef3c7);
-    --warn-fg: var(--color-text-warning, #92400e);
-    --err-bg: var(--color-background-danger, #fee2e2);
-    --err-fg: var(--color-text-danger, #b91c1c);
-    --info-bg: var(--color-background-info, #e0edff);
-    --info-fg: var(--color-text-info, #1d4ed8);
-    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-    --radius: 12px;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg: var(--color-background-primary, #14161a);
-      --bg-card: var(--color-background-secondary, #1c1f26);
-      --bg-subtle: var(--color-background-tertiary, #252932);
-      --fg: var(--color-text-primary, #f1f3f7);
-      --fg-muted: var(--color-text-secondary, #9aa3b2);
-      --fg-faint: var(--color-text-tertiary, #737c8c);
-      --border: var(--color-border-primary, #2e3440);
-      --border-subtle: var(--color-border-secondary, #242933);
-      --accent: var(--color-ring-primary, #60a5fa);
-      --ok-bg: var(--color-background-success, rgba(22, 163, 74, 0.18));
-      --ok-fg: var(--color-text-success, #4ade80);
-      --warn-bg: var(--color-background-warning, rgba(217, 119, 6, 0.2));
-      --warn-fg: var(--color-text-warning, #fbbf24);
-      --err-bg: var(--color-background-danger, rgba(220, 38, 38, 0.2));
-      --err-fg: var(--color-text-danger, #f87171);
-      --info-bg: var(--color-background-info, rgba(59, 130, 246, 0.2));
-      --info-fg: var(--color-text-info, #93c5fd);
-    }
-  }
-  :root[data-theme="dark"] {
-    --bg: var(--color-background-primary, #14161a);
-    --bg-card: var(--color-background-secondary, #1c1f26);
-    --bg-subtle: var(--color-background-tertiary, #252932);
-    --fg: var(--color-text-primary, #f1f3f7);
-    --fg-muted: var(--color-text-secondary, #9aa3b2);
-    --fg-faint: var(--color-text-tertiary, #737c8c);
-    --border: var(--color-border-primary, #2e3440);
-    --border-subtle: var(--color-border-secondary, #242933);
-    --accent: var(--color-ring-primary, #60a5fa);
-    --ok-bg: var(--color-background-success, rgba(22, 163, 74, 0.18));
-    --ok-fg: var(--color-text-success, #4ade80);
-    --warn-bg: var(--color-background-warning, rgba(217, 119, 6, 0.2));
-    --warn-fg: var(--color-text-warning, #fbbf24);
-    --err-bg: var(--color-background-danger, rgba(220, 38, 38, 0.2));
-    --err-fg: var(--color-text-danger, #f87171);
-    --info-bg: var(--color-background-info, rgba(59, 130, 246, 0.2));
-    --info-fg: var(--color-text-info, #93c5fd);
-  }
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0;
-    padding: 0;
-    background: var(--bg);
-    color: var(--fg);
-    font-family: var(--font);
-    font-size: 13px;
-    line-height: 1.45;
-    -webkit-font-smoothing: antialiased;
-  }
-  .wrap {
-    padding: 14px;
-    max-width: 560px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .header-right {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin-left: auto;
-  }
-  .lang-switch {
-    display: inline-flex;
-    align-items: center;
-    border: 1px solid var(--border);
-    background: var(--bg-subtle);
-    border-radius: 8px;
-    padding: 2px;
-    gap: 2px;
-  }
-  .lang-btn {
-    border: none;
-    background: transparent;
-    color: var(--fg-muted);
-    border-radius: 6px;
-    padding: 2px 6px;
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 1.4;
-    cursor: pointer;
-  }
-  .lang-btn:hover:not(:disabled) {
-    color: var(--fg);
-    border-color: transparent;
-  }
-  .lang-btn[aria-pressed="true"] {
-    background: var(--bg);
-    color: var(--fg);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-  }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-  }
-  .logo {
-    width: 40px;
-    height: 40px;
-    object-fit: contain;
-    flex-shrink: 0;
-  }
-  .title { font-weight: 650; font-size: 14px; letter-spacing: -0.01em; }
-  .subtitle { font-size: 11.5px; color: var(--fg-muted); }
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px 9px;
-    border-radius: 999px;
-    font-size: 11.5px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .pill.ok { background: var(--ok-bg); color: var(--ok-fg); }
-  .pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
-  .pill.info { background: var(--info-bg); color: var(--info-fg); }
-  .pill.muted { background: var(--bg-subtle); color: var(--fg-muted); }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-  .card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 13px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .section-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .section-title {
-    font-size: 11.5px;
-    font-weight: 650;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--fg-muted);
-  }
-  .banner {
-    padding: 9px 11px;
-    border-radius: 8px;
-    font-size: 12px;
-    line-height: 1.4;
-    word-break: break-word;
-  }
-  .banner.err { background: var(--err-bg); color: var(--err-fg); }
-  .banner.info { background: var(--info-bg); color: var(--info-fg); }
-  .banner.ok { background: var(--ok-bg); color: var(--ok-fg); }
-  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  button {
-    appearance: none;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    color: var(--fg);
-    border-radius: 8px;
-    padding: 7px 12px;
-    font: inherit;
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    transition: opacity 0.12s ease, border-color 0.12s ease;
-  }
-  button:hover:not(:disabled) { border-color: var(--accent); }
-  button:disabled { opacity: 0.55; cursor: not-allowed; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
-  button.primary:hover:not(:disabled) { opacity: 0.92; }
-  button.danger { color: var(--err-fg); border-color: transparent; background: var(--err-bg); }
-  button.sm { padding: 4px 9px; font-size: 11.5px; }
-  .check-row {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    font-size: 12px;
-    color: var(--fg-muted);
-    cursor: pointer;
-  }
-  .check-row input { margin-top: 2px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px;
-    padding: 3px 8px;
-    border-radius: 6px;
-    background: var(--bg-subtle);
-    border: 1px solid var(--border-subtle);
-    color: var(--fg);
-  }
-  .quota-list { display: flex; flex-direction: column; gap: 9px; }
-  .quota-row { display: flex; flex-direction: column; gap: 4px; }
-  .quota-meta {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 8px;
-    font-size: 12px;
-  }
-  .quota-label { font-weight: 600; }
-  .quota-val { color: var(--fg-muted); font-variant-numeric: tabular-nums; font-size: 11.5px; }
-  .bar-track { height: 7px; border-radius: 999px; background: var(--bg-subtle); overflow: hidden; }
-  .bar-fill { height: 100%; border-radius: 999px; background: var(--ok-fg); transition: width 0.25s ease; }
-  .bar-fill.warn { background: var(--warn-fg); }
-  .bar-fill.err { background: var(--err-fg); }
-  details { border-top: 1px solid var(--border-subtle); padding-top: 8px; }
-  summary { font-size: 12px; color: var(--fg-muted); cursor: pointer; user-select: none; }
-  .input-row { display: flex; gap: 6px; margin-top: 8px; }
-  input[type="text"],
-  input[type="password"] {
-    flex: 1;
-    min-width: 0;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    color: var(--fg);
-    border-radius: 8px;
-    padding: 6px 9px;
-    font: inherit;
-    font-size: 12px;
-  }
-  input[type="text"]:focus,
-  input[type="password"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-  .mode-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding: 8px 11px;
-    border-radius: var(--radius);
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-  }
-  .mode-switch {
-    display: inline-flex;
-    align-items: center;
-    border: 1px solid var(--border);
-    background: var(--bg-subtle);
-    border-radius: 8px;
-    padding: 2px;
-    gap: 2px;
-  }
-  .mode-btn {
-    border: none;
-    background: transparent;
-    color: var(--fg-muted);
-    border-radius: 6px;
-    padding: 4px 10px;
-    font-size: 11.5px;
-    font-weight: 600;
-    line-height: 1.35;
-    cursor: pointer;
-  }
-  .mode-btn:hover:not(:disabled) {
-    color: var(--fg);
-    border-color: transparent;
-  }
-  .mode-btn[aria-pressed="true"] {
-    background: var(--bg);
-    color: var(--fg);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
-  }
-  .field-group {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .field-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .field-label {
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--fg-muted);
-  }
-  .gw-metrics {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .gw-metric-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 6px 9px;
-    border-radius: 8px;
-    background: var(--bg);
-    border: 1px solid var(--border-subtle);
-    font-size: 12px;
-  }
-  .gw-metric-label { color: var(--fg-muted); font-weight: 500; }
-  .gw-metric-val { font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; text-align: right; }
-  .tier-quota-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .tier-quota-group {
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-    padding: 8px 10px;
-    border-radius: 9px;
-    background: var(--bg);
-    border: 1px solid var(--border-subtle);
-  }
-  .tier-quota-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 12px;
-  }
-  .tier-quota-name { font-weight: 650; color: var(--fg); }
-  .foot { font-size: 11px; color: var(--fg-faint); line-height: 1.45; }
-  .account-identity {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 10px;
-    border-radius: 9px;
-    background: var(--bg);
-    border: 1px solid var(--border-subtle);
-  }
-  .account-email {
-    font-size: 12.5px;
-    font-weight: 650;
-    color: var(--fg);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-  }
-  .account-email.muted {
-    font-weight: 500;
-    color: var(--fg-muted);
-  }
-  .spinner {
-    width: 13px;
-    height: 13px;
-    border: 2px solid var(--border);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-    flex-shrink: 0;
-  }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  .feature-list { display: flex; flex-direction: column; gap: 10px; }
-  .feature-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 8px 10px;
-    border-radius: 9px;
-    background: var(--bg);
-    border: 1px solid var(--border-subtle);
-  }
-  .feature-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .feature-name { font-weight: 600; font-size: 12.5px; color: var(--fg); }
-  .feature-desc { font-size: 11.5px; color: var(--fg-muted); line-height: 1.35; }
-  .switch {
-    position: relative;
-    width: 38px;
-    height: 22px;
-    padding: 0;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--bg-subtle);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background 0.15s ease, border-color 0.15s ease;
-  }
-  .switch[aria-checked="true"] {
-    background: var(--accent);
-    border-color: var(--accent);
-  }
-  .switch:disabled { opacity: 0.5; cursor: not-allowed; }
-  .switch-knob {
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: #ffffff;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-    transition: transform 0.15s ease;
-  }
-  .switch[aria-checked="true"] .switch-knob {
-    transform: translateX(16px);
-  }
-  .models-details summary {
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--fg-muted);
-    user-select: none;
-  }
-  .models-details .chips { margin-top: 8px; }
-  select {
-    appearance: none;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    color: var(--fg);
-    border-radius: 8px;
-    padding: 6px 26px 6px 10px;
-    font: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    background-image: linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%), linear-gradient(135deg, var(--fg-muted) 50%, transparent 50%);
-    background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
-    background-size: 5px 5px, 5px 5px;
-    background-repeat: no-repeat;
-  }
-  select:hover:not(:disabled) { border-color: var(--accent); }
-  select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-  select:disabled { opacity: 0.55; cursor: not-allowed; }
-  .terms-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 7px 10px;
-    border-radius: 9px;
-    background: var(--bg);
-    border: 1px solid var(--border-subtle);
-  }
-  .terms-meta {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 12px;
-    color: var(--fg-muted);
-  }
-  .history-notice {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 9px 11px;
-    border-radius: 9px;
-    background: var(--warn-bg);
-    color: var(--warn-fg);
-    font-size: 12px;
-    line-height: 1.4;
-  }
-  .history-note { opacity: 0.92; }
-  .history-confirm {
-    padding: 8px 11px;
-    border-radius: 9px;
-    background: var(--err-bg);
-    color: var(--err-fg);
-    font-size: 12px;
-    line-height: 1.4;
-  }
+${ACCOUNT_APP_CSS}
 </style>
 </head>
 <body>
@@ -1400,9 +117,12 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       try { activeLangBtn.focus(); } catch {}
     }
   }
-  const AVATAR_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAAoy0lEQVR42u2cd3RdxdX2fzNzzm26Rb3YsiTLsi3cGwaMwfQWegnNhIRekkASSKUmEEJCgABJXnogQMB0CInBNNt04wIYd1vFsmRZ5Uq6/Z5zZr4/JIPhDeAQ8r5Z7/pmrfuH1rk658yeZ/Z+nr33XPj/43OH+j8wB/GfPA819BH/Vxf4X32AGfoAJyhYZf6HjePNmlUSyeuaPSMFRalksjf9v7hY/21YJcPqjgwV1R18+ukEdoC7+J9CTlV1w6mh4pqmuvoGUzF85Pyha/KrfNCXuNkcC6C4onZuNKCerioy8+c9U//BsNqx50nxEaLkvxs5pZW1P/OQD/zmG6G66XVG9yW9uPh4kf43DbTQAPh9cmMi7XrXnWY7vz0v2CCN98dgbMRzcybHCgH9bzKSArzhNQ1ztVHX3HmO6566t3DfbRLCJ8Uthv+coQQQKKy766A9Gox5tSG/7I+1+anjak2ktP7tM44cGxkykPiKF1NMb6ypKiip77vpu42eWTPZufvSBhMsGrnemH+Pw/6yq2wMiGkjvSsWrnKSd/wlbU2d5LdeuKHMmTzKP/Oxt5x7hfiqUTRHAmbNNnXRtJHETpyW0d1r8qKtS5Nz3c2WxPt3oPbL3lAD8s3lm9s95N8Xr1Mi2+555D37p4eknIDFcZXDRx0NeF9RKBaw0Lv9nOm25fcdP7MyY/p68jIT16T6s/hsK2Y+jqr/EQYC5ggDwrLkO03dkrWr4nR3JGgs0/Kgsa4ZyPEjYxBf0UsLwPz8xXidpXN1h+9miV0mxeSI8UVyv12DJmDL8TMmjhn5HxLFtttnyBlZMqeURV19iFGNUUZOKVPnHWETkN6uw4cPG/0VOWwBkMmp4mhAqkK/Z5y8i3FtMWeC0Hvu4vev7vSuFQIzffp09Z9hoIXlRoDRmsn15YZYGBAKtGBMhaNryi0Vz/onfkWragZDmJPNuZpUWot8VvPeO52sWzmgjh7V4yljTq6orj1/6dKlDky3vzKy9+VX9FGz9+TawhVbzVHjSnNs3JhXvU4nsQgMq5QmFhJoI0s+htvCf9lAlcW6dWM7fWvbZGFE95poTZkobayjoaFDpv3G+/FfxO+rq2v729qWPjQ0N3cn0SmGkP5VIWiOAvR729TPhkfc0r1GO54d9YkRo4txHc0HyxMMJF2066SH4MZXgCC18oPWuLT9ix5bpkxpofKGVRpCIYWvrEJ892jkr0/3mQyBB0fU1583aJw51k7eW3+VWkxBizdqVM2sRErcfsWhWXPUPj7pK42JaFmM8nCKrmxQ3PkyIhgQv0oO9LVvd7JfgTswZbFIZ0tCfXNSWd7UFbpSKIdU1mbTuoSYVJpF5z3zyhqOKC2NpZID7782hCT9WX6tsrKuNlRYeE+qvPRpenu9T3M3+WWiyZzJtYVbetUDx052rHMO94ssPhEsLCI/MIBxXL18M6I/y+Zz99cf7EALdsoRf87wANW+peWVVM48e8+KmIp35rylb/by4ZstBItL8YJhce7eafGzQ/Nu3rN/Uzm87tyhbaY+AxxSCzPLMuLY8qweM2QP+a8gSAnQcVFy36ThYvZNJ+TceFqots05entddCZFrNTv/fpxI99vch57dUnrE0PP0Dtj+B3eyXze9yaOLFnyQTvnmEzWnjFcM363UlFa7qN4WDGWyosDdreFzDr6hZXyiBFVxS/F4/GWT91XwjiF6HYjRaWXW2WVu3gD8fZUcmAR1PqhX2//rvxndVDViLqvW8Z8/RuNPW4u7ViZnKa0fhhu3mHjqj4WvpoUH7YrggH1rNl58WjGjRtXrORHSPksmaIBtXzVxg2pTPaBJV1hUV1ue/mUQ7YvDkIQrqginTTiogM1x072RGdS3HP49KrQ0ITFx/dZlR9uzH66uOzoxGW/QRjz7TqohZbsjguq/pmtdeCkioL1vdbTR45ORS84VIphYwpFRVWQ4vphFAdzjBwuzTsbjXz4LZkbVhq4rLu7u38HRygGnWadhBa53fECprpm1IXJrH4q64aPLyotTudSfe9/jnElQFFJWQor8I1967LovCP6k4buTpeubpd0PEm02C+nDsu7Ty5TZWt7rK3ZVN/bQ/5IVgyv2zUSK/62qaq5OXPptcHMIfsYy45F9IZVx4VDUTsaifUkk/09gJD/BHrMO+3BU4fHRM2lhxldVhORnuPheBY4Dl4+hyywqagOoTGObecyfJL+G1joCha6Q37BAJYxiO4B94hDp1J0/QWRGYGA/UCoqOahuQdWFHxq1T+RpAsFxdZ4yuGVD7KydXMOz5PYPgMStnW6vPbGAHYuL46d4JiMw7lm3gkK8Mpqa0sxzFdK/jj3vasLskccZGRnXqbPPVN7p5w7wkZfry3r/u3g2VkDaSkg64lvHTzWNcMjmownCYYsLJ+PrrYkG9cnaN6QEXbe0QU+Gd7WqxsHJzfdAkR1dXVxSWXdtSZcd5MdrT159pSGMgE5KTA5z7Tkk4753pFO/rlrQu6YEf6Tn3zXP3/u3EkF/yAJJwGRy6uGgDKMrTBe4+ggDY0hakdF2GXmMGbsWcSEyVFaOz3VGElTXCDGVX7/zV0A09XS0uVIe4J23XN9V327PfTnh4Wp9Hnha66V9l03vu9Y8iTpqsOGtvpOGUgCum5kfU2Bn6l7j3SEFkL6bcGaVUkWv9jGxnW9uNqmr9ehIJ8yo0td+tP8RAoM4zICIJm1ThtWZP/0zH3VxTMbAw+9v0V/GCquu27JOdjKZ7+/LaFEy1t9ckI0bj13fUl+wpjo7Gf+3n+fFOjtRh7apkgwqZw+f1a9YdYYiS9sYzwPKSU6nSeTdIjFFOPGh6kIOF6RX8u045ux3V30tq3f0rGl+Q62th3ku+P6ROTxvwrxp1s3+bo65nRubn6ko2Nd93akqp3lH54V3aM0Ik4/b1ZOBywhV65O43maCVMLGb3HaCorA0R9GUbUBeTkBp9+brk1OhAqjKU3rfubAWSouLg4xEm3n5ByzzjIZlydCK9rF7Ovf6No/5CPZDSgZx08MoWRlqiqkGr29GLn4ZeSE6xguDmTXLPsY+bf4hZW1p3rufriMyb2e0HhqrZuQ0d7Fk8FCQfBNhnyjiHTn6fI5+iXm4KytV9+4KbjrwymTVoMNPhTIt4RDoRGBla8PRXX+UVbom8h1Aag3/tnnLQCtLYLZ48s4ejTZrjeitUpWT0yxOQZRRjXQXsSGYyipCYRz1AUcEWhdLy/rTCz7GDRlIm10UWbW5uX56zCC8fEnGiZlxR7TbU55xi/Hkia2iUbvFllBR7HTsyLgF9hgOEVWgg7Yl54OzOjobp0YXlVVa63tytVWz/qKEuq+360T9ocPNqRBRURUVkdJBhS9G9LsPa9brJ5qKj0078tix9PL2wJytUd4l2Tjb8wFCQ09AqAUCTiI5s9UUvvktTAQPeOIf6f1GJG+W3F1q05oiFJdaVNJu2hNchUHFkYYW2TQ8vqAXw27NNgqYe/4/N++bfg0R+0eLs1jqn7Xmu/2JQ3VnlhxDEL3nZkk2OrnoTWqbwQNcVCVJcI2uI5/MU+sj0JeebhRfx5QXBEV09+aSKe6Fb+4Wu29Tq7Tq21VG2xNDJWIEZPCGEcTTpvMaI2SDLp8uH7CVa861ERdtFAOmfQxqTMfyeexihedxzz++4tkfWfrNLsPIIkoCPFpbXKcNJulSmzS50tMxlNQaEPZQkyaY/F81uxAj6m7T+ahpE+gn7N+AYpzzhIehu3iujrq/TxTsYpT+WMer4pJO5bYrN0TY4RsZyYPAKxrElS5HepjbkUldo4RhKrUGzsEKY3ZcRD/zU2VD+ysMbJaatpa9a82WGLexb7WNkEY6sFw4o0iaTGsgT1o0JsXJ+iqzNPSaGt//RuUHYlecDL9i37GEGDI93fn0wn+/8GXd6XVfMaIBI0GzoHXJNXPhmwDX1Jl+xAnkDEx+JFcUY1BBg/NYQIWri+UsJ+SdO6Pq6dl1Wvr/eZ3acXmYY6n6+53eFvb/Vx66kJvrW/g+UXaOlw3+s2dy0I8ed3g/z8FMGeuwlSW+K0bLHEQJ+hdUOX+dEPffoHJxXJ5m3DRWWsl1ff6uTG+w27fl9wxUmSS4+SpLOavnieyqhg84BhZZtUnUlFJGKW5+IfFx0+BsgcMSSm3Z0Vq0OEruUTKczvHRDve3Vj8dypNaJo+vC8TueFEK5mxYdp6kcV0NhYQLInRS6ZJFgW4Ll3JUde1oddVsoNl9eIy8+PicMPsph7dIDpDX5WNDsc+DWJG7aQUcm0XQ1nHGGwYxY/f0iQjENXUvDGsiyPXVnGxbcOiINHtcnCYKcoiabx+WOMGZXk9MMy7DLK4rq/KFq7BAdNhdy2NH48ogVS3/umJd5pt5sv2jNwxcJVn0DJUIqjRX8JNd+id6hvGZhjLVzV4gTCxTXJvNrjsLE5z2cL2dXjkky5TJkew/FAa0E06HDHEwnOuinLNZeO5LarLGoLm9DxTZDrROS7GD0mxX5TBcLzUAGDsCQ6A8Y1TJri8PX9DC8sl1wzz+Zb0zIcvJdgeUuIrr4Mu+9p4fTlkE4PXtZDSoGT8nhpieDRVx2efNNh4SpBSURRVoB38xth1ZvhzheWrH9+B2UvAVNaWXNlqKDw8K8ddtDLq1at+kIDCYDq6uqgL1J2RmFxVCf6+zuG0hsGMNWVoaZ1nZw3pkyoGbUe6za7ojiqMFkHGbAoKlX89R3B3FtcHry+iG+e1Ivb3oJxXVSBRapL0/6hw5alaba8n6J9tUPPphxOyqWgxEIFBc6AJhT22H83WPEunDguQ2nEkJRR3mvJcNh+GpMVKFtiPMGaBQmWvR+lZmodPz6/lpl7jKDbhLnhyYx5ea2QnRmrV2lzdjLZN7CdvQNe2fC6b4T81u+CAWvWmvWtr2ZS/U3/SCirT1ZMW7Q/UnpJOKBuTqfNaVUVxYsGlfB0CzpEPJ7oDoYLS5r6g3vsNzrvDfS7sqLEh/YMbiJHf05xwm02l50NZ50aJ9+Rwg76kD6LjW9kaVqWI1BSTdn4XShpHEnRqBrsWDnxdkXbij78AY9wpYWXBS1g33qHbLtDOKrI2AW0xLMcMNvD5AZV0srnkxTUjmOf08ez57QkI8t7Gd+Q5PD9NQfOtPWDC4zsjXsf9nY33zBUQJCAPnCP+vK1W7ynf/WtmJXNery7Jr8Sb+DNwURgi/6MfNBCpIDuuDvt2Jm4FxweDDZ3es9MnzhqGix1YJwC1D6jA5ev3eZu/OHTPstv4dkWaAQBC37+YJ7aao8fnOng9gqsgI2rYeWLaYyBacdEGb2nTcnwHgqLN1NUuoVhY7NMOHoUY4+cRevqKNvWOKigQHma0kZByUSL7m0OgYFtHL+vBzmNCsC29Q7hcpv6PVy8be9BYh14rdC3ATrXMWX3TvXKndKLhK1di8vqvr59hxhjWLjSfeCAXaOlZ3/NGCVchW1FxU7lpA1IS2WTCdf67YW+fEs8UvTQ8/3PNzY2HL9mzaqFgPXMG2tT9fWVJ728wbe4oiDi//XovE5ltezohwXrfdx6cXponUAGoH2lS+Ewi+rJPsAB1QGugByg9GCGKb2BSEExE4+pZ8PLaykoyVNQLDEOVE21SAwzFOddYtUK8gKEpniEpMJvQX8LyvLz9IuKJ1/I09wusGxJwwiHM08Y4OSDQ9xwvzlHwDxt5liBwpoHx9YVHHj7D0o8Em0qmfKQCs98sYHmoFmI36Z5TatrUpsT8u6Ly3VR1Fd655M9C0ora3/U19V6k+sZNm3a+m51dfUpT64NPxZ6ISev2HfAfNgdEEUxxX4j03j9ISwLcDSVI22sgkGVvWyFxQPPpFi50UcqaxPwaWoqshy+t+K4Q1JY4kPqp0rQEvTgKxsXCooVHzyfxb/RY+zePnA1dgCEz7CtJ8RJ30vSlZvEcccew2Gn1GGMYcX7Gznr6kflQO8aKkvLRjveqFmqoOn6yQ2B2Y9cO9yrDvWo/ua8O5CyQOlu8xm5c/HphFiktObw0gLx7BNn573xkwqUXV6q73nFklff3kFbZ+b14pj9y/lXly6Yce5Sp66ubs7Wfu8vu40wFc19fnHBwSlxyQFxkgUBoqOC6LxG+gVZx8/5VyV4cWkFBx9yNHP2msGwqjKSqTTvLFnJX/82H7+7nLt+EWTSRBeTMAgxVN/2C5rfdoiU2fR3uJTUKGLDBZ6nSeZ87PtNl932/ha33vgTLDu6AxmWgMt1v76FX11/g1NaHLEPmO7nmnNKvGITV/mBfjatz+nj7gjKtoQ6MLVt/YvbbfC5YX7mqFjXxrh1dmOhUzClxph0Nid3H2+bow4s11lH1Ta3u6f+/q/pw21/rMoSuXf8ts8fjtqzLj8m4Z2yR0pmHElBjR9pSVCGZN7PwWdlcYKH8ewTd3LqyScweWIj9SOraRwziv33nc05Zx5LR7ef717xDntPUVTXeOg8yME54g8roiMkXsbgOlBQLJFhxcVXprBKj+PP99yMkA6um0R7WQRw62238Jsbbubcc75FdXWNWrl0AX//9TDtT3apRDyByjnm1eWenPeBnRgVFT/d2tub3hkepDZv608Lf/E4LdWU/YcnPKvAJ51UWpT6cvLIQ0v1EXNKTVWZb1jO1fv0JbmwK6Fmjq/W8tJDBqSSHv6aEP4iC+NqZMTHN76fxio5nOeeuo9w2KZ9yyai0QDazaF1Ds/LoCTsu8/+xIoKufhn8zn9KD/BgAcahAA7IMAbrEvaAYkvIuncIrjyzkIevP93RKMRjJdHCoFlR1m46BVSGU1JWRknfn0uN/76cp5/bZ1Jtq2Ue0ywyWQN2Y6kvvOtgFjapl7Z2r7pDvMR5/uCupgBqmLeTa81CfPqJktkOwbwtCSXydG/ulnWiy3ykqNdPf+XMXfBzVVm3jUlqqLU5ribI7jVMQIVCtfRyIjkpZdd3l4/ksce+h3P/vUppu56AN886wf85ZFnQQYQQmJZFsZAPt/LOWeewdTdj+U3d6QRYYWnBdsjDxqC0cEPPli8NMOoMTOorRkNOotSEjO0tQYSCV5Y8DKbWzejtcdTz8znOxeeLR59YzDzmOlI0dItWdRsC5/l3qs/p8Ij/1FppaW5+b2c6/3p928VqHRWuPGmfvJZjc+vSMSTxDd0SKejwxqpusTRY+Lce3aey/bLDk5ICzASLIs/zEtx5rfm4roe55z3fdauXcdDD9xNPu+yaNGrSBVBewYpBEoItPa46IJTeO51G6dfYFnm4yUVGgxoz4AybNmmqSgvwxi53Z8jpcSYNHvPns1bb73DLbf8EdfRhCMx9pg5ha0DQd57q5cIjn74wwK5pV+svWTfyFM7KoZP20R+Ru+PnFXvXvpem9hyw6ICK2Jpb+v6fvq7slg+CxUM0Ov4yBuXnp4M3f0uEyZKSooGo46lDHoANrQFOfzQvVi8eCGpVJqyshLOOufb/PbG2+jc1g1IjNEYAVIppMwyZdJohD2c5hYHbDHoqIdeCkAqQAqCAUkunQRyCMTQdYHxHAqLSnl83r0cddTXOOvs0/nG3JOwLQlWGOVoXt3o48FlPlEUkj+++tFV24uFHoP5cv1Fal4D6qUl7T0jR4w4+aFl1sslwaD87uy07tmSlrmEgyoK850HNXdekiZWqxBaIpUfIfXgi1qQSkLesYmFA+QKC8lmM1iqiJdeGgylM6ZNBXJIKRFm++bXhMNh/IEIfQkXlJ/tFhK2AEeQS2mkNjQMkzy2aAuCNFL50Z77cfnFSzN9+nSeeuLhj/L+Ta1bKAl5pFTQu+wFW6Wz2etS3W1PSQFSQKRsxHjHU3uWFFhLWlo2LN/OuuV/73meYw2mABr8TZs3L4769Wm3vRmS1y+MyFhYGpFzkF19kMhy7Z0GO5XC81ykNVTiFoAR2BYIPNraOpg5cy9OPulYOru6iUYi/PKayxjVMAbPyyCl2MH7SZLJJLlcgqKYj0H6JtBa0LVBs/5th5blDh1Lcmzc4GfZuk3cctMdCOGhrAKUFUZaBSAEnpNEe0lymT7AYtnypaQzSfPD58JqzTa11fPsTTpU90MTrrtTB0csC/ntFWOG+W5P550/7ViNETvT5jB6dN3eHf3Wnw4a49VePDslxpQ4Ip6VnPpwhO8emOC0WUkStp9oQxghzKBfiVoc/M0cB33tR/zg0gvROsfSpR8Qi0UZM2YcRqcHkTH0DNf1UFaU1954gwvOOY5lj/iwhAsGhBLkU0PRTAiySUNPl+b1JXD5HRkmzzmSm3/zM1rauvHZihkzJgMC18lh2X68fIZZ+x7LO8vWM3VslKqoQyoHhQWC6mLBmGrDIZOkd9vfhP7jgsxzXqL1mKGeR2+7gKOqpv7SvpSZk0mZZssWG4QwW2yl+rAQuTy5SMAcnnLURT7piiPG5eXFc1wGMoa5DxVw29w+jtrfRQ2PoIwedNaFNnf8yeH++WN5/fk/IiPDgSDg4XlppFQ7VMwMrhHYVoCjTzib8eXzufZHCj2gkbaiuylDZsAlUuojUuonvtlBe5pQUNGftzjnBoc3Vxcyug56e7OMbtyd++++kdKyQkyqm7kXXEey+XEmjo9y318Fz1+haBzmeVoLYwUkCFe88mrenHiXbVm2vXfH5vWLt5NGATBzZkN0TbPTf8xMm7IiyXubPPpTkHUGGX/AlkQChqpgltHFHku2+Fjfoygv8Ei7grsuTDBtfx9eHqT0iCckv7nf5r11khdez/L987/B1T89g2BxGXlHYNn2R8gx2iCEQEgff7jtD1z3y1+w/IkwJWWGdJfDBy9mMCKKjBVBOolP9jN+Xx++mMHT5ajSAq6/fivSP5xLvxPA5JJ87fT1BGL7ccE5X+fK6++FbW/w7PU2xVP9HHWWTU+n4pVfwEBK4w04DHTnnVMfKLA/aPfuzcZbzzA7MGoBKCHwAoW1d+2zi33mYxdkMqFCn92XU8LJaVyN8CljAgEhlOdJO59HOYYHX4dLngrgCwgevzbL9N3BpDTCH0VbpWRTCbq6e1izOcB/PZJlY1s11115Pocfe8igWJVqkCpLQ663i1/97kH++F/38sSvPGbtaUD4WD0/RTLjsuupDRCLQT5HzzvNZBMOwyZY4BiMEKza5GPCtCCbVqeJZw3VRZLxJ8CYijwnzRzgrCMtQnVBtE/Q3WUz8RQf1x+V47jGNG3dyvnecwX2a81y+TFTUns9sKAzs2Py/qOq5ZGzxobnr8ot2n2EnnLv3KxTXmHZXsBHwC8xg7oTqaA7Ibj8Ac0H7bD/LJcj9zZMadRE/Bq0hvAEsGOY3DZkvhnsQcU+75kcV90e4YjDjmefWeMJhqKk0hlWfLiRp//2KqZ3GXf+xGLKXj50VhOPC+6/1+Wi7yu2xTU/vdVHZTn8/EKwpIvJGYQcJJEiAMkByczT/IQUvHinZsrJPmqLXF6+KYOqlOicwHUMvlLB3EsCJDc5XH2k4174ZIG1bLN5f1yZPmTpmtYOPspFfFKsSkBPbyytWt0dnj+tWk66er+EO7Hak3llSeO3sX2C4kLFYddLCoo8HvpVnlDREBBzehAVCAwGozUyDCgLjAdpDRGbLa2K4y7K0LtNUVUawPPyVIQTHDNLcPKRAVSlwssIlE/THVcc8QMfi+/K8dxCm4uuNJRHDCX1Pp7+XQbLeAgj8DSoKDz5dz8335Tnvms8EqEgy1YJXnxHEU/C07fkETmNCmmMpbnrwQBX3GoTiwraes3j+zS6Zz/3Wmv808bZUYsZQHZ0pxP7TgrPe7dFjZ2/3jfO00KMKcq7YZ0nGc+LdNwh78LrTRYlJs8YmUUkXFyjUAExRPUFskCyYFGAOx6RvLZEUTdcEbE1hVGPuYf6OX43l7MPTHH6IS6nHudj0h4BZFCh86CURmsoKDKIvEJo2GOmy8GTNOfNTvPaKokdkOwyXqNzoNRgC0aiX3DYXjBud0FxwGP6NJdD9zBceZugvsrmj09YvL9GsNdszzRv9PHwApWwbe/E3o6mX6xr7c/+I+N8WqwaQG5sG0g76fgj0h/dsqjJP+XV5mDRQFaKwqAgGtDsP8alNqL55ZMB/r7CT0EuT32Vh11k47kaFRb87j4/P7rBsHCZYtp4wcypHrGgweTBZ7vEqiR2oY0Vs9CWRDuDSkIKMAKEEOAYpk30qCzS2NJQUWsIDVccc4CmqtQQkINC1s2D9ATV1YaqaoFOgWUb8hlDoMSwpc3i2UWK9m0Q3+Zx/Bx4823D068Jp7zIu6u7Z6AVsD+d5vgsNb+93URmU/1LDxoVuW/pNrFt0SarasEGf8U7bTbvtkrynuQ7e7vc/4ZNqw4w92TQOTGYntCCtc0Wv/6eh512Wdqs+PZpHtKAdgRGC4wzGNqNNgg96EuEkBgxFPe1RmDQ7uA9jQaT1+AOEtFAcHDnCp+gu8nDaIEvJDE5M/h9BsmqsAzJAYtf3as4c+8Ut32zH/rz4vbnfPRmA36EfQZWtD2b6lvyWZ1t4os6yoZoihg9umHK1n7+nEx7407d1TVlBUK+22N4+jaXwjAI1yDMkGYY6uzJ9mgOOdeHiPh54Jc5hte44ADe9lkbtDeU6oXBLaoHA4gQQz5NgDAGY4ZyH2IIOoOBjq61DghJ2ViFyQ1dMgbPA1koeODRADffa3j7mm4yGU3Os5l6WSm/PTtgogFtTvxVXoaD5tiOtpYn/1HCTH5B06QE7FevQrV358+rjOkx86+2zU+OFHJhs+Dx6zXF0Tz05tEJZyguCnRSoFOGQKHg77/PU2HlmHq8xSU/9/H265KtG1zirZpku4fMOEjbQ4uPlcp242zHtNm+lkIiGNyH2gg0AqkE/rBAI/EMeJqhaxKp4PVlgjFVHkJqomHD3QuDpsAWZt/yfg6dnDFXnWyZvrS6Z3pjTdU/OhWgvqDtThpzpZ58Quvjo4f7Tn3oYiH33NOSj7xhs3iNQ2M0x9ZVLrkeF/pyBAotZEANTlIajAt2RHD8AQ4NYYeX31Tc+qSfB55X/Ok5zYMvWLzwhp9IxmFMnYvwKzwjEeIfiCA5SPqNUIMUSmlEzkX0eQSUQSkP6QNpD9IR5fP4YLHgR3cEuPqEBGNr8qzeEuD8ewrFwY2eqPA5or3Fk0dNNbllbSr0+nqDyfW/8OmmU/EFHa1eQcmIW2vLA99+7nIrX1vi+bp7XLq2ZrnrZVixRdGZsjAS5p3bS/0oTWBUGOEZEIMfowfvJJQBx+Nn1+dpD57GTy4+hb88/jJ/uusPIEMc2JjkpgsyFIy0QVnooRSGMIOCTcoh95D3yHVoFr1vmPemYsMWm5CSFBVm2XWMx8QaCNqwptnHFfOCnDrH4boTekjmJCfeVsZrq1UqEjCJnCsC0aAorC10cbH4sN1b2tfZMsN8KppZn+d/htXWH5bKmm/fdjZObalj9zanjNuf1YUYc9VhFtmcEGs6hDr3yQK2DFiMSiZJt+coqA6A6w06SjGYLnVcgYoojj/acNHvmyitmsTit27hzvMGqImlmfvHGPtdFuLHRwywzzSHoioJvqE950Cu37Bmk+axNwV/XebHJMsZrkJsTPQwgOG0qkaeWzvAHbkBcsZhY5/mt6fm+P4x/biu4oK7Y96CD/yqtiR3/sZk7omRoVB4W8pUNPVYE4K211jo0wvMP9HdYV65EuvQW/R1V50Y0vuMTZs3XkmbtV1Kru6OqvXdgu6UIOsIwrZLxgFHhrEChnR7BqUE/ko/wughpyuwpUEPGKZO8XHA1FXM2G0O3zysnQNOiKG3Znj7ul5Ou7WIU/6rlFGxHsaW5xlX58cTis64YMM2SbwvRL0s4ayyUg6tK6JEWPS4Hr9uX0+SBH/fYzc6PY2L5oerP2TxxnWcl5Fc/ECMhWv8HDPFY8Fq61jR2frnJkgBncD7GSDzqW6Wz9tiCvCKymr2DAbUaxcdIPmwxWPRJuhOiq15o94TRq/0tGkKh0RyICV+e/lxpuSq04zZttkR2d4BYkUuVrGFr9yPHR46Vm/MYGgHhCXZ3OYyYoQCx+CgsEMe992d4uk1R3Dm3IN55fX3ePSvi/E7nbjaoivhUWoF+PP0KcwOx+jOQ7ioiEDID4EAx734DDNKy/nJtD3A9eh38sx67gkKi5I0b7PMM+dkvYgPtdcttptPZ0f39W1t/dgHzwEW6i8iip8wWjgU9hvJkQtW6tSKTjUP1E8aRsR/0r6x/W4vE39BZ/uWWIFwZFSZOv8P5wptcp7MtKeNSBvdM2Brn3KF6cuKdJ83yBMsgVACISUYQ6xYDeopxCA9sATRmMVdT8ENN97GrJnjeeSBu3nqhz1csF+Ck2dmiERdvvtmN5G8YfeScgKlRXhDUW+/8mH8dtUKjhoxEgWEgkEQLne836IrCqRsT1iyQDqs2ipoSfjfNLm+VR8Vzz7uZtmp9hcDkE4nelMB3127jo3+vnXdhscyyd6NHR3Z3KATa/DNO6GXv6wqvPHkOda442bmdN/GlFnZpuQ9K0Ly6vkh6QolDpyQc32eg0nmcPvyIh93yA+4uFmD54DwSaQlENKgs4aSapt33t3GvOcHuPO+Jzl+z3f52tdDBMMWlY1+9pqhKc1nuWRRgr2LCqkrKwch8RyHSKiALZkUUkhGFRVjPJdiX4AnWte5/Vn3lHc3+za/tI6pRvl9SplH0on46s+SFzsf5tPp/ObNPfntBz8+vtTrjhs/zn6rxb32iqN0YaA/o3/6bMD6zeIgizapJ3Ku99clm/yTnv8gGOxJWwKphMQYy2gd9FwdzDvayuSNTDjCc4zwLIXwSYTnsf9uNi+99CazGjfx/bMC6KQHSrJlvWHzek2jnWZLWvFCExxfXIIVCqE9DykUMcvGM5qaSBRcl6jt957Y3GytT/T/gXjrHSVFJc9kPfF6Wcz/VFdXl7czh2zETl43nz6WECqrrSwMyubz9nT9z7ynWNahXioNZS/rbt/yljZQW1tRtyXunyuk77ACvzu+uEBHy2OCsqhhWKGmttihsdJhcnVO14/QhiJbemGfkAGJKFDgGkzCfJSQySUNfT0CK5Wla6vhoBuLuGvEZA6ePAktBhP/CIERg2XrQc6qvP0XPCNfbm8+7YS+/R5+lEe9L3UW9Mv8T21trT/vidfSeUZn8t4V3sDm33n6I1QKhhIgUkL1iNrKbQnqcq5Vq7WpxZh6S4kxAZtxw4qp2HN0nuOnJdh/St7zl9syH/QLfApbicHJGjOoIYIWua05REuCY+8IU9nWwF17z0KHoqBdhBykFdrTiGHDySUTeo+H75Yr+noOId71/KAonWOGyjv/NgN9hKJYrLawqsoE1wwmmrbnt70dZMz2v82nCwNCwOxJtYXL28VuiQynRQLm+D1He/5z90lx8NScGyiVEr8ljG0JLSVGg84Zsp0ZolbePP9eUF94e5VZOHWGGl47cnCbDtEKRwj8dfVm4XtLzJHPP5UtKfDVNzU1dX6Zg33/0gnhXK4/293dn9yBnpvPOOoodigrSUOLNEBLZ38ml+7bKJ2+J4ZXRZ9c0Wpbz74X3OWV1UF/ZwfC9DvCl8x7YiCr6cvqfE9ODySEWd7slwtWRuTCFlcm8o44IBT17FBQCMsWQiljKcv0tLQ4Z7z1sr01l7mrq6113k6eW/vKEPR5Puqf/f/tzt8TQGP98NGb4v5vup4+qqiAXaoKkaURjc+CjCPoTki2xoWTzOoVRSHv+ZyU5x1aXF56QlElI8MxhC1ZkRrgD80bWDnQ+/qEaOiwdzZsSP6jJvH/CQN91UfUxQ4pFllVVTu2P68aHS2qteuFpCVStpKbhxXmPmxqatugNdTW1jZuzblXB6XaNypUqeN5egDd6rN8Dx1QXX7to2+9lfmKzsz+RxlqZ49IWNtXefbEiUXFNTXjIsNGjjl9zpzAVwUCwX/2b5NtPwIlPvXzPDv6t08g79OHcP5V5Aj+7wzxKZ9o+P/j3z/+H3PHE0EDtur2AAAAAElFTkSuQmCC';
+  const AVATAR_DATA_URI = '${AVATAR_DATA_URI}';
   const RPC_TIMEOUT_MS = 15000;
+  const ANTIGRAVITY_RPC_TIMEOUT_MS = 25000;
   const TERMS_RPC_TIMEOUT_MS = 35000;
+  const CALLBACK_RPC_TIMEOUT_MS = 45000;
+  const CONVERSATIONS_RPC_TIMEOUT_MS = 120000;
   const GOOGLE_HISTORY_ACTIVITY_URL = 'https://myactivity.google.com/product/gemini';
   const COPIED_LABEL_MS = 1800;
   const POLL_DELAY_MS = 1500;
@@ -1436,6 +156,8 @@ const ACCOUNT_APP_HTML = `<!doctype html>
   let lastDirectQuotaSyncedAt = 0;
   let lastGatewayQuotaSyncedAt = 0;
   let copiedResetTimer = null;
+  let agyCliCopiedTimer = null;
+  let agyBridgeCopiedTimer = null;
   let resizeObserver = null;
   let activePendingFlowDomId = null;
   let activePendingFlowHasUrl = false;
@@ -1481,26 +203,38 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     quotaError: null,
     history: { checked: false, enabled: null, checkedAt: null },
     memory: { checked: false, enabled: null, checkedAt: null },
+    conversations: { checked: false, count: null, truncated: false, checkedAt: null, lastClear: null },
     privacyCheckIncomplete: false,
     pendingLogin: null,
     features: null,
     acceptTerms: false,
     confirmTermsSnapshot: null,
     confirmHistorySnapshot: null,
+    confirmClearConversationsSnapshot: null,
     callbackInput: '',
     manualCopyFlowId: null,
     copiedFlowId: null,
     confirmLogoutSnapshot: null,
+    antigravityRouting: null,
+    confirmAntigravityAction: null,
+    antigravityPendingRestart: null, // null | 'enabled' | 'synced' | 'disabled'
+    antigravityRestartDismissed: false,
+    agyCliCopied: false,
+    agyBridgeCopied: false,
     banner: null,
     openDetails: {
       pendingCallback: false,
       pendingCallbackFlowId: null,
       models: false,
+      agyModels: false,
+      agyCli: false,
       terms: false,
+      clearConversations: false,
     },
   };
 
   let autoPrivacyCheckedKey = null;
+  let autoAntigravityCheckedKey = null;
 
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
@@ -1605,6 +339,14 @@ const ACCOUNT_APP_HTML = `<!doctype html>
 
   function clearManualCopyState() {
     clearCopiedResetTimer();
+    if (agyCliCopiedTimer) {
+      clearTimeout(agyCliCopiedTimer);
+      agyCliCopiedTimer = null;
+    }
+    if (agyBridgeCopiedTimer) {
+      clearTimeout(agyBridgeCopiedTimer);
+      agyBridgeCopiedTimer = null;
+    }
     state.manualCopyFlowId = null;
     state.copiedFlowId = null;
   }
@@ -1648,6 +390,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     if (disposed || !initialized || state.loading || state.busy) return false;
     if (pollInFlight || autoRefreshInFlight || isPendingOAuthFlow()) return false;
     if (typeof document.hidden === 'boolean' && document.hidden) return false;
+    if (state.confirmAntigravityAction) return false;
     if (state.connectionMode === 'gateway') {
       if (!state.gateway || !state.gateway.configured || !state.gateway.connected || state.gatewayDirty) return false;
       return true;
@@ -1686,6 +429,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
   function scheduleAutoRefresh() {
     clearAutoRefresh();
     if (disposed || !initialized || isPendingOAuthFlow()) return;
+    if (state.confirmAntigravityAction) return false;
     if (state.connectionMode === 'gateway') {
       if (!state.gateway || !state.gateway.configured || !state.gateway.connected) return;
     } else if (!state.signedIn) {
@@ -1743,6 +487,14 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     clearPolling();
     clearAutoRefresh();
     clearCopiedResetTimer();
+    if (agyCliCopiedTimer) {
+      clearTimeout(agyCliCopiedTimer);
+      agyCliCopiedTimer = null;
+    }
+    if (agyBridgeCopiedTimer) {
+      clearTimeout(agyBridgeCopiedTimer);
+      agyBridgeCopiedTimer = null;
+    }
     if (typeof document.removeEventListener === 'function') {
       document.removeEventListener('visibilitychange', onViewResume);
     }
@@ -1849,6 +601,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       lastDirectQuotaSyncedAt = 0;
       state.confirmTermsSnapshot = null;
       state.confirmHistorySnapshot = null;
+      state.confirmClearConversationsSnapshot = null;
       state.confirmLogoutSnapshot = null;
     }
     if (data.history && typeof data.history === 'object') {
@@ -1869,9 +622,21 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     } else if (data.connectionMode === 'gateway' || !state.signedIn || epochChanged) {
       state.memory = { checked: false, enabled: null, checkedAt: null };
     }
+    if (data.conversations && typeof data.conversations === 'object') {
+      state.conversations = {
+        checked: data.conversations.checked === true,
+        count: typeof data.conversations.count === 'number' ? data.conversations.count : null,
+        truncated: Boolean(data.conversations.truncated),
+        checkedAt: typeof data.conversations.checkedAt === 'string' && data.conversations.checkedAt ? data.conversations.checkedAt : null,
+        lastClear: data.conversations.lastClear && typeof data.conversations.lastClear === 'object' ? data.conversations.lastClear : null,
+      };
+    } else if (data.connectionMode === 'gateway' || !state.signedIn || epochChanged) {
+      state.conversations = { checked: false, count: null, truncated: false, checkedAt: null, lastClear: null };
+    }
     if (state.connectionMode === 'gateway' || !state.signedIn || epochChanged) {
       autoPrivacyCheckedKey = null;
       state.confirmHistorySnapshot = null;
+      state.confirmClearConversationsSnapshot = null;
     }
     if (
       state.confirmHistorySnapshot &&
@@ -1893,6 +658,39 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     }
     if ('pendingLogin' in data) state.pendingLogin = data.pendingLogin || null;
     if (data.features && typeof data.features === 'object') state.features = data.features;
+    if (serverSwitched) {
+      state.antigravityRouting = null;
+      state.confirmAntigravityAction = null;
+      state.antigravityPendingRestart = null;
+      state.antigravityRestartDismissed = false;
+      state.agyCliCopied = false;
+      if (agyCliCopiedTimer) {
+        clearTimeout(agyCliCopiedTimer);
+        agyCliCopiedTimer = null;
+      }
+      state.agyBridgeCopied = false;
+      if (agyBridgeCopiedTimer) {
+        clearTimeout(agyBridgeCopiedTimer);
+        agyBridgeCopiedTimer = null;
+      }
+      autoAntigravityCheckedKey = null;
+    }
+    if (data.antigravityRouting && typeof data.antigravityRouting === 'object') {
+      state.antigravityRouting = data.antigravityRouting;
+      if (data.antigravityRouting.restartRequired === false) {
+        state.antigravityPendingRestart = null;
+        state.antigravityRestartDismissed = false;
+      } else if (data.antigravityRouting.restartRequired === true) {
+        const nextKind = data.antigravityRouting.restartKind || (data.antigravityRouting.enabled ? 'enabled' : 'disabled');
+        if (state.antigravityPendingRestart !== nextKind) {
+          state.antigravityPendingRestart = nextKind;
+          state.antigravityRestartDismissed = false;
+        }
+      }
+    }
+    if (state.confirmAntigravityAction && !antigravitySnapshotMatchesCurrent(state.confirmAntigravityAction)) {
+      state.confirmAntigravityAction = null;
+    }
 
     const nextFlowId = state.pendingLogin && state.pendingLogin.flowId;
     const nextPending = Boolean(state.pendingLogin && (state.pendingLogin.state === 'pending' || state.pendingLogin.state === 'finalizing'));
@@ -1914,11 +712,13 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       state.termsVersion = null;
       state.confirmTermsSnapshot = null;
       state.confirmHistorySnapshot = null;
+      state.confirmClearConversationsSnapshot = null;
       state.confirmLogoutSnapshot = null;
       if (state.connectionMode !== 'gateway') {
         state.openDetails.models = false;
       }
       state.openDetails.terms = false;
+      state.openDetails.clearConversations = false;
     }
     if (state.termsAccepted) {
       state.confirmTermsSnapshot = null;
@@ -1958,6 +758,13 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     const accountChanged = state.signedIn && (!wasSignedIn || epochChanged);
     if (wasPending && accountChanged && !state.quotaRows.length) {
       callTool('gemini_account_ui_action', { action: 'refresh_quota' }, { silent: true }).catch(() => {});
+    }
+    if (state.antigravityRouting === null) {
+      const agyKey = state.serverInstanceId || 'default';
+      if (autoAntigravityCheckedKey !== agyKey) {
+        autoAntigravityCheckedKey = agyKey;
+        callTool('gemini_account_ui_action', { action: 'refresh_antigravity_routing' }, { silent: true }).catch(() => {});
+      }
     }
     if (
       state.connectionMode === 'direct' &&
@@ -2133,6 +940,14 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       state.copiedFlowId = flowId;
       if (btn) btn.textContent = t('copied');
       clearCopiedResetTimer();
+    if (agyCliCopiedTimer) {
+      clearTimeout(agyCliCopiedTimer);
+      agyCliCopiedTimer = null;
+    }
+    if (agyBridgeCopiedTimer) {
+      clearTimeout(agyBridgeCopiedTimer);
+      agyBridgeCopiedTimer = null;
+    }
       copiedResetTimer = setTimeout(() => {
         copiedResetTimer = null;
         if (disposed) return;
@@ -2168,11 +983,15 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     const val = (state.callbackInput || '').trim();
     if (!val || state.busy) return;
     const flowId = state.pendingLogin && state.pendingLogin.flowId;
-    const res = await callTool('gemini_account_ui_action', {
-      action: 'complete_callback',
-      ...(flowId ? { flow_id: flowId } : {}),
-      callback_url: val,
-    });
+    const res = await callTool(
+      'gemini_account_ui_action',
+      {
+        action: 'complete_callback',
+        ...(flowId ? { flow_id: flowId } : {}),
+        callback_url: val,
+      },
+      { timeoutMs: CALLBACK_RPC_TIMEOUT_MS },
+    );
     if (res && res.structuredContent && res.structuredContent.signedIn) {
       state.callbackInput = '';
       render();
@@ -2203,6 +1022,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       };
       state.confirmTermsSnapshot = null;
       state.confirmHistorySnapshot = null;
+      state.confirmClearConversationsSnapshot = null;
       render();
       return;
     }
@@ -2224,6 +1044,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       };
       state.confirmLogoutSnapshot = null;
       state.confirmHistorySnapshot = null;
+      state.confirmClearConversationsSnapshot = null;
       render();
       return;
     }
@@ -2290,6 +1111,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       };
       state.confirmTermsSnapshot = null;
       state.confirmLogoutSnapshot = null;
+      state.confirmClearConversationsSnapshot = null;
       render();
       return;
     }
@@ -2327,6 +1149,43 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     );
   }
 
+  async function onCountConversations() {
+    if (state.busy || !state.signedIn) return;
+    await callTool('gemini_account_ui_action', { action: 'count_conversations' }, { timeoutMs: TERMS_RPC_TIMEOUT_MS });
+  }
+
+  async function onClearAllConversations() {
+    if (state.busy || !state.signedIn) return;
+    if (!snapshotMatchesCurrent(state.confirmClearConversationsSnapshot)) {
+      state.confirmClearConversationsSnapshot = {
+        accountEpoch: state.accountEpoch,
+        serverInstanceId: state.serverInstanceId,
+      };
+      state.confirmTermsSnapshot = null;
+      state.confirmLogoutSnapshot = null;
+      state.confirmHistorySnapshot = null;
+      state.openDetails.clearConversations = true;
+      render();
+      return;
+    }
+    const snap = state.confirmClearConversationsSnapshot;
+    state.confirmClearConversationsSnapshot = null;
+    try {
+      await callTool(
+        'gemini_account_ui_action',
+        {
+          action: 'clear_all_conversations',
+          confirmed: true,
+          expected_account_epoch: snap.accountEpoch,
+          ...(snap.serverInstanceId ? { expected_server_instance_id: snap.serverInstanceId } : {}),
+        },
+        { timeoutMs: CONVERSATIONS_RPC_TIMEOUT_MS },
+      );
+    } catch {
+      callTool('gemini_account_ui_action', { action: 'poll' }, { silent: true }).catch(() => {});
+    }
+  }
+
   async function openHistoryActivityLink() {
     if (!isTrustedHistoryActivityUrl(GOOGLE_HISTORY_ACTIVITY_URL)) {
       state.banner = { kind: 'err', key: 'bannerUntrustedOpenUrl' };
@@ -2360,9 +1219,11 @@ const ACCOUNT_APP_HTML = `<!doctype html>
 
   async function onSetConnectionMode(mode) {
     if (state.busy || (mode !== 'direct' && mode !== 'gateway') || state.connectionMode === mode) return;
+    if (state.antigravityRouting && state.antigravityRouting.supported && state.antigravityRouting.managedByPlugin) return;
     state.confirmLogoutSnapshot = null;
     state.confirmTermsSnapshot = null;
     state.confirmHistorySnapshot = null;
+    state.confirmAntigravityAction = null;
     await callTool('gemini_account_ui_action', {
       action: 'set_connection_mode',
       connection_mode: mode,
@@ -2402,6 +1263,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
 
   async function onClearGatewayConfig() {
     if (state.busy) return;
+    state.confirmAntigravityAction = null;
     const res = await callTool('gemini_account_ui_action', { action: 'clear_gateway_config' });
     if (res && !res.isError) {
       state.gatewayUrlInput = '';
@@ -2412,29 +1274,600 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     }
   }
 
-  function renderConnectionModeBar(disabled) {
-    return el('div', { class: 'mode-bar', 'data-role': 'connection-mode-bar' },
-      el('span', { class: 'section-title' }, t('connectionModeLabel')),
-      el('div', { class: 'mode-switch', role: 'group', 'aria-label': t('connectionModeLabel'), 'data-role': 'connection-mode-switch' },
+  function antigravitySnapshotMatchesCurrent(snap) {
+    return Boolean(
+      snap &&
+      state.antigravityRouting &&
+      snap.connectionMode === state.connectionMode &&
+      (state.connectionMode === 'gateway' || snap.accountEpoch === state.accountEpoch) &&
+      snap.serverInstanceId === state.serverInstanceId &&
+      snap.gatewayFingerprint === (state.antigravityRouting.gatewayFingerprint || null) &&
+      snap.managedFingerprint === (state.antigravityRouting.managedFingerprint || null) &&
+      snap.ownershipState === (state.antigravityRouting.ownershipState || null)
+    );
+  }
+
+  async function onRefreshAntigravityRouting() {
+    if (state.busy) return;
+    state.confirmAntigravityAction = null;
+    await callTool('gemini_account_ui_action', { action: 'refresh_antigravity_routing' });
+  }
+
+  async function onCopyAgyCliCommand() {
+    const cmd = 'npx -y mcp-gemini-app antigravity-routing disable';
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(cmd);
+        copied = true;
+      }
+    } catch {}
+    if (!copied) copied = copyWithExecCommand(cmd);
+    if (!copied || disposed) return;
+    state.agyCliCopied = true;
+    if (agyCliCopiedTimer) clearTimeout(agyCliCopiedTimer);
+    agyCliCopiedTimer = setTimeout(() => {
+      agyCliCopiedTimer = null;
+      if (!disposed) {
+        state.agyCliCopied = false;
+        render();
+      }
+    }, COPIED_LABEL_MS);
+    render();
+  }
+
+  async function onCopyAgyBridgeCommand() {
+    const cmd = 'npx -y mcp-gemini-app proxy';
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(cmd);
+        copied = true;
+      }
+    } catch {}
+    if (!copied) copied = copyWithExecCommand(cmd);
+    if (!copied || disposed) return;
+    state.agyBridgeCopied = true;
+    if (agyBridgeCopiedTimer) clearTimeout(agyBridgeCopiedTimer);
+    agyBridgeCopiedTimer = setTimeout(() => {
+      agyBridgeCopiedTimer = null;
+      if (!disposed) {
+        state.agyBridgeCopied = false;
+        render();
+      }
+    }, COPIED_LABEL_MS);
+    render();
+  }
+
+  async function onEnableAntigravityRouting() {
+    if (state.busy) return;
+    const agy = state.antigravityRouting;
+    const snap = state.confirmAntigravityAction;
+    if (!antigravitySnapshotMatchesCurrent(snap) || snap.kind !== 'enable') {
+      state.confirmAntigravityAction = {
+        kind: 'enable',
+        connectionMode: state.connectionMode,
+        accountEpoch: state.accountEpoch,
+        serverInstanceId: state.serverInstanceId,
+        gatewayFingerprint: agy?.gatewayFingerprint || null,
+        managedFingerprint: agy?.managedFingerprint || null,
+        ownershipState: agy?.ownershipState || null,
+      };
+      state.confirmLogoutSnapshot = null;
+      state.confirmTermsSnapshot = null;
+      state.confirmHistorySnapshot = null;
+      state.confirmClearConversationsSnapshot = null;
+      render();
+      return;
+    }
+    const wasAlreadyEnabled = Boolean(agy && agy.enabled);
+    state.confirmAntigravityAction = null;
+    try {
+      const res = await callTool(
+        'gemini_account_ui_action',
+        {
+          action: 'enable_antigravity_routing',
+          confirmed: true,
+          expected_connection_mode: snap.connectionMode,
+          ...(snap.connectionMode !== 'gateway' && typeof snap.accountEpoch === 'number'
+            ? { expected_account_epoch: snap.accountEpoch }
+            : {}),
+          ...(snap.serverInstanceId ? { expected_server_instance_id: snap.serverInstanceId } : {}),
+          ...(snap.gatewayFingerprint ? { expected_gateway_fingerprint: snap.gatewayFingerprint } : {}),
+          ...(snap.managedFingerprint ? { expected_managed_fingerprint: snap.managedFingerprint } : {}),
+          ...(snap.ownershipState ? { expected_ownership_state: snap.ownershipState } : {}),
+        },
+        { timeoutMs: ANTIGRAVITY_RPC_TIMEOUT_MS },
+      );
+      const afterAgy = res?.structuredContent?.antigravityRouting;
+      if (!disposed && res && !res.isError && afterAgy?.enabled) {
+        if (afterAgy.restartRequired !== false) {
+          state.antigravityPendingRestart = afterAgy.restartKind || (wasAlreadyEnabled ? 'synced' : 'enabled');
+          state.antigravityRestartDismissed = false;
+          state.banner = null;
+          render();
+          if (typeof window.scrollTo === 'function') {
+            try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch {}
+          }
+        }
+      }
+    } catch {
+      callTool('gemini_account_ui_action', { action: 'refresh_antigravity_routing' }, { silent: true }).catch(() => {});
+    }
+  }
+
+  async function onDisableAntigravityRouting(force = false) {
+    if (state.busy) return;
+    const agy = state.antigravityRouting;
+    const wasActive = Boolean(agy && (agy.enabled || agy.managedByPlugin));
+    const applyDisableRestartState = (res) => {
+      const afterAgy = res && res.structuredContent && res.structuredContent.antigravityRouting;
+      const didRestore = Boolean(
+        !disposed &&
+        res &&
+        !res.isError &&
+        wasActive &&
+        res.structuredContent?.noticeKind !== 'info' &&
+        afterAgy &&
+        !afterAgy.enabled &&
+        !afterAgy.managedByPlugin
+      );
+      if (didRestore && afterAgy.restartRequired !== false) {
+        state.antigravityPendingRestart = afterAgy.restartKind || 'disabled';
+        state.antigravityRestartDismissed = false;
+        state.banner = null;
+        render();
+        if (typeof window.scrollTo === 'function') {
+          try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch {}
+        }
+      }
+    };
+    if (force) {
+      const snap = state.confirmAntigravityAction;
+      if (!antigravitySnapshotMatchesCurrent(snap) || snap.kind !== 'force_disable') {
+        state.confirmAntigravityAction = {
+          kind: 'force_disable',
+          connectionMode: state.connectionMode,
+          accountEpoch: state.accountEpoch,
+          serverInstanceId: state.serverInstanceId,
+          gatewayFingerprint: agy?.gatewayFingerprint || null,
+          managedFingerprint: agy?.managedFingerprint || null,
+          ownershipState: agy?.ownershipState || null,
+        };
+        state.confirmLogoutSnapshot = null;
+        state.confirmTermsSnapshot = null;
+        state.confirmHistorySnapshot = null;
+        render();
+        return;
+      }
+      state.confirmAntigravityAction = null;
+      const res = await callTool('gemini_account_ui_action', {
+        action: 'disable_antigravity_routing',
+        force: true,
+        confirmed: true,
+        ...(snap.serverInstanceId ? { expected_server_instance_id: snap.serverInstanceId } : {}),
+        ...(snap.managedFingerprint ? { expected_managed_fingerprint: snap.managedFingerprint } : {}),
+        ...(snap.ownershipState ? { expected_ownership_state: snap.ownershipState } : {}),
+      });
+      applyDisableRestartState(res);
+      return;
+    }
+    state.confirmAntigravityAction = null;
+    const res = await callTool('gemini_account_ui_action', {
+      action: 'disable_antigravity_routing',
+      force: false,
+      ...(state.serverInstanceId ? { expected_server_instance_id: state.serverInstanceId } : {}),
+      ...(agy?.managedFingerprint ? { expected_managed_fingerprint: agy.managedFingerprint } : {}),
+      ...(agy?.ownershipState ? { expected_ownership_state: agy.ownershipState } : {}),
+    });
+    applyDisableRestartState(res);
+  }
+
+  function renderAntigravityRestartCallout() {
+    if (!state.antigravityPendingRestart || state.antigravityRestartDismissed) return null;
+    const titleKey = state.antigravityPendingRestart === 'disabled'
+      ? 'agyRoutingRestartDisabledTitle'
+      : state.antigravityPendingRestart === 'synced'
+        ? 'agyRoutingRestartSyncedTitle'
+        : 'agyRoutingRestartEnabledTitle';
+    const titleText = t(titleKey);
+    return el('div', { class: 'agy-restart-callout', role: 'alert', 'data-role': 'agy-top-restart-callout' },
+      el('div', { class: 'agy-restart-head' },
+        el('span', { class: 'agy-restart-icon', 'aria-hidden': 'true' }, '↻'),
+        el('div', { class: 'agy-restart-copy' },
+          el('div', { class: 'agy-restart-badge' },
+            el('span', { class: 'agy-pulse-dot', 'aria-hidden': 'true' }),
+            t('agyRoutingRestartBadge'),
+          ),
+          el('div', { class: 'agy-restart-title' }, titleText),
+          el('div', { class: 'agy-restart-desc' }, t('agyRoutingRestartActionDesc')),
+        ),
         el('button', {
           type: 'button',
-          class: 'mode-btn',
-          'data-role': 'mode-btn',
-          'data-mode': 'direct',
-          'aria-pressed': state.connectionMode === 'direct' ? 'true' : 'false',
-          disabled: Boolean(disabled),
-          onclick: () => onSetConnectionMode('direct'),
-        }, t('modeDirectOAuth')),
-        el('button', {
-          type: 'button',
-          class: 'mode-btn',
-          'data-role': 'mode-btn',
-          'data-mode': 'gateway',
-          'aria-pressed': state.connectionMode === 'gateway' ? 'true' : 'false',
-          disabled: Boolean(disabled),
-          onclick: () => onSetConnectionMode('gateway'),
-        }, t('modeGateway')),
+          class: 'sm agy-dismiss-btn',
+          'data-role': 'agy-restart-dismiss-btn',
+          onclick: () => { state.antigravityRestartDismissed = true; render(); },
+        }, t('agyRoutingRestartDismiss')),
       ),
+      el('div', { class: 'agy-kbd-row' },
+        el('span', { class: 'agy-kbd-item' }, el('kbd', { class: 'kbd' }, '⌘Q'), t('agyRoutingKbdMac')),
+        el('span', { class: 'agy-kbd-item' }, el('kbd', { class: 'kbd' }, 'Alt+F4'), t('agyRoutingKbdWin')),
+      ),
+      el('div', { class: 'agy-restart-foot' },
+        el('span', null, t('agyRoutingRestartManualNote')),
+      ),
+    );
+  }
+
+  function renderAntigravityRoutingCard() {
+    const agy = state.antigravityRouting;
+    if (!agy || !agy.supported) return null;
+    const isGateway = state.connectionMode === 'gateway';
+    const gw = state.gateway || {};
+    const overrides = agy.overrides || {};
+    const bridge = agy.directBridge || null;
+    const inProcessBridge = Boolean(bridge && bridge.inProcessSupported);
+    const isPendingRestart = state.antigravityPendingRestart !== null;
+
+    let pillClass = 'muted';
+    let pillText = t('agyRoutingPillDisabled');
+    if (agy.configCorrupt) {
+      pillClass = 'err';
+      pillText = t('agyRoutingPillCorrupt');
+    } else if (agy.ownershipCorrupt || agy.ownershipMismatch) {
+      pillClass = 'err';
+      pillText = t('agyRoutingPillOwnershipIssue');
+    } else if (agy.unmanagedConflict) {
+      pillClass = 'warn';
+      pillText = t('agyRoutingPillConflict');
+    } else if (agy.externallyModified) {
+      pillClass = 'warn';
+      pillText = t('agyRoutingPillModified');
+    } else if (state.antigravityPendingRestart === 'disabled') {
+      pillClass = 'warn';
+      pillText = t('agyRoutingRestartBadge');
+    } else if (isPendingRestart && agy.enabled) {
+      pillClass = 'warn';
+      pillText = t('agyRoutingPillEnabled');
+    } else if (agy.enabled && agy.managedByPlugin) {
+      pillClass = 'ok';
+      pillText = t('agyRoutingPillEnabled');
+    } else if (agy.enabled) {
+      pillClass = 'info';
+      pillText = t('agyRoutingPillEnabled');
+    }
+
+    const alerts = [];
+    if (overrides.adminSettingsState === 'unreadable') {
+      alerts.push(el('div', { class: 'history-notice', 'data-role': 'agy-override-admin' }, t('agyRoutingOverrideAdminUnreadable')));
+    } else if (overrides.hasAdminSettings) {
+      alerts.push(el('div', { class: 'history-notice', 'data-role': 'agy-override-admin' }, t('agyRoutingOverrideAdmin')));
+    }
+    if (Array.isArray(overrides.envVars) && overrides.envVars.length > 0) {
+      alerts.push(
+        el('div', { class: 'history-notice', 'data-role': 'agy-override-env' },
+          t('agyRoutingOverrideEnv', { vars: overrides.envVars.join(', ') }),
+        ),
+      );
+    }
+    if (agy.configCorrupt) {
+      alerts.push(el('div', { class: 'banner err', 'data-role': 'agy-corrupt-banner' }, String(agy.configError || t('agyRoutingPillCorrupt'))));
+    }
+    if (agy.ownershipMismatch) {
+      alerts.push(el('div', { class: 'banner err', 'data-role': 'agy-ownership-mismatch-banner' }, t('agyRoutingOwnershipMismatchBanner')));
+    } else if (agy.ownershipCorrupt) {
+      alerts.push(el('div', { class: 'banner err', 'data-role': 'agy-ownership-corrupt-banner' }, t('agyRoutingOwnershipCorruptBanner')));
+    }
+    if (agy.unmanagedConflict && !agy.ownershipMismatch && !agy.ownershipCorrupt) {
+      alerts.push(el('div', { class: 'history-notice', 'data-role': 'agy-conflict-banner' }, t('agyRoutingConflictBanner')));
+    } else if (agy.externallyModified && !agy.ownershipMismatch && !agy.ownershipCorrupt) {
+      alerts.push(el('div', { class: 'history-notice', 'data-role': 'agy-drift-banner' }, t('agyRoutingDriftBanner')));
+    }
+
+    const restartCardTitle = state.antigravityPendingRestart === 'disabled'
+      ? t('agyRoutingRestartDisabledTitle')
+      : state.antigravityPendingRestart === 'enabled'
+        ? t('agyRoutingRestartEnabledTitle')
+        : state.antigravityPendingRestart === 'synced'
+          ? t('agyRoutingRestartSyncedTitle')
+          : t('agyRoutingRestartCardTitle');
+    const restartStepper = isPendingRestart
+      ? el('div', {
+          class: 'agy-stepper pending',
+          role: 'alert',
+          'data-role': 'agy-restart-stepper',
+        },
+          el('div', { class: 'agy-stepper-head' },
+            el('span', { class: 'agy-stepper-icon', 'aria-hidden': 'true' }, '↻'),
+            el('div', { class: 'agy-stepper-copy' },
+              el('div', { class: 'agy-restart-badge' },
+                el('span', { class: 'agy-pulse-dot', 'aria-hidden': 'true' }),
+                t('agyRoutingRestartBadge'),
+              ),
+              el('div', { class: 'agy-stepper-title' }, restartCardTitle),
+              el('div', { class: 'agy-stepper-note' }, t('agyRoutingRestartHint')),
+              (agy.enabled && !agy.configCorrupt && agy.directBridgeTargetActive === true)
+                ? el('div', { class: 'agy-stepper-note' }, t(inProcessBridge ? 'agyRoutingBridgeAutoManagedNote' : 'agyRoutingBridgeKeepRunningNote'))
+                : null,
+            ),
+          ),
+          el('div', { class: 'agy-stepper-kbds' },
+            el('span', { class: 'agy-kbd-item' }, el('kbd', { class: 'kbd' }, '⌘Q'), t('agyRoutingKbdMac')),
+            el('span', { class: 'agy-kbd-item' }, el('kbd', { class: 'kbd' }, 'Alt+F4'), t('agyRoutingKbdWin')),
+          ),
+        )
+      : null;
+    const activeBridgeNote = (!restartStepper && agy.enabled && !agy.configCorrupt && agy.directBridgeTargetActive === true)
+      ? el('div', { class: 'subtitle', 'data-role': 'agy-bridge-active-note' }, t(inProcessBridge ? 'agyRoutingBridgeAutoManagedNote' : 'agyRoutingBridgeKeepRunningNote'))
+      : null;
+
+    const routedModelsSection = Array.isArray(agy.modelIds) && agy.modelIds.length > 0 && !agy.configCorrupt
+      ? el('details', {
+          class: 'models-details',
+          'data-role': 'agy-models-details',
+          ...(state.openDetails.agyModels ? { open: true } : {}),
+          ontoggle: (e) => {
+            state.openDetails.agyModels = Boolean(e.target && e.target.open);
+            reportSize();
+          },
+        },
+          el('summary', null, t('agyRoutingModelsLabel', { count: agy.modelIds.length })),
+          el('div', { class: 'chips' }, ...agy.modelIds.map((m) => el('span', { class: 'chip' }, String(m)))),
+        )
+      : null;
+
+    let preEnableHint = null;
+    if (!agy.configCorrupt && !agy.unmanagedConflict) {
+      if (!isGateway && !agy.enabled && !agy.managedByPlugin) {
+        if (!state.signedIn) {
+          preEnableHint = el('div', { class: 'subtitle', 'data-role': 'agy-direct-hint' }, t('agyRoutingDirectSignInFirst'));
+        } else if (bridge && bridge.portConflict) {
+          preEnableHint = el('div', { class: 'history-notice', 'data-role': 'agy-bridge-conflict' }, t('agyRoutingBridgePortConflict'));
+        } else if (bridge && bridge.running) {
+          preEnableHint = el('div', { class: 'agy-bridge-ready', 'data-role': 'agy-bridge-status' }, el('span', { class: 'dot' }), t('agyRoutingBridgeRunning'));
+        } else if (inProcessBridge) {
+          preEnableHint = null;
+        } else {
+          preEnableHint = el('div', { class: 'agy-bridge-box', 'data-role': 'agy-direct-hint' },
+            el('div', { class: 'agy-bridge-label' }, t('agyRoutingBridgeStopped')),
+            el('div', { class: 'agy-cli-cmd-row' },
+              el('code', { class: 'agy-cli-code' }, 'npx -y mcp-gemini-app proxy'),
+              el('button', {
+                type: 'button',
+                class: 'sm',
+                'data-role': 'agy-bridge-copy-btn',
+                onclick: onCopyAgyBridgeCommand,
+              }, state.agyBridgeCopied ? t('agyRoutingCopiedCmd') : t('agyRoutingCopyCmd')),
+              el('button', {
+                type: 'button',
+                class: 'sm',
+                'data-role': 'agy-bridge-check-btn',
+                disabled: state.busy,
+                onclick: onRefreshAntigravityRouting,
+              }, t('agyRoutingBridgeCheckBtn')),
+            ),
+          );
+        }
+      } else if (isGateway && !gw.configured) {
+        preEnableHint = el('div', { class: 'subtitle', 'data-role': 'agy-need-gateway' }, t('agyRoutingNeedGatewayHint'));
+      } else if (isGateway && !agy.urlEligible) {
+        preEnableHint = el('div', { class: 'history-notice', 'data-role': 'agy-url-ineligible' },
+          agy.urlErrorCode === 'ANTIGRAVITY_HTTPS_REQUIRED'
+            ? t('agyRoutingHttpsRequiredHint')
+            : String(agy.urlErrorMessage || t('agyRoutingHttpsRequiredHint')),
+        );
+      } else if (isGateway && !agy.hasGatewayApiKey) {
+        preEnableHint = el('div', { class: 'subtitle', 'data-role': 'agy-need-apikey' }, t('agyRoutingNeedApiKeyHint'));
+      }
+    }
+
+    const confirmingEnable = Boolean(
+      antigravitySnapshotMatchesCurrent(state.confirmAntigravityAction) &&
+      state.confirmAntigravityAction.kind === 'enable'
+    );
+    const confirmingForce = Boolean(
+      antigravitySnapshotMatchesCurrent(state.confirmAntigravityAction) &&
+      state.confirmAntigravityAction.kind === 'force_disable'
+    );
+
+    const confirmBlock = confirmingEnable
+      ? el('div', { class: 'history-notice', 'data-role': 'agy-confirm-enable-box' },
+          el('div', { class: 'agy-confirm-title' }, t('agyRoutingConfirmTitle')),
+          el('ul', { class: 'agy-confirm-list' },
+            el('li', null, t(isGateway ? 'agyRoutingConfirmItem1' : 'agyRoutingConfirmDirectItem1')),
+            el('li', null, t('agyRoutingConfirmItem2')),
+            el('li', null, t(isGateway ? 'agyRoutingConfirmItem3' : 'agyRoutingConfirmDirectItem3')),
+            el('li', null, el('strong', null, t('agyRoutingConfirmItem4'))),
+          ),
+          el('div', { class: 'btn-row', style: 'margin-top:6px' },
+            el('button', {
+              type: 'button',
+              class: 'primary sm',
+              'data-role': 'antigravity-confirm-enable-btn',
+              disabled: state.busy || !agy.canEnable || (isGateway && state.gatewayDirty),
+              onclick: onEnableAntigravityRouting,
+            }, t('agyRoutingConfirmEnableBtn')),
+            el('button', {
+              type: 'button',
+              class: 'sm',
+              disabled: state.busy,
+              onclick: () => { state.confirmAntigravityAction = null; render(); scheduleAutoRefresh(); },
+            }, t('cancel')),
+          ),
+        )
+      : confirmingForce
+        ? el('div', { class: 'history-confirm', 'data-role': 'agy-confirm-force-box' },
+            el('div', null, t('agyRoutingConfirmForceDesc')),
+            el('div', { class: 'btn-row', style: 'margin-top:6px' },
+              el('button', {
+                type: 'button',
+                class: 'danger sm',
+                'data-role': 'antigravity-confirm-force-disable-btn',
+                disabled: state.busy,
+                onclick: () => onDisableAntigravityRouting(true),
+              }, t('agyRoutingConfirmForceBtn')),
+              el('button', {
+                type: 'button',
+                class: 'sm',
+                disabled: state.busy,
+                onclick: () => { state.confirmAntigravityAction = null; render(); scheduleAutoRefresh(); },
+              }, t('cancel')),
+            ),
+          )
+        : null;
+
+    const actionButtons = [];
+    const canShowEnableOrSync = Boolean(
+      (isGateway || agy.canEnable) &&
+      !agy.configCorrupt &&
+      !agy.unmanagedConflict &&
+      !agy.externallyModified &&
+      !agy.ownershipCorrupt &&
+      !agy.ownershipMismatch &&
+      !confirmingEnable &&
+      !confirmingForce,
+    );
+    const canShowDisableControls = Boolean(
+      (agy.managedByPlugin || agy.enabled) &&
+      !agy.configCorrupt &&
+      !agy.ownershipCorrupt &&
+      !agy.ownershipMismatch &&
+      !confirmingForce,
+    );
+    const pushEnableOrSyncBtn = () => {
+      if (!canShowEnableOrSync) return;
+      actionButtons.push(
+        el('button', {
+          type: 'button',
+          ...(agy.enabled ? {} : { class: 'primary' }),
+          'data-role': agy.enabled ? 'antigravity-sync-btn' : 'antigravity-enable-btn',
+          disabled: state.busy || !agy.canEnable || (isGateway && state.gatewayDirty),
+          onclick: onEnableAntigravityRouting,
+        }, agy.enabled ? t('agyRoutingSyncBtn') : t('agyRoutingEnableBtn')),
+      );
+    };
+    const pushDisableBtn = () => {
+      if (!canShowDisableControls) return;
+      if (agy.managedByPlugin && !agy.externallyModified) {
+        actionButtons.push(
+          el('button', {
+            type: 'button',
+            class: agy.enabled ? 'primary' : 'sm',
+            'data-role': 'antigravity-disable-btn',
+            disabled: state.busy,
+            onclick: () => onDisableAntigravityRouting(false),
+          }, t('agyRoutingDisableBtn')),
+        );
+      } else if (agy.externallyModified) {
+        actionButtons.push(
+          el('button', {
+            type: 'button',
+            class: 'danger sm',
+            'data-role': 'antigravity-force-disable-btn',
+            disabled: state.busy,
+            onclick: () => onDisableAntigravityRouting(true),
+          }, t('agyRoutingForceDisableBtn')),
+        );
+      }
+    };
+    if (agy.enabled) {
+      pushDisableBtn();
+      pushEnableOrSyncBtn();
+    } else {
+      pushEnableOrSyncBtn();
+      pushDisableBtn();
+    }
+    if (agy.configCorrupt || agy.ownershipCorrupt || agy.ownershipMismatch || agy.unmanagedConflict || agy.externallyModified) {
+      actionButtons.push(
+        el('button', {
+          type: 'button',
+          class: 'sm',
+          'data-role': 'antigravity-refresh-btn',
+          disabled: state.busy,
+          onclick: onRefreshAntigravityRouting,
+        }, t('refresh')),
+      );
+    }
+
+    const cliRecoveryRow = (agy.enabled || agy.managedByPlugin || agy.externallyModified || agy.unmanagedConflict)
+      ? el('details', {
+          class: 'agy-cli-details',
+          'data-role': 'agy-cli-tip',
+          ...(state.openDetails.agyCli ? { open: true } : {}),
+          ontoggle: (e) => {
+            state.openDetails.agyCli = Boolean(e.target && e.target.open);
+            reportSize();
+          },
+        },
+          el('summary', null, t('agyRoutingCliTip')),
+          el('div', { class: 'agy-cli-cmd-row' },
+            el('code', { class: 'agy-cli-code' }, 'npx -y mcp-gemini-app antigravity-routing disable'),
+            el('button', {
+              type: 'button',
+              class: 'sm',
+              'data-role': 'agy-cli-copy-btn',
+              onclick: onCopyAgyCliCommand,
+            }, state.agyCliCopied ? t('agyRoutingCopiedCmd') : t('agyRoutingCopyCmd')),
+          ),
+        )
+      : null;
+
+    const cardClass = 'card' + (
+      isPendingRestart
+        ? ' agy-card-pending'
+        : (agy.enabled && agy.managedByPlugin && !agy.configCorrupt && !agy.externallyModified ? ' agy-card-active' : '')
+    );
+
+    return el('div', { class: cardClass, 'data-role': 'antigravity-routing-card' },
+      el('div', { class: 'section-head' },
+        el('span', { class: 'section-title' }, t('agyRoutingSection')),
+        el('span', { class: 'pill ' + pillClass, 'data-role': 'antigravity-routing-pill' }, el('span', { class: 'dot' }), pillText),
+      ),
+      el('div', { class: 'subtitle' }, t(!isGateway && inProcessBridge ? 'agyRoutingDirectIntro' : 'agyRoutingIntro')),
+      ...alerts,
+      restartStepper,
+      activeBridgeNote,
+      preEnableHint,
+      confirmBlock,
+      actionButtons.length ? el('div', { class: 'btn-row' }, ...actionButtons) : null,
+      routedModelsSection,
+      cliRecoveryRow,
+    );
+  }
+
+  function renderConnectionModeBar(disabled) {
+    const isGateway = state.connectionMode === 'gateway';
+    const targetMode = isGateway ? 'direct' : 'gateway';
+    const agy = state.antigravityRouting;
+    const lockedByRouting = Boolean(
+      agy && agy.supported && (
+        typeof agy.modeSwitchLocked === 'boolean'
+          ? agy.modeSwitchLocked
+          : (agy.managedByPlugin && state.features?.profile === 'antigravity')
+      ),
+    );
+    const btnDisabled = Boolean(disabled || lockedByRouting);
+    return el('div', { class: 'mode-bar' + (lockedByRouting ? ' locked' : ''), 'data-role': 'connection-mode-bar' },
+      el('div', { class: 'mode-bar-row' },
+        el('div', { class: 'mode-current' },
+          el('span', { class: 'section-title' }, t('connectionModeLabel')),
+          el('span', { class: 'pill info mode-active-pill', 'data-role': 'active-connection-mode' },
+            el('span', { class: 'dot' }),
+            isGateway ? t('modeGateway') : t('modeDirectOAuth'),
+          ),
+        ),
+        el('button', {
+          type: 'button',
+          class: 'sm mode-switch-action',
+          'data-role': 'mode-btn',
+          'data-mode': targetMode,
+          disabled: btnDisabled,
+          onclick: () => onSetConnectionMode(targetMode),
+        }, isGateway ? t('modeSwitchToDirect') : t('modeSwitchToGateway')),
+      ),
+      lockedByRouting
+        ? el('div', { class: 'mode-lock-note', 'data-role': 'connection-mode-locked-note' }, t('modeSwitchLockedByRouting'))
+        : null,
     );
   }
 
@@ -2562,6 +1995,8 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       if (testBtn) testBtn.disabled = Boolean(state.busy || state.gatewayDirty);
       const refreshBtn = root.querySelector('[data-role="gateway-refresh-btn"]');
       if (refreshBtn) refreshBtn.disabled = Boolean(state.busy || state.gatewayDirty);
+      const agyEnableBtn = root.querySelector('[data-role="antigravity-enable-btn"], [data-role="antigravity-sync-btn"], [data-role="antigravity-confirm-enable-btn"]');
+      if (agyEnableBtn) agyEnableBtn.disabled = Boolean(state.busy || state.gatewayDirty || !(state.antigravityRouting && state.antigravityRouting.canEnable));
       const nextHostChanged = Boolean(gw.url && state.gatewayUrlInput.trim() && !sameGatewayOrigin(gw.url, state.gatewayUrlInput.trim()));
       const keyInputEl = root.querySelector('[data-role="gateway-apikey-input"]');
       if (keyInputEl) {
@@ -2863,6 +2298,8 @@ const ACCOUNT_APP_HTML = `<!doctype html>
   function renderWorkerCard() {
     const features = state.features;
     if (!features) return null;
+    const workerItem = Array.isArray(features.items) ? features.items.find((i) => i && i.id === 'worker') : null;
+    const workerEnabled = workerItem ? Boolean(workerItem.enabled) : true;
     const isGateway = state.connectionMode === 'gateway';
     const gw = state.gateway || {};
     const savedDefault = isGateway
@@ -2903,7 +2340,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       {
         'aria-label': t('workerDefaultModelAria'),
         'data-role': 'worker-default-model',
-        disabled: state.busy || Boolean(features.corrupt) || (isGateway && !gw.configured),
+        disabled: state.busy || Boolean(features.corrupt) || !workerEnabled || (isGateway && !gw.configured),
         onchange: (e) => onSetDefaultModel(e.target.value),
       },
       ...optionSpecs.map((opt) =>
@@ -2912,10 +2349,24 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     );
     selectEl.value = savedDefault;
 
+    const workerToggle = el('button', {
+      type: 'button',
+      class: 'switch',
+      role: 'switch',
+      'data-feature-toggle': 'worker',
+      'aria-checked': workerEnabled ? 'true' : 'false',
+      'aria-label': t('workerToggleAria'),
+      disabled: state.busy || Boolean(features.corrupt),
+      onclick: () => onToggleFeature('worker', !workerEnabled),
+    }, el('span', { class: 'switch-knob' }));
+
     return el('div', { class: 'card' },
       el('div', { class: 'section-head' },
         el('span', { class: 'section-title' }, t('workerSection')),
-        el('span', { class: 'subtitle' }, 'gemini-app-worker'),
+        el('div', { class: 'btn-row' },
+          el('span', { class: 'subtitle' }, 'gemini-app-worker'),
+          workerToggle,
+        ),
       ),
       el('div', { class: 'feature-row' },
         el('div', { class: 'feature-info' },
@@ -2924,13 +2375,15 @@ const ACCOUNT_APP_HTML = `<!doctype html>
         ),
         selectEl,
       ),
-      !isGateway && savedUnavailable && autoResolved
-        ? el('div', { class: 'subtitle' }, t('workerModelFallbackNote', {
-            saved: savedDefault,
-            tier: (state.tierConfirmed && state.tierLabel) ? state.tierLabel : t('thisPlan'),
-            fallback: autoResolved,
-          }))
-        : null,
+      !workerEnabled
+        ? el('div', { class: 'subtitle', 'data-role': 'worker-disabled-desc' }, t('workerDisabledDesc'))
+        : (!isGateway && savedUnavailable && autoResolved
+            ? el('div', { class: 'subtitle' }, t('workerModelFallbackNote', {
+                saved: savedDefault,
+                tier: (state.tierConfirmed && state.tierLabel) ? state.tierLabel : t('thisPlan'),
+                fallback: autoResolved,
+              }))
+            : null),
     );
   }
 
@@ -3130,6 +2583,9 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       root.appendChild(el('div', { class: 'banner ' + state.banner.kind, 'data-role': 'banner' }, resolveBannerText(state.banner)));
     }
 
+    const restartCallout = renderAntigravityRestartCallout();
+    if (restartCallout) root.appendChild(restartCallout);
+
     if (state.loading) {
       root.appendChild(
         el('div', { class: 'card' },
@@ -3149,6 +2605,8 @@ const ACCOUNT_APP_HTML = `<!doctype html>
 
     if (isGatewayMode) {
       root.appendChild(renderGatewayConfigCard());
+      const agyCard = renderAntigravityRoutingCard();
+      if (agyCard) root.appendChild(agyCard);
       const poolCard = renderGatewayPoolCard();
       if (poolCard) root.appendChild(poolCard);
       const featuresCard = renderFeaturesCard();
@@ -3171,7 +2629,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
 
       const callbackInput = el('input', {
         type: 'text',
-        placeholder: 'http://localhost:.../callback?state=...&code=...',
+        placeholder: 'http://localhost:.../?state=...&code=...',
         value: state.callbackInput,
         oninput: (e) => { state.callbackInput = e.target.value; },
         onkeydown: (e) => {
@@ -3218,6 +2676,8 @@ const ACCOUNT_APP_HTML = `<!doctype html>
     } else if (Boolean(state.features && state.features.corrupt)) {
       const featuresCard = renderFeaturesCard();
       if (featuresCard) root.appendChild(featuresCard);
+      const agyCard = renderAntigravityRoutingCard();
+      if (agyCard) root.appendChild(agyCard);
     } else if (!state.signedIn) {
       root.appendChild(
         el('div', { class: 'card' },
@@ -3239,6 +2699,8 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       if (featuresCard) root.appendChild(featuresCard);
       const workerCard = renderWorkerCard();
       if (workerCard) root.appendChild(workerCard);
+      const agyCard = renderAntigravityRoutingCard();
+      if (agyCard) root.appendChild(agyCard);
     } else {
       const modelsSection = state.eligibleModels.length
         ? el('details', {
@@ -3261,6 +2723,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
 
       const confirmingLogout = snapshotMatchesCurrent(state.confirmLogoutSnapshot);
       const confirmingTerms = snapshotMatchesCurrent(state.confirmTermsSnapshot);
+      const confirmingClearAll = snapshotMatchesCurrent(state.confirmClearConversationsSnapshot);
 
       const accountActions = state.readOnlyExternal
         ? el('div', { class: 'banner info' }, t('externalAuthBanner'))
@@ -3396,6 +2859,59 @@ const ACCOUNT_APP_HTML = `<!doctype html>
           : null,
       );
 
+      const cState = state.conversations || { checked: false, count: null, truncated: false, checkedAt: null, lastClear: null };
+      const conversationsDangerSection = el('details', {
+        class: 'terms-details',
+        'data-role': 'conversations-danger-details',
+        ...((confirmingClearAll || state.openDetails.clearConversations) ? { open: true } : {}),
+        ontoggle: (e) => {
+          state.openDetails.clearConversations = Boolean(e.target && e.target.open);
+          reportSize();
+        },
+      },
+        el('summary', null, t('clearConversationsSummary')),
+        confirmingClearAll
+          ? el('div', { class: 'history-confirm', 'data-role': 'clear-conversations-warning', style: 'margin-top:8px' }, t('clearConversationsConfirmWarning'))
+          : el('div', { class: 'subtitle', style: 'margin-top:6px' }, t('clearConversationsDesc')),
+        (cState.checked && typeof cState.count === 'number')
+          ? el('div', { class: 'subtitle', 'data-role': 'conversations-count-status', style: 'margin-top:4px' },
+              t(cState.truncated ? 'conversationsCountTruncated' : 'conversationsCountText', { count: cState.count }))
+          : null,
+        (cState.lastClear && typeof cState.lastClear === 'object')
+          ? el('div', { class: 'subtitle', 'data-role': 'conversations-last-clear', style: 'margin-top:4px' },
+              t('conversationsLastClearText', {
+                deleted: cState.lastClear.deleted ?? 0,
+                failed: cState.lastClear.failed ?? 0,
+                remaining: cState.lastClear.remaining ?? 0,
+              }))
+          : null,
+        el('div', { class: 'btn-row', style: 'margin-top:8px' },
+          el('button', {
+            type: 'button',
+            class: 'sm',
+            'data-role': 'count-conversations-btn',
+            disabled: state.busy,
+            onclick: onCountConversations,
+          }, t('checkConversationsCountBtn')),
+          el('button', {
+            type: 'button',
+            class: 'danger sm',
+            'data-role': 'clear-conversations-btn',
+            disabled: state.busy,
+            onclick: onClearAllConversations,
+          }, confirmingClearAll ? t('clearConversationsConfirmBtn') : t('clearConversationsBtn')),
+          confirmingClearAll
+            ? el('button', {
+                type: 'button',
+                class: 'sm',
+                'data-role': 'clear-conversations-cancel-btn',
+                disabled: state.busy,
+                onclick: () => { state.confirmClearConversationsSnapshot = null; render(); },
+              }, t('cancel'))
+            : null,
+        ),
+      );
+
       root.appendChild(
         el('div', { class: 'card' },
           el('div', { class: 'section-head' },
@@ -3405,6 +2921,7 @@ const ACCOUNT_APP_HTML = `<!doctype html>
           identityRow,
           termsRow,
           historyRow,
+          conversationsDangerSection,
           accountActions,
         ),
       );
@@ -3413,6 +2930,8 @@ const ACCOUNT_APP_HTML = `<!doctype html>
       if (featuresCard) root.appendChild(featuresCard);
       const workerCard = renderWorkerCard();
       if (workerCard) root.appendChild(workerCard);
+      const agyCard = renderAntigravityRoutingCard();
+      if (agyCard) root.appendChild(agyCard);
 
       root.appendChild(
         el('div', { class: 'card' },

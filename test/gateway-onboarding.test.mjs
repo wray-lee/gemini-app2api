@@ -6,7 +6,7 @@ import { Accounts } from "../src/gateway/accounts.mjs";
 import { AccountPool, classifyFailure } from "../src/gateway/pool.mjs";
 import { verifiedState } from "../src/gateway/provider-state.mjs";
 const ARGON = "gemini-neon",
-  FLASH = "gemini-flash-lite";
+  AUTO = "gemini-auto";
 const originalError =
   "com.google.assistant.boq.bard.application.utils.BardStatusException: Before proceeding, please accept our terms of service.";
 const request = (
@@ -59,7 +59,7 @@ test("fresh OAuth account is signed in but model-unverified; no inference until 
   const account = (await listed(f))[0];
   assert.equal(account.authenticationStatus, "signed_in");
   assert.equal(account.modelStates[ARGON].state, "unverified");
-  assert.equal(account.modelStates[FLASH].state, "unverified");
+  assert.equal(account.modelStates[AUTO].state, "unverified");
   assert.equal(f.seen.length, 0);
   const readyBefore = await (await f.request("/ready")).json();
   assert.equal(readyBefore.ready, true);
@@ -71,7 +71,7 @@ test("fresh OAuth account is signed in but model-unverified; no inference until 
   const after = (await listed(f))[0];
   assert.equal(after.modelStates[ARGON].state, "verified");
   assert.equal(after.modelStates[ARGON].mode, 3);
-  assert.equal(after.modelStates[FLASH].state, "unverified");
+  assert.equal(after.modelStates[AUTO].state, "unverified");
   assert.equal(
     (await (await f.request("/ready")).json()).upstreamVerified,
     true,
@@ -96,7 +96,7 @@ test("precondition rejection preserves OAuth and evidence without blocking later
   assert.equal(account.status, "ready");
   assert.equal(account.routingEligible, true);
   assert.equal(account.modelStates[ARGON].state, "rejected");
-  assert.equal(account.modelStates[FLASH].state, "unverified");
+  assert.equal(account.modelStates[AUTO].state, "unverified");
   assert.equal(account.lastError.nativeEvidence.upstreamMessage, originalError);
   const next = await call(f);
   assert.equal(next.status, 502);
@@ -158,23 +158,23 @@ test("removed provider-retry endpoint cannot mutate evidence; normal requests ne
   assert.equal(f.app.overview().audit.some(e => e.action === "account.provider_retry_allowed"), false);
 });
 
-test("Argon rejection and Flash verification remain distinct evidence, not routing vetoes", async (t) => {
+test("Argon rejection and Auto verification remain distinct evidence, not routing vetoes", async (t) => {
   const f = await setup(t, { accountCount: 1 });
   const normal = f.app.provider.openTurn;
   f.app.provider.openTurn = (token, options) =>
     options.modeCategory === 3 ? rejectedTurn() : normal(token, options);
   await (await call(f)).text();
-  const response = await call(f, request(FLASH));
+  const response = await call(f, request(AUTO));
   assert.equal(response.status, 200);
   await response.json();
   const a = (await listed(f))[0];
   assert.equal(a.modelStates[ARGON].state, "rejected");
-  assert.equal(a.modelStates[FLASH].state, "verified");
-  assert.equal(a.modelStates[FLASH].mode, 6);
+  assert.equal(a.modelStates[AUTO].state, "verified");
+  assert.equal(a.modelStates[AUTO].mode, 6);
   const ready = await f.request("/ready"); assert.equal(ready.status, 200);
   assert.equal((await ready.json()).upstreamVerified, false);
   assert.equal(f.app.pool.available(ARGON).length, 1);
-  assert.equal(f.app.pool.available(FLASH).length, 1);
+  assert.equal(f.app.pool.available(AUTO).length, 1);
 });
 
 test("legacy errors without a model remain explicitly unscoped, not fabricated model-specific evidence", async (t) => {
@@ -188,7 +188,7 @@ test("legacy errors without a model remain explicitly unscoped, not fabricated m
   const before = (await listed(f))[0];
   assert.equal(before.modelStates[ARGON].state, "blocked");
   assert.equal(before.modelStates[ARGON].scope, "account");
-  assert.equal(before.modelStates[FLASH].state, "blocked");
+  assert.equal(before.modelStates[AUTO].state, "blocked");
   assert.equal(f.app.pool.available(ARGON).length, 1);
   assert.equal((await retry(f)).status, 404);
   assert.deepEqual((await listed(f))[0].modelStates, before.modelStates);
@@ -196,7 +196,7 @@ test("legacy errors without a model remain explicitly unscoped, not fabricated m
   const response = await call(f); assert.equal(response.status, 200); await response.text();
   const after = (await listed(f))[0];
   assert.equal(after.modelStates[ARGON].state, "verified");
-  assert.equal(after.modelStates[FLASH].state, "blocked");
+  assert.equal(after.modelStates[AUTO].state, "blocked");
   assert.equal(f.seen.length, 1);
 });
 
@@ -206,7 +206,7 @@ test("invalid/missing model evidence cannot mark an account verified", async (t)
     null,
   );
   assert.equal(
-    verifiedState(ARGON, { model: FLASH, resolvedModeCategory: 8 }),
+    verifiedState(ARGON, { model: AUTO, resolvedModeCategory: 8 }),
     null,
   );
   assert.equal(verifiedState(ARGON, { model: ARGON }), null);

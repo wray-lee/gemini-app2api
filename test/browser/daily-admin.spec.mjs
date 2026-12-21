@@ -173,7 +173,7 @@ for (const width of [390, 1440]) test(`daily layout, label semantics, keyboard a
     await more.focus(); await page.keyboard.press('Enter');
     await expect(page.locator('#account-drawer')).toBeVisible();
     await expect(page.locator('#account-drawer [data-quota="acc-1"]')).toContainText('Unidentified row');
-    await expect(page.locator('#account-drawer [data-quota="acc-1"] [data-quota-percent]')).toHaveText(['77%', '9%']);
+    await expect(page.locator('#account-drawer [data-quota="acc-1"] [data-quota-percent]')).toHaveText(['9%', '77%']);
     await page.keyboard.press('Escape');
     await expect(page.locator('#account-drawer')).toBeHidden();
     await expect(more).toBeFocused();
@@ -293,7 +293,7 @@ test('unwanted labels are absent even with all old quota/subscription details ex
           await page.locator('[data-account-card="acc-0"] [data-action="open-drawer"]').click();
           await page.evaluate(() => document.querySelectorAll('#account-drawer details').forEach(node => { node.open = true; }));
           await expect(page.locator('body')).not.toContainText(forbidden);
-          await expect(page.locator('#account-drawer [data-quota="acc-0"] [data-quota-percent]')).toHaveText(['34%', '12%']);
+          await expect(page.locator('#account-drawer [data-quota="acc-0"] [data-quota-percent]')).toHaveText(['12%', '34%']);
           await expect(page.locator('#account-drawer [data-subscription="acc-0"] [data-subscription-observed]')).toHaveAttribute('datetime', old);
           await page.keyboard.press('Escape');
         }
@@ -310,7 +310,7 @@ test('unwanted labels are absent even with all old quota/subscription details ex
     await expect(view.locator('[data-quota-feedback]')).toContainText('Updating usage');
     await expect(view).not.toContainText(forbidden); release();
     await expect(view.locator('[data-quota-feedback]')).toContainText('Update failed. Showing previous values.');
-    await expect(view.locator('[data-quota-percent]')).toHaveText(['34%', '12%']);
+    await expect(view.locator('[data-quota-percent]')).toHaveText(['12%', '34%']);
     await expect(page.locator('body')).not.toContainText(forbidden);
     expect(calls).toBe(1); expect(f.seen).toHaveLength(0);
   } finally { release(); await f.close(); }

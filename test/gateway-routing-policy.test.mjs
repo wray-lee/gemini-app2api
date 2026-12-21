@@ -33,7 +33,7 @@ test('all models and APIs route only to the allowed account, while excluded acco
       assert.equal(r.status, 200); await r.text();
     }
   }
-  assert.equal(tokenIds.length, 10); assert.ok(tokenIds.every(id => id === 'acc-0'));
+  assert.equal(tokenIds.length, NATIVE_MODELS.length * 2); assert.ok(tokenIds.every(id => id === 'acc-0'));
   assert.equal(JSON.stringify(f.store.data.accounts[1]), b);
   assert.ok(f.app.overview().requests.every(r => r.accountId === 'acc-0'));
   const ready = await (await f.request('/ready')).json();

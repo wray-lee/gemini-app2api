@@ -63,8 +63,8 @@ export function modelRoutingAllowed(account, model) {
   return true;
 }
 // Published chat/Responses model eligibility. Confirmed Free accounts never route the published
-// gemini-helium ID (thinking level 2, 256k) even with a verified FAST record: Free Helium is
-// gemini-helium-low (fixed level 1). Media generation reuses the 'gemini-helium' routing key
+// gemini-helium ID (thinking level 2, 256k) even with a verified FAST record: Free accounts use
+// gemini-auto. Media generation reuses the 'gemini-helium' routing key
 // purely as a tier-routing profile (Free is a valid media target), so media callers use
 // modelRoutingAllowed through the pool routing key and never pass a published model.
 export function publishedModelRoutingAllowed(account, model) {
@@ -73,6 +73,10 @@ export function publishedModelRoutingAllowed(account, model) {
 }
 const time = (value) =>
   Number.isSafeInteger(value) && value > 0 && value <= 8640000000000000;
+function hasExpectedModeForModel(model, observedMode) {
+  if (Object.hasOwn(MODEL_MODES, model)) return observedMode === MODEL_MODES[model];
+  return model === "gemini-auto" && Number.isSafeInteger(observedMode) && observedMode >= 0 && observedMode <= 64;
+}
 const unchecked = () => ({
   state: "unverified",
   checkedAt: null,
@@ -90,8 +94,7 @@ export function isProviderRejection(error) {
   );
 }
 export function modelState(account, model) {
-  // One verification record per wire identity: gemini-helium-low is the same mode-1 Helium request,
-  // so it shares gemini-helium's record. A legacy FAST snapshot stays accepted until the first
+  // One verification record per wire identity. A legacy FAST snapshot stays accepted until the first
   // canonical Helium result.
   const key = providerStateKey(model);
   const value = account.providerStates?.[key] ?? (key === 'gemini-helium' ? account.providerStates?.['gemini-hydrogen'] : undefined);
@@ -100,7 +103,7 @@ export function modelState(account, model) {
   if (
     value?.state === "verified" &&
     time(value.checkedAt) &&
-    value.mode === MODEL_MODES[model] &&
+    hasExpectedModeForModel(model, value.mode) &&
     (!requiresAttribution(model) || value.attributionVerified === true)
   ) {
     if (
@@ -160,7 +163,7 @@ export function verifiedState(model, result, now = Date.now()) {
   if (
     !NATIVE_MODELS.includes(model) ||
     result?.model !== model ||
-    result.resolvedModeCategory !== MODEL_MODES[model] ||
+    !hasExpectedModeForModel(model, result?.resolvedModeCategory) ||
     (requiresAttribution(model) && !hasExpectedAttribution(model, result.attribution))
   )
     return null;

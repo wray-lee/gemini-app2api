@@ -17,15 +17,17 @@ function response() {
   return { status: null, headers: {}, chunks: [], writeHead(status, headers) { this.status = status; this.headers = headers; }, write(chunk) { this.chunks.push(chunk); }, end(chunk) { if (chunk !== undefined) this.chunks.push(chunk); }, text() { return this.chunks.join(''); } };
 }
 const events = res => res.text().split('\n').filter(line => line.startsWith('data: ') && line !== 'data: [DONE]').map(line => JSON.parse(line.slice(6)));
-const verified = { id: 'chatcmpl-fixture', model: 'gemini-flash-lite', created: 123, content: 'hello 世界', calls: [call(), call('call_two')], thinkingLevel: 3, continued: false };
+const verified = { id: 'chatcmpl-fixture', model: 'gemini-helium', created: 123, content: 'hello 世界', calls: [call(), call('call_two')], thinkingLevel: 3, continued: false };
 
 test('Chat canonical normalization preserves model, system/developer, text blocks, null assistant and linked results', () => {
-  const input = { model: 'models/gemini-flash-lite', thinking_level: 4, tools: [tool], tool_choice: 'none', stream: true, stream_options: { include_usage: true }, messages: [{ role: 'system', content: 'instruction' }, { role: 'developer', content: 'developer' }, ...history] };
+  const input = { model: 'models/gemini-helium', thinking_level: 4, tools: [tool], tool_choice: 'none', stream: true, stream_options: { include_usage: true }, messages: [{ role: 'system', content: 'instruction' }, { role: 'developer', content: 'developer' }, ...history] };
   const result = normalizeChatRequest(input);
-  assert.equal(result.model, 'gemini-flash-lite'); assert.equal(result.thinking_level, 4); assert.equal(result.tool_choice, 'none');
+  assert.equal(result.model, 'gemini-helium'); assert.equal(result.thinking_level, 4); assert.equal(result.tool_choice, 'none');
   assert.deepEqual(result.messages.slice(2), history); assert.deepEqual(result.stream_options, { include_usage: true });
   const parts = normalizeChatRequest({ messages: [{ role: 'user', content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] }] });
   assert.equal(parts.messages[0].content, 'ab'); assert.equal(parts.thinking_level, 2);
+  assert.equal(normalizeChatRequest({ model: 'gemini-flash-lite', messages: [user] }).model, 'gemini-auto');
+  assert.equal(normalizeChatRequest({ model: 'models/gemini-flash-lite', messages: [user] }).model, 'gemini-auto');
   assert.deepEqual(normalizeChatRequest(result), result, 'canonical normalization is idempotent');
   result.messages[0].content = 'changed'; result.tools[0].function.description = 'changed';
   assert.equal(input.messages[0].content, 'instruction'); assert.equal(input.tools[0].function.description, 'Caller lookup');
@@ -45,7 +47,7 @@ test('gemini-carbon is a native model on Chat and Responses, the unsupported-mod
     invalid(() => normalizeChatRequest({ model, messages: [user] }), 'UNSUPPORTED_MODEL', 'model');
     invalid(() => normalizeResponsesRequest({ model, input: 'hello' }), 'UNSUPPORTED_MODEL', 'model');
   }
-  assert.match(errorPayload({ code: 'UNSUPPORTED_MODEL', status: 400 }).error.message, /supported models are gemini-neon, gemini-carbon, gemini-helium, gemini-helium-low, gemini-flash-lite \(alias: gemini-argon -> gemini-neon\)/);
+  assert.match(errorPayload({ code: 'UNSUPPORTED_MODEL', status: 400 }).error.message, /supported models are gemini-neon, gemini-carbon, gemini-helium, gemini-auto \(alias: gemini-argon -> gemini-neon\)/);
 });
 
 test('Chat rejects unsupported keys, invalid images/roles/types/settings and ambiguous tool results', () => {
@@ -79,14 +81,15 @@ test('Chat rejects unsupported keys, invalid images/roles/types/settings and amb
 });
 
 test('Responses uses flat tools, instructions and standard function_call/function_call_output with public call_id', () => {
-  const normalized = normalizeResponsesRequest({ model: 'gemini-flash-lite', thinking_level: 0, stream: true, instructions: 'system instruction', tools: [flatTool], tool_choice: { type: 'function', name: 'lookup' }, input: [
+  const normalized = normalizeResponsesRequest({ model: 'gemini-helium', thinking_level: 0, stream: true, instructions: 'system instruction', tools: [flatTool], tool_choice: { type: 'function', name: 'lookup' }, input: [
     { type: 'message', role: 'developer', content: 'developer instruction' },
     { role: 'user', content: [{ type: 'input_text', text: 'hello' }] },
     { type: 'message', role: 'assistant', id: 'msg_fixture', status: 'completed', content: [{ type: 'output_text', text: 'checking', annotations: [], logprobs: [] }] },
     { type: 'function_call', id: 'fc_fixture', status: 'completed', call_id: 'call_one', name: 'lookup', arguments: '{"key":"fixture"}' },
     { type: 'function_call_output', call_id: 'call_one', output: 'CALLER_OUTPUT' },
   ] });
-  assert.equal(normalized.body.model, 'gemini-flash-lite'); assert.equal(normalized.body.thinking_level, 0);
+  assert.equal(normalized.body.model, 'gemini-helium'); assert.equal(normalized.body.thinking_level, 0);
+  assert.equal(normalizeResponsesRequest({ model: 'models/gemini-flash-lite', input: 'hello' }).body.model, 'gemini-auto');
   assert.equal(normalized.body.stream, true); assert.deepEqual(normalized.body.tools, [tool]);
   assert.deepEqual(normalized.body.tool_choice, { type: 'function', function: { name: 'lookup' } });
   assert.equal(normalized.systemPrompt, 'system instruction\ndeveloper instruction'); assert.equal(normalized.userPrompt, 'hello');
@@ -157,7 +160,7 @@ test('prompt budgets include system, tool declarations and transcript; no histor
 test('Chat JSON/SSE model/id/tool indices and finish semantics agree; usage stays unknown', () => {
   const json = response(); writeChatResponse(json, verified);
   const body = JSON.parse(json.text());
-  assert.equal(body.id, verified.id); assert.equal(body.model, 'gemini-flash-lite'); assert.equal(body.usage, null);
+  assert.equal(body.id, verified.id); assert.equal(body.model, 'gemini-helium'); assert.equal(body.usage, null);
   assert.equal(body.choices[0].finish_reason, 'tool_calls'); assert.deepEqual(body.choices[0].message.tool_calls, verified.calls);
   const streamed = response(); writeChatResponse(streamed, verified, { stream: true, includeUsage: true });
   const chunks = events(streamed);
@@ -207,7 +210,8 @@ function sdkFixture() {
     openTurn: (_token, options) => {
       const hasResult = canonical.messages.at(-1).role === 'tool';
       const output = hasResult ? 'Based on caller: ' + canonical.messages.at(-1).content : canonical.tools.length ? '```tool_call\n{"name":"lookup","arguments":{"key":"fixture"}}\n```' : 'Hello 世界';
-      const bytes = m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from(output)))), ...(options.modeCategory === 1 ? [m(30, Buffer.from('Used 4 Hydrogen High model'))] : options.modeCategory === 3 ? [m(30, Buffer.from('Used 4 Neon High model'))] : options.modeCategory === 8 ? [m(30, Buffer.from('Used 4 Carbon High model'))] : []), v(41, options.modeCategory), v(42, options.thinkingLevel), v(9, 1)])));
+      const mode = options.modeCategory ?? 6;
+      const bytes = m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from(output)))), ...(mode === 1 ? [m(30, Buffer.from('Used 4 Hydrogen High model'))] : mode === 3 ? [m(30, Buffer.from('Used 4 Neon High model'))] : mode === 8 ? [m(30, Buffer.from('Used 4 Carbon High model'))] : []), v(41, mode), ...(options.thinkingLevel === null || options.thinkingLevel === undefined ? [] : [v(42, options.thinkingLevel)]), v(9, 1)])));
       return { events: { async *[Symbol.asyncIterator]() { yield { type: 'frame', bytes }; yield { type: 'end', httpStatus: 200, grpcStatus: 0 }; } }, cancel() {} };
     },
   });
@@ -231,7 +235,7 @@ for (const stream of [false, true]) {
     const { client } = sdkFixture();
     const create = async body => stream ? client.chat.completions.stream(body).finalChatCompletion() : client.chat.completions.create(body);
     const plain = await create({ model: 'gemini-flash-lite', messages: [user] });
-    assert.equal(plain.model, 'gemini-flash-lite'); assert.equal(plain.choices[0].message.content, 'Hello 世界');
+    assert.equal(plain.model, 'gemini-auto'); assert.equal(plain.choices[0].message.content, 'Hello 世界');
     const asked = await create({ model: 'gemini-argon', messages: [user], tools: [tool], tool_choice: 'required' });
     assert.equal(asked.choices[0].finish_reason, 'tool_calls');
     const assistant = asked.choices[0].message, toolCall = assistant.tool_calls[0];
@@ -248,7 +252,7 @@ for (const stream of [false, true]) {
     const { client, records } = sdkFixture();
     const create = async body => stream ? client.responses.stream(body).finalResponse() : client.responses.create(body);
     const plain = await create({ model: 'gemini-flash-lite', instructions: 'preserve instruction', input: 'hello' });
-    assert.equal(plain.model, 'gemini-flash-lite'); assert.equal(plain.output_text, 'Hello 世界');
+    assert.equal(plain.model, 'gemini-auto'); assert.equal(plain.output_text, 'Hello 世界');
     const asked = await create({ model: 'gemini-argon', instructions: 'preserve instruction', input: [user], tools: [flatTool], tool_choice: { type: 'function', name: 'lookup' } });
     const toolCall = asked.output.find(item => item.type === 'function_call');
     assert.ok(toolCall); assert.equal(toolCall.arguments, '{"key":"fixture"}');

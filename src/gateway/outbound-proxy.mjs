@@ -57,7 +57,9 @@ function isBypassed(target, noProxyRaw) {
       if (entry[end + 1] === ':') entryPort = entry.slice(end + 2);
     } else {
       const colon = entry.lastIndexOf(':');
-      if (colon > 0 && /^\d+$/.test(entry.slice(colon + 1))) {
+      // Only split host:port when there is a single colon so bare IPv6 literals
+      // like `::1` or `2001:db8::1` are preserved as hosts rather than `:` + port `1`.
+      if (colon > 0 && entry.indexOf(':') === colon && /^\d+$/.test(entry.slice(colon + 1))) {
         entryHost = entry.slice(0, colon);
         entryPort = entry.slice(colon + 1);
       }

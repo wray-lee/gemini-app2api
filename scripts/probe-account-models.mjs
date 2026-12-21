@@ -25,11 +25,9 @@ import {
 
 export const DEFAULT_MODEL_PROBES = Object.freeze([
   { id: "gemini-auto", label: "auto" },
-  { id: "gemini-helium-low", label: "helium-low (t=1)" },
   { id: "gemini-helium", label: "helium (t=2)" },
   { id: "gemini-neon", label: "neon (t=2)" },
   { id: "gemini-carbon", label: "carbon (t=2)" },
-  { id: "gemini-flash-lite", label: "flash-lite (m=6)" },
 ]);
 
 function printHelp() {
@@ -43,7 +41,7 @@ Options:
   --account <filter>      Filter accounts by id, index (#0 / 0), or cached tier (free,plus,pro,ultra);
                           comma-separated list supported (default: all enabled signed-in accounts)
   --include-disabled      Include disabled accounts from Gateway state.json
-  --models <csv>          Models to probe (default: gemini-auto,gemini-helium-low,gemini-helium,gemini-neon,gemini-carbon,gemini-flash-lite)
+  --models <csv>          Models to probe (default: gemini-auto,gemini-helium,gemini-neon,gemini-carbon)
   --include-neon-low      Also probe gemini-neon at thinkingLevel=1 (distinguishes Neon low vs high)
   --state <path>          Explicit Gateway state.json path (read-only)
   --auth <path>           Explicit standalone MCP/Pi auth.json path (read-only)

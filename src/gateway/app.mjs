@@ -11,6 +11,8 @@ import {
   CANONICAL_IMAGE_COUNT,
   resolveNativeSearchMaxPromptBytes,
   fixedThinkingLevelFor,
+  MODEL_MODES,
+  temporaryChatForMode,
 } from "../openai-contract.mjs";
 import { RESPONSE_TOOL_IDENTITIES } from "../responses-tool-namespaces.mjs";
 import { resolvePromptToolLimits } from "../prompt-tool-schema.mjs";
@@ -32,6 +34,12 @@ import {
   GATEWAY_PRE_OUTPUT_CONTINUATION_FALLBACK_CODES,
   createContinuationTurn,
 } from "./continuation-turn.mjs";
+import {
+  listAllNativeConversations,
+  clearAllNativeConversations,
+  deleteNativeConversation,
+} from "./native-conversation-cleanup.mjs";
+import { createConversationAutoCleanup } from "./conversation-auto-cleanup.mjs";
 import { QUOTA_DOWNGRADE_REASONS, quotaDowngradeCode, isExplicitQuotaFailure } from "./quota-failover.mjs";
 import { fault } from "./state.mjs";
 import { resolveSessionIdentity, describeRequest } from "./request-identity.mjs";
@@ -411,6 +419,8 @@ export function createGateway({
   keepaliveHeadersDelayMs = 45000,
   maxInFlightBodyBytes = null,
   deleteConversation = undefined,
+  listAllConversations = listAllNativeConversations,
+  clearAllConversations = clearAllNativeConversations,
   queueWaitMs = undefined,
   queueMaxPending = undefined,
   maxQueuedRawBytes = DEFAULT_MAX_QUEUED_RAW_BYTES,
@@ -466,9 +476,34 @@ export function createGateway({
   const controllers = new Set(),
     inFlightTasks = new Set();
   let admission = null;
-  const continuationCache = new ContinuationCache(prefixCacheLimits);
-  const persistentRetentionTtlMs = DEFAULT_CONTINUATION_IDLE_TTL_MS + PERSISTENT_LEDGER_RETENTION_MARGIN_MS;
+  const activeTurnConvIds = new Set();
+  const activeTurnsByAccount = new Map();
+  const activeClearAccounts = new Set();
   let persistentLedger = null;
+  const getAccountAccessToken = (accId) =>
+    typeof accounts?.getValidAccessToken === "function"
+      ? accounts.getValidAccessToken(accId)
+      : provider?.authManager?.getValidAccessToken?.(accId);
+  const effectiveDeleteConversation =
+    deleteConversation ??
+    (openTurn === openDirectTurn && !provider ? deleteNativeConversation : async () => ({ ok: true }));
+  const conversationAutoCleanup = createConversationAutoCleanup({
+    isEnabled: () => store.settings().autoDeleteConversations === true,
+    isActiveConvId: (accId, convId) =>
+      continuationCache.hasActiveConversation(accId, convId) ||
+      activeTurnConvIds.has(`${accId}:${convId}`) ||
+      Boolean(persistentLedger?.hasActiveConversation(accId, convId)),
+    deleteConversation: effectiveDeleteConversation,
+  });
+  const continuationCache = new ContinuationCache({
+    ...(prefixCacheLimits || {}),
+    onRetire: ({ accountId, conversationId }) => {
+      if (!persistentLedger && accountId && conversationId) {
+        conversationAutoCleanup.enqueue(accountId, conversationId);
+      }
+    },
+  });
+  const persistentRetentionTtlMs = DEFAULT_CONTINUATION_IDLE_TTL_MS + PERSISTENT_LEDGER_RETENTION_MARGIN_MS;
   if (allowPersistentChat) {
     persistentLedger = new PersistentConversationLedger({
       directory: store.directory,
@@ -485,6 +520,7 @@ export function createGateway({
     audit.length = Math.min(audit.length, 200);
     if (target && ["account.updated", "account.removed", "account.login"].includes(action)) {
       continuationCache.evictByAccount(target);
+      if (action === "account.removed") conversationAutoCleanup.removeAccount(target);
     } else if (target && action === "key.revoked") {
       continuationCache.evictByOwner(target);
     }
@@ -539,6 +575,7 @@ export function createGateway({
     downgradeBackoffScheduleMs,
     downgradeBackoffJitter,
     routingAccountIds,
+    isAccountClearing: (id) => activeClearAccounts.has(id),
     onFailover: () => auditEvent("request.failover"),
     onCapacityChange: () => admission?.pump(),
   });
@@ -581,7 +618,11 @@ export function createGateway({
     // Admission only serves chat/Responses (published models), never media routing keys.
     hasEligibleAccount: (model) => pool.hasEligibleAccount(model, { publishedModel: model }),
     noEligibleFault: (model) => pool.noAccountFault(model, { publishedModel: model }),
-    tryReserveAccount: (model, selectionHint) => pool.reserveSlot(model, selectionHint, { publishedModel: model }),
+    tryReserveAccount: (model, selectionHint) => {
+      const canonical = protocol.canonicalModel(model);
+      const excludeClearing = !temporaryChatForMode(canonical === "gemini-auto" ? null : MODEL_MODES[canonical]);
+      return pool.reserveSlot(model, selectionHint, { publishedModel: model, excludeClearing });
+    },
   });
   const quotaRefreshJobs = new QuotaRefreshJobs(accounts, {
     onComplete: job => auditEvent('quota.batch.' + job.status, job.id),
@@ -638,7 +679,10 @@ export function createGateway({
         downgradeBackoffRetries: pool.downgradeBackoffRetries,
         ...admission.snapshot(),
       },
-      prefixCache: continuationCache.snapshot({ enabled: store.settings().prefixCacheEnabled === true }),
+      prefixCache: {
+        ...continuationCache.snapshot({ enabled: store.settings().prefixCacheEnabled === true }),
+        autoCleanup: conversationAutoCleanup.snapshot(),
+      },
       persistentChat: persistentLedger ? persistentLedger.snapshot() : { enabled: false, size: 0, deleted: 0, failed: 0, dropped: 0, inFlight: 0 },
       quotaRefresh: quotaRefreshJobs.summary(),
       ready: ready(),
@@ -770,6 +814,7 @@ export function createGateway({
       errorCode = null,
       toolCalls = 0,
       continued = false,
+      prefixCacheActive = false,
       nativeEvidence = null,
       nativeResponseRevisions = null,
       previousRequestId = null,
@@ -787,6 +832,7 @@ export function createGateway({
     // must settle here too or inFlight never drains and the sweeper skips them.
     const persistentActive = Boolean(persistentLedger) && !canonical.native_search && !canonical.native_youtube;
     let prefixCacheCommitRejection = null;
+    const observedTurnConversations = [];
     res.setHeader("X-Request-ID", id);
     res.setHeader("X-Gemini-Provider-Attempts", "0");
     res.setHeader("X-Gemini-Failover-Count", "0");
@@ -804,11 +850,16 @@ export function createGateway({
       description = describeRequest(canonical);
       if (publicRequest && canonical.model === 'gemini-neon' && !canonical.native_search && !canonical.native_youtube)
         diagnostic = nativeDiagnostic.claim(id);
-      const prefixCacheActive = publicRequest && !mcp && settings.prefixCacheEnabled === true;
+      prefixCacheActive = publicRequest && !mcp && settings.prefixCacheEnabled === true;
+      const isNonTemporaryTurn = !temporaryChatForMode(
+        canonical.model === "gemini-auto" ? null : MODEL_MODES[canonical.model],
+      );
       const availableAccountIds = prefixCacheActive
         ? (grant?.reservation?.accountId
-            ? new Set([grant.reservation.accountId])
-            : new Set(pool.available(canonical.model, { publishedModel: canonical.model }).map((a) => a.id)))
+            ? (!(isNonTemporaryTurn && activeClearAccounts.has(grant.reservation.accountId))
+                ? new Set([grant.reservation.accountId])
+                : new Set())
+            : new Set(pool.available(canonical.model, { publishedModel: canonical.model, excludeClearing: isNonTemporaryTurn }).map((a) => a.id)))
         : null;
       continuationTurn = createContinuationTurn({
         cache: continuationCache,
@@ -834,6 +885,9 @@ export function createGateway({
         },
       });
       const turn = async (acc, context) => {
+        if (isNonTemporaryTurn && activeClearAccounts.has(acc)) {
+          throw fault("ACCOUNT_CLEAR_IN_PROGRESS", 503);
+        }
         // A fresh attempt inherits nothing from a discarded short fragment.
         if (providerAttempts > 0) delivery.discard();
         accountId = acc;
@@ -883,20 +937,44 @@ export function createGateway({
               }
             },
             dispatch: async (wireOptions) => {
+              if (isNonTemporaryTurn) {
+                if (activeClearAccounts.has(acc)) {
+                  throw fault("ACCOUNT_CLEAR_IN_PROGRESS", 503);
+                }
+                activeTurnsByAccount.set(acc, (activeTurnsByAccount.get(acc) || 0) + 1);
+              }
+              const expectedConvId = wireOptions.continuation?.expectedConvId;
+              const inFlightConvKey = expectedConvId ? `${acc}:${expectedConvId}` : null;
+              if (inFlightConvKey) activeTurnConvIds.add(inFlightConvKey);
               const release = persistentActive && !accountTestId
-                ? persistentLedger.beginTurn(wireOptions.continuation?.expectedConvId)
+                ? persistentLedger.beginTurn(expectedConvId)
                 : null;
               const recorded = new Set();
               try {
-                return await persistentDispatch.run(recorded, () => provider.runTurn(acc, canonical, event => delivery.accept(event), {
+                const turnResult = await persistentDispatch.run(recorded, () => provider.runTurn(acc, canonical, event => delivery.accept(event), {
                   ...baseTurnOptions,
                   ...(wireOptions.wireMessages ? { wireMessages: wireOptions.wireMessages } : {}),
                   ...(wireOptions.continuation ? { continuation: wireOptions.continuation } : {}),
                   captureContinuation: wireOptions.captureContinuation,
                 }));
+                if (turnResult?.conversationId) {
+                  observedTurnConversations.push({ accountId: acc, conversationId: turnResult.conversationId });
+                }
+                return turnResult;
+              } catch (turnError) {
+                if (turnError?.conversationId) {
+                  observedTurnConversations.push({ accountId: acc, conversationId: turnError.conversationId });
+                }
+                throw turnError;
               } finally {
                 if (persistentActive) persistentObserved.push(...recorded);
                 release?.();
+                if (inFlightConvKey) activeTurnConvIds.delete(inFlightConvKey);
+                if (isNonTemporaryTurn) {
+                  const next = (activeTurnsByAccount.get(acc) || 0) - 1;
+                  if (next > 0) activeTurnsByAccount.set(acc, next);
+                  else activeTurnsByAccount.delete(acc);
+                }
               }
             },
           });
@@ -931,6 +1009,7 @@ export function createGateway({
             signal: controller.signal,
             model: canonical.model,
             publishedModel: canonical.model,
+            excludeClearing: isNonTemporaryTurn,
             reservation: grant?.reservation ?? null,
             deadlineAt,
             preferredAccountId: continuationTurn.preferredAccountId,
@@ -1025,7 +1104,26 @@ export function createGateway({
       throw error;
     } finally {
       continuationTurn?.dispose();
-      if (persistentActive && persistentObserved.length) persistentLedger.settleTurn(persistentObserved);
+      if (persistentActive) {
+        if (persistentObserved.length) persistentLedger.settleTurn(persistentObserved);
+      } else {
+        let enqueuedRetired = false;
+        for (const item of observedTurnConversations) {
+          if (
+            item.accountId &&
+            item.conversationId &&
+            !continuationCache.hasActiveConversation(item.accountId, item.conversationId) &&
+            !activeTurnConvIds.has(`${item.accountId}:${item.conversationId}`)
+          ) {
+            if (conversationAutoCleanup.enqueue(item.accountId, item.conversationId)) {
+              enqueuedRetired = true;
+            }
+          }
+        }
+        if (!closing && (enqueuedRetired || (!accountTestId && !playground && !mcp))) {
+          void conversationAutoCleanup.triggerSweep({ getAccessToken: getAccountAccessToken });
+        }
+      }
       observeNative(diagnostic, 'finish', { status, errorCode, providerAttempts });
       if (grant) {
         releaseGrant();
@@ -1058,6 +1156,8 @@ export function createGateway({
         ...(previousRequestId ? { previousRequestId } : {}),
         toolCalls,
         continued,
+        prefixCacheStatus: continuationTurn?.status ?? (prefixCacheActive ? null : 'disabled'),
+        ...(continuationTurn?.bypassReason ? { prefixCacheBypassReason: continuationTurn.bypassReason } : {}),
         ...(prefixCacheCommitRejection ? { prefixCacheCommitRejection } : {}),
         sessionSource: identity.source,
         providerAttempts,
@@ -1180,6 +1280,11 @@ export function createGateway({
         async (acc, { skipImageUpscale = false }) => {
           accountId = acc;
           providerAttempts++;
+          let attemptCommitted = false;
+          const onAttemptCommitted = () => {
+            attemptCommitted = true;
+            onGenerationCommitted();
+          };
           const attemptDiagnostics = createMediaDiagnostics();
           lastDiagnostics = attemptDiagnostics;
           attemptDiagnostics.setPhase("auth");
@@ -1194,11 +1299,15 @@ export function createGateway({
               accessToken,
               signal: controller.signal,
               deadlineAt,
-              onGenerationCommitted,
+              onGenerationCommitted: onAttemptCommitted,
               diagnostics: attemptDiagnostics,
             });
           } catch (attemptErr) {
-            if (generationCommitted && attemptErr && typeof attemptErr === "object") {
+            if (attemptErr?.code === "NATIVE_QUOTA_EXHAUSTED" && attemptErr?.generationCommitted === false) {
+              generationCommitted = false;
+              attemptCommitted = false;
+            } else if ((attemptCommitted || generationCommitted) && attemptErr && typeof attemptErr === "object") {
+              generationCommitted = true;
               attemptErr.generationCommitted = true;
             }
             if (attemptErr && typeof attemptErr === "object" && !attemptErr.mediaDiagnostics) {
@@ -1421,6 +1530,7 @@ export function createGateway({
           pollTurn: pollVideoTurn,
           downloadVideo: downloadGeneratedVideo,
           downloadThumbnail: downloadGeneratedImage,
+          deleteConversation: effectiveDeleteConversation,
           onGenerationCommitted,
         });
       },
@@ -1720,6 +1830,87 @@ export function createGateway({
             req.off("aborted", cancel); res.off("close", cancel); controllers.delete(controller);
           }
         }
+        const accountConversationsCount = p.match(/^\/admin\/api\/accounts\/([a-zA-Z0-9_-]+)\/conversations\/count$/);
+        if (accountConversationsCount && req.method === "POST") {
+          const id = accountConversationsCount[1];
+          const body = await readJson(req, 4096);
+          if (req.aborted || res.destroyed) return;
+          only(body, []);
+          accounts.record(id);
+          const controller = new AbortController();
+          const cancel = () => { if (!res.writableEnded) controller.abort(); };
+          req.once("aborted", cancel); res.once("close", cancel); controllers.add(controller);
+          if (req.aborted || res.destroyed) cancel();
+          try {
+            const token = await getAccountAccessToken(id);
+            const listed = await listAllConversations(token, {
+              maxPages: 20,
+              maxConversations: 2000,
+              signal: controller.signal,
+            });
+            return json(res, {
+              ok: listed.ok,
+              count: listed.conversations.length,
+              truncated: listed.truncated,
+              code: listed.code,
+            });
+          } finally {
+            req.off("aborted", cancel); res.off("close", cancel); controllers.delete(controller);
+          }
+        }
+        const accountConversationsClearAll = p.match(/^\/admin\/api\/accounts\/([a-zA-Z0-9_-]+)\/conversations\/clear-all$/);
+        if (accountConversationsClearAll && req.method === "POST") {
+          const id = accountConversationsClearAll[1];
+          const body = await readJson(req, 4096);
+          if (req.aborted || res.destroyed) return;
+          only(body, ["confirmed"]);
+          if (body.confirmed !== true) throw fault("CONFIRMATION_REQUIRED", 400);
+          accounts.record(id);
+          if (activeClearAccounts.has(id)) throw fault("CLEAR_IN_PROGRESS", 409);
+          if ((activeTurnsByAccount.get(id) || 0) > 0) {
+            throw Object.assign(fault("ACCOUNT_BUSY", 409), {
+              publicMessage:
+                "Cannot clear all conversations while a generation is active on this account; wait for active turns to finish and retry.",
+            });
+          }
+          activeClearAccounts.add(id);
+          const controller = new AbortController();
+          const cancel = () => { if (!res.writableEnded) controller.abort(); };
+          req.once("aborted", cancel); res.once("close", cancel); controllers.add(controller);
+          if (req.aborted || res.destroyed) cancel();
+          try {
+            continuationCache.evictByAccount(id);
+            conversationAutoCleanup.removeAccount(id);
+            const excludeIds = new Set();
+            const prefix = `${id}:`;
+            for (const key of activeTurnConvIds) {
+              if (key.startsWith(prefix)) excludeIds.add(key.slice(prefix.length));
+            }
+            const result = await clearAllConversations({
+              getAccessToken: () => getAccountAccessToken(id),
+              excludeIds,
+              shouldSkipId: (cid) => continuationCache.hasActiveConversation(id, cid) || activeTurnConvIds.has(`${id}:${cid}`),
+              signal: controller.signal,
+            });
+            auditEvent("conversations.cleared", id);
+            return json(res, {
+              ok: result.ok,
+              discovered: result.discovered,
+              attempted: result.attempted,
+              deleted: result.deleted,
+              skippedActive: result.skippedActive,
+              failed: result.failed,
+              remaining: result.remaining,
+              verified: result.verified,
+              truncated: result.truncated,
+              code: result.code,
+            });
+          } finally {
+            activeClearAccounts.delete(id);
+            admission?.pump();
+            req.off("aborted", cancel); res.off("close", cancel); controllers.delete(controller);
+          }
+        }
         const accountTest = p.match(/^\/admin\/api\/accounts\/([a-zA-Z0-9_-]+)\/test$/);
         if (accountTest && req.method === "POST") {
           const input = await readJson(req, 4096);
@@ -1858,7 +2049,7 @@ export function createGateway({
             }
           }
           accountsList.sort((a, b) => b.entries - a.entries || a.accountId.localeCompare(b.accountId));
-          return { ...snap, accounts: accountsList };
+          return { ...snap, accounts: accountsList, autoCleanup: conversationAutoCleanup.snapshot() };
         };
         if (p === "/admin/api/prefix-cache" && req.method === "GET")
           return json(res, prefixCacheAdminSnapshot());
@@ -1955,6 +2146,7 @@ export function createGateway({
           req.method === "POST" &&
           ["/v1/chat/completions", "/v1/responses"].includes(p)
         ) {
+          void conversationAutoCleanup.triggerSweep({ getAccessToken: getAccountAccessToken });
           const settings = store.settings();
           const body = await readJson(req, settings.maxBodyBytes, { budget: bodyBudget });
           if (req.aborted || res.destroyed) return;
@@ -2604,9 +2796,13 @@ export function createGateway({
                 };
               }
               if (name === "gemini_quota") {
+                const routableModels = protocol.NATIVE_MODELS.filter((id) =>
+                  pool.hasEligibleAccount(id, { publishedModel: id }),
+                );
                 const structuredContent = buildGatewayPoolQuotaSummary({
                   overviewData: overview(),
                   accountsList: accounts.list(),
+                  routableModels,
                 });
                 const text = formatGatewayPoolQuotaText(structuredContent);
                 return { content: [{ type: "text", text }], structuredContent };
@@ -2723,6 +2919,15 @@ export function createGateway({
       for (const c of controllers) c.abort(fault('SERVER_SHUTDOWN', 503));
       resumption.close();
       await quotaRefreshJobs.close();
+      const shutdownTokens = new Map();
+      if (accounts?.access && typeof accounts.access.entries === "function") {
+        const nowMs = Date.now();
+        for (const [accId, entry] of accounts.access.entries()) {
+          if (typeof entry?.token === "string" && entry.token && entry.expiresAt > nowMs) {
+            shutdownTokens.set(accId, entry.token);
+          }
+        }
+      }
       const accountsDrain = persistentLedger ? null : Promise.resolve(accounts.close());
       server.closeIdleConnections();
       await new Promise((resolve) => {
@@ -2733,14 +2938,18 @@ export function createGateway({
           resolve();
         });
       });
-      await Promise.allSettled([...inFlightTasks]);
+      await Promise.allSettled([...(accountsDrain ? [accountsDrain] : []), ...inFlightTasks]);
       if (persistentLedger) {
         try {
           await persistentLedger.stop();
         } finally {
           await accounts.close();
         }
-      } else await accountsDrain;
+      }
+      await conversationAutoCleanup.flush({
+        getAccessToken: (accId) => shutdownTokens.get(accId) ?? null,
+        timeoutMs: 2500,
+      }).catch(() => {});
     },
   };
 }

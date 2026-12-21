@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { MODEL_SPECS, canonicalModel, fixedThinkingLevelFor } from '../../src/openai-contract.mjs';
 import {
@@ -36,6 +37,10 @@ import {
 import { SUBSCRIPTION_LABELS, geminiHistoryLabel } from '../pi/provider.js';
 import { createUpdateChecker } from '../../src/gateway/update-check.mjs';
 import { fetchGoogleHistory as defaultFetchGoogleHistory } from '../../src/gateway/subscription-transport.mjs';
+import {
+  listAllNativeConversations as defaultListAllNativeConversations,
+  clearAllNativeConversations as defaultClearAllNativeConversations,
+} from '../../src/gateway/native-conversation-cleanup.mjs';
 import {
   parseReadonlyToolsFlag,
   runReadonlyHarnessLoop,
@@ -105,6 +110,8 @@ Usage:
   gemini-app quota [--json]                Check subscription tier and remaining quota
   gemini-app check-update [--json]         Check npm for a newer CLI (never installs)
   gemini-app history [status]       Show this account's Gemini Apps Activity (History) setting (read-only)
+  gemini-app conversations count [--json]             Show total Gemini conversation count (no titles/content)
+  gemini-app conversations clear-all [--yes] [--json] Permanently delete ALL Gemini conversations on this account
   gemini-app models [--json]               List available Gemini models and context windows
   gemini-app login [--remote] [--no-accept-terms]  Sign in to Google Gemini via OAuth (accepts native Gemini Terms)
   gemini-app status                        Check authentication mode and token status (JSON)
@@ -113,10 +120,10 @@ Usage:
   gemini-app --help                        Show this help
 
 Options for \`ask\`:
-  -m, --model <id>         gemini-neon (default), gemini-carbon (Pro/Ultra), gemini-helium, gemini-helium-low, gemini-flash-lite, gemini-auto
+  -m, --model <id>         gemini-neon (default), gemini-carbon (Pro/Ultra), gemini-helium, gemini-auto
   -s, --system <text>      System instructions
       --system-file <path> Read system instructions from a local file (max 512 KiB)
-  -t, --thinking <level>   0..2 or off|none|minimal|low|medium|high|xhigh (default: 2; ignored by gemini-helium-low and gemini-auto)
+  -t, --thinking <level>   0..2 or off|none|minimal|low|medium|high|xhigh (default: 2; ignored by gemini-auto)
   -f, --file <path>        Attach local UTF-8 text file(s) to prompt (repeatable, max 16)
   -i, --image <path|url>   Attach local PNG/JPEG/WebP/GIF image or data: URL (repeatable, max 16)
       --pdf <path|url>     Attach local PDF file or data:application/pdf;base64,... URL (repeatable, max 16; alias: --document)
@@ -175,6 +182,11 @@ Options for \`youtube\`:
       --timeout <seconds>  Overall timeout in seconds (1..600, default: 180)
 
 Options for \`history\`:
+      --json                   Emit structured JSON output
+      --timeout <seconds>      Overall timeout per account RPC in seconds (1..15, default: 10)
+
+Options for \`conversations\`:
+      --yes                    Skip interactive DELETE ALL prompt on \`clear-all\` (required in non-TTY)
       --json                   Emit structured JSON output
       --timeout <seconds>      Overall timeout per account RPC in seconds (1..15, default: 10)
 
@@ -481,6 +493,7 @@ function parseCommandArgs(command, rawArgs) {
     stream: undefined,
     noSources: false,
     remote: false,
+    yes: false,
     acceptTerms: true,
     acceptTermsFlag: false,
     noAcceptTermsFlag: false,
@@ -548,6 +561,7 @@ function parseCommandArgs(command, rawArgs) {
     youtube: new Set(['help', 'json', 'model', 'thinking', 'system', 'systemFile', 'output', 'timeout']),
     quota: new Set(['help', 'json', 'timeout']),
     history: new Set(['help', 'json', 'timeout']),
+    conversations: new Set(['help', 'json', 'yes', 'timeout']),
     'check-update': new Set(['help', 'json']),
     models: new Set(['help', 'json']),
     login: new Set(['help', 'remote', 'acceptTerms', 'noAcceptTerms']),
@@ -671,7 +685,7 @@ function parseCommandArgs(command, rawArgs) {
   };
 
   const knownBooleanFlags = new Set([
-    '--', '-h', '--help', '--json', '--stream', '--no-stream', '--no-sources', '--remote', '--accept-terms', '--no-accept-terms', '--verbose',
+    '--', '-h', '--help', '--json', '--stream', '--no-stream', '--no-sources', '--remote', '--yes', '--accept-terms', '--no-accept-terms', '--verbose',
   ]);
 
   let stopFlags = false;
@@ -712,6 +726,11 @@ function parseCommandArgs(command, rawArgs) {
     if (token === '--remote') {
       assertAllowed('remote', token);
       opts.remote = true;
+      continue;
+    }
+    if (token === '--yes') {
+      assertAllowed('yes', token);
+      opts.yes = true;
       continue;
     }
     if (token === '--accept-terms') {
@@ -824,15 +843,31 @@ function historyErrorCode(error, fallback) {
   return /^[A-Z0-9_]{1,64}$/.test(code) ? code : fallback;
 }
 
-async function resolveCliAccessToken(auth, signal) {
+async function resolveCliAccessToken(auth, signal, { expectedAccountEpoch } = {}) {
   let cred;
   try {
     if (typeof auth?.getValidCredential !== 'function') {
       throw Object.assign(new Error('missing credential store'), { code: 'ACCOUNT_LOGIN_REQUIRED' });
     }
-    cred = await auth.getValidCredential({ signal });
+    cred = await auth.getValidCredential({
+      signal,
+      ...(Number.isSafeInteger(expectedAccountEpoch) ? { expectedAccountEpoch } : {}),
+    });
+    if (
+      Number.isSafeInteger(expectedAccountEpoch) &&
+      Number.isSafeInteger(cred?.accountEpoch) &&
+      cred.accountEpoch !== expectedAccountEpoch
+    ) {
+      throw Object.assign(
+        new Error('Google Gemini account changed during conversation cleanup; aborting.'),
+        { code: 'OAUTH_ACCOUNT_CHANGED' },
+      );
+    }
   } catch (err) {
     const code = historyErrorCode(err, 'ACCOUNT_LOGIN_REQUIRED');
+    if (code === 'OAUTH_ACCOUNT_CHANGED' || code === 'OAUTH_LOGGED_OUT') {
+      throw Object.assign(new Error(err?.message || `Google Gemini account changed (${code}).`), { code });
+    }
     throw Object.assign(new Error(`No usable Google Gemini credentials (${code}). Run \`gemini-app login\` to sign in.`), { code });
   }
   const access = typeof cred?.access === 'string' ? cred.access : '';
@@ -842,6 +877,53 @@ async function resolveCliAccessToken(auth, signal) {
     });
   }
   return access;
+}
+
+async function promptClearAllConfirmation({ stdin, stderr, signal }) {
+  stderr.write(
+    'WARNING: This will permanently delete ALL Gemini conversations on this Google account across web, mobile, and API.\n' +
+    'This action cannot be undone.\n' +
+    'Type DELETE ALL to confirm: ',
+  );
+  const rl = readline.createInterface({ input: stdin, crlfDelay: Infinity });
+  try {
+    const answer = await new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        rl.off('line', onLine);
+        rl.off('close', onClose);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onLine = (line) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(line);
+      };
+      const onClose = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(null);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(Object.assign(new Error('Confirmation cancelled.'), { code: 'ABORTED' }));
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      rl.once('line', onLine);
+      rl.once('close', onClose);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    return typeof answer === 'string' && answer.trim() === 'DELETE ALL';
+  } finally {
+    rl.close();
+  }
 }
 
 export function createCliAuthManager({ authPath, env = process.env, ...rest } = {}) {
@@ -870,6 +952,8 @@ export async function runGeminiCli(
     toolHandlers,
     checkUpdates = createUpdateChecker('cli', { current: CLI_VERSION }),
     historyFetch = defaultFetchGoogleHistory,
+    listAllConversations = defaultListAllNativeConversations,
+    clearAllConversations = defaultClearAllNativeConversations,
   } = {},
 ) {
   const args = [...argv];
@@ -884,7 +968,7 @@ export async function runGeminiCli(
 
   const command = args.shift();
   const wantsJsonEarly = args.includes('--json');
-  const knownCommands = new Set(['ask', 'search', 'image', 'music', 'video', 'youtube', 'quota', 'history', 'check-update', 'models', 'login', 'status', 'logout']);
+  const knownCommands = new Set(['ask', 'search', 'image', 'music', 'video', 'youtube', 'quota', 'history', 'conversations', 'check-update', 'models', 'login', 'status', 'logout']);
   if (!knownCommands.has(command)) {
     emitCliError(
       stderr,
@@ -1056,6 +1140,132 @@ export async function runGeminiCli(
         stdout.write(`Gemini History: OFF (explicit models and YouTube require History ON; manage at https://myactivity.google.com/product/gemini)\n`);
       } else {
         stdout.write(`Gemini History: ${geminiHistoryLabel(enabled)}\n`);
+      }
+      return 0;
+    }
+
+    if (command === 'conversations') {
+      if (parsed.positionals.length !== 1) {
+        throw usageError('Usage: gemini-app conversations <count|clear-all> [--yes] [--json] [--timeout <seconds>]');
+      }
+      const action = parsed.positionals[0].trim().toLowerCase();
+      if (action !== 'count' && action !== 'clear-all') {
+        throw usageError(`Unsupported conversations action "${parsed.positionals[0]}". Usage: gemini-app conversations <count|clear-all>`);
+      }
+      if (parsed.timeoutMs !== undefined && parsed.timeoutMs > MAX_HISTORY_TIMEOUT_MS) {
+        throw usageError(
+          `Option --timeout for \`conversations\` supports at most ${MAX_HISTORY_TIMEOUT_MS / 1000} seconds (bounded account RPC)`,
+        );
+      }
+      const rpcTimeoutMs = parsed.timeoutMs ?? HISTORY_RPC_TIMEOUT_MS;
+      if (action === 'count') {
+        if (parsed.yes) {
+          throw usageError('Option --yes is only valid with `gemini-app conversations clear-all`');
+        }
+        const accessToken = await resolveCliAccessToken(auth, controller.signal);
+        const res = await listAllConversations(accessToken, { signal: controller.signal, timeoutMs: rpcTimeoutMs });
+        if (!res?.ok) {
+          const code = historyErrorCode(res, 'CLEANUP_LIST_FAILED');
+          throw Object.assign(new Error(`Gemini conversations could not be listed (${code}).`), { code });
+        }
+        const count = Array.isArray(res.conversations) ? res.conversations.length : 0;
+        const truncated = Boolean(res.truncated);
+        const pages = Number.isInteger(res.pages) ? res.pages : 0;
+        if (parsed.json) {
+          stdout.write(JSON.stringify({ ok: true, count, truncated, pages }, null, 2) + '\n');
+        } else {
+          stdout.write(`Gemini conversations: ${count}${truncated ? ' (truncated; more exist upstream)' : ''}\n`);
+        }
+        return 0;
+      }
+
+      // action === 'clear-all'
+      const initialStatus = typeof auth?.status === 'function' ? auth.status() : null;
+      const expectedAccountEpoch = Number.isSafeInteger(initialStatus?.accountEpoch)
+        ? initialStatus.accountEpoch
+        : undefined;
+      if (!parsed.yes) {
+        if (!stdin?.isTTY) {
+          throw usageError('Refusing to clear all Gemini conversations without interactive TTY confirmation. Re-run with --yes to confirm.');
+        }
+        const confirmed = await promptClearAllConfirmation({ stdin, stderr, signal: controller.signal });
+        if (!confirmed) {
+          throw Object.assign(new Error('Aborted: confirmation did not match "DELETE ALL".'), { code: 'CONFIRMATION_CANCELLED' });
+        }
+      }
+      let authMismatchErr = null;
+      const res = await clearAllConversations({
+        getAccessToken: async () => {
+          try {
+            return await resolveCliAccessToken(auth, controller.signal, { expectedAccountEpoch });
+          } catch (err) {
+            if (err?.code === 'OAUTH_ACCOUNT_CHANGED' || err?.code === 'OAUTH_LOGGED_OUT') {
+              authMismatchErr = err;
+            }
+            throw err;
+          }
+        },
+        signal: controller.signal,
+        timeoutMs: rpcTimeoutMs,
+      });
+      const discovered = res?.discovered ?? 0;
+      const attempted = res?.attempted ?? 0;
+      const deleted = res?.deleted ?? 0;
+      const skippedActive = res?.skippedActive ?? 0;
+      const failed = res?.failed ?? 0;
+      const remaining = res?.remaining ?? 0;
+      const verified = Boolean(res?.verified);
+      const truncated = Boolean(res?.truncated);
+      if (!res?.ok) {
+        const effectiveRes =
+          authMismatchErr && (!res?.code || res.code === 'CLEANUP_INVALID_CREDENTIAL')
+            ? { ...res, code: authMismatchErr.code }
+            : res;
+        const code = historyErrorCode(effectiveRes, 'CLEANUP_FAILED');
+        const message = `Failed to clear all Gemini conversations (${code}): deleted=${deleted}, failed=${failed}, remaining=${remaining}, verified=${verified}`;
+        if (parsed.json) {
+          stderr.write(
+            JSON.stringify({
+              ok: false,
+              code,
+              error: message,
+              discovered,
+              attempted,
+              deleted,
+              skippedActive,
+              failed,
+              remaining,
+              verified,
+              truncated,
+            }) + '\n',
+          );
+        } else {
+          stderr.write(`Error: ${message}\n`);
+        }
+        return 1;
+      }
+      if (parsed.json) {
+        stdout.write(
+          JSON.stringify(
+            {
+              ok: true,
+              discovered,
+              attempted,
+              deleted,
+              skippedActive,
+              failed,
+              remaining,
+              verified,
+              truncated,
+            },
+            null,
+            2,
+          ) + '\n',
+        );
+      } else {
+        stdout.write(
+          `Cleared Gemini conversations: deleted=${deleted}, failed=${failed}, remaining=${remaining}, verified=${verified}\n`,
+        );
       }
       return 0;
     }

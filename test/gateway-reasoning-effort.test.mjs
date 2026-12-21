@@ -54,8 +54,8 @@ test("six effort names map explicitly and survive canonical re-normalization on 
     high: 2,
     xhigh: 2,
   });
-  for (const api of ["chat", "responses"])
-    for (const model of ["gemini-neon", "gemini-carbon", "gemini-helium", "gemini-flash-lite"])
+  for (const api of ["chat", "responses"]) {
+    for (const model of ["gemini-neon", "gemini-carbon", "gemini-helium"])
       for (const [effort, level] of Object.entries(REASONING_EFFORT_LEVELS)) {
         const canonical = normalize(api, {
           ...input(api),
@@ -75,6 +75,16 @@ test("six effort names map explicitly and survive canonical re-normalization on 
           buildCanonicalPrompt(direct),
         );
       }
+    for (const alias of ["gemini-auto", "gemini-flash-lite", "models/gemini-flash-lite"]) {
+      const canonical = normalize(api, {
+        ...input(api),
+        model: alias,
+        ...effortInput(api, "high"),
+      });
+      assert.equal(canonical.model, "gemini-auto");
+      assert.equal(canonical.thinking_level, null);
+    }
+  }
 });
 test("defaults, legacy no-summary configuration and explicit numeric levels stay unchanged", () => {
   for (const api of ["chat", "responses"]) {

@@ -42,7 +42,7 @@ Add `opencode-gemini-app` to `plugin` in your `opencode.json`:
 }
 ```
 
-The package automatically exposes OpenCode V2's server plugin on `./server` and OpenCode V1's plugin entrypoint on `.`, registering the `gemini-app` provider and its models (`gemini-neon`, `gemini-carbon`, `gemini-helium`, `gemini-helium-low`, `gemini-flash-lite`, `gemini-auto`) with no manual provider block required.
+The package automatically exposes OpenCode V2's server plugin on `./server` and OpenCode V1's plugin entrypoint on `.`, registering the `gemini-app` provider and its models (`gemini-neon`, `gemini-carbon`, `gemini-helium`, `gemini-auto`) with no manual provider block required.
 
 ## Sign In & Select a Model
 
@@ -60,13 +60,11 @@ The package automatically exposes OpenCode V2's server plugin on `./server` and 
 | `gemini-app/gemini-neon` | `256,000` | High-capability Gemini 4 Neon (`PRO`, Google AI Pro / Ultra; hidden on Free and Plus; thinking + tools + images) |
 | `gemini-app/gemini-carbon` | `256,000` | Gemini 4 Carbon (eligible Google AI Pro / Ultra accounts; hidden on Free and Plus) |
 | `gemini-app/gemini-helium` | `256,000` | Fast Gemini 4 Helium (`FAST`, ~2× faster and lower quota usage) |
-| `gemini-app/gemini-helium-low` | `128,000` | Same FAST request pinned to thinking level `1`; no thinking variants, caller thinking hints ignored; available on Free-tier accounts |
-| `gemini-app/gemini-flash-lite` | `128,000` | Lightweight model for quick tasks |
-| `gemini-app/gemini-auto` | `128,000` | Dynamic routing (default for Free-tier Google accounts, which may also select `gemini-helium-low`) |
+| `gemini-app/gemini-auto` | `128,000` | Dynamic routing (default for Free-tier Google accounts; legacy `gemini-helium-low` and `gemini-flash-lite` alias here) |
 
 ## Privacy & Gemini History
 
-**Where your chats go:** explicit models (`gemini-app/gemini-neon`, `gemini-app/gemini-carbon`, `gemini-app/gemini-helium`, `gemini-app/gemini-helium-low`) require **Gemini History ON** and run as ordinary Google Gemini chats, so prompts, source code, file contents, and tool results may be saved in the selected Google account's **Gemini History**. Only `gemini-app/gemini-auto` and mode-6 (`gemini-app/gemini-flash-lite`) requests use temporary chat, and temporary chat is not a guarantee of zero retention.
+**Where your chats go:** explicit models (`gemini-app/gemini-neon`, `gemini-app/gemini-carbon`, `gemini-app/gemini-helium`) require **Gemini History ON** and run as ordinary Google Gemini chats, so prompts, source code, file contents, and tool results may be saved in the selected Google account's **Gemini History**. Only `gemini-app/gemini-auto` requests use temporary chat, and temporary chat is not a guarantee of zero retention.
 
 - **Use a dedicated Google account** for coding agents.
 - **Keep Gemini History ON for explicit models:** turning Gemini History off at <https://myactivity.google.com/product/gemini> causes Google to force Auto model selection, so explicit models fail until History is turned back on.
@@ -81,7 +79,8 @@ The package automatically exposes OpenCode V2's server plugin on `./server` and 
 - **Full Tool Calling & Multimodal Attachments**: Up to 256 caller tools, strict schema validation, hallucinated tool-result suppression, and 5-modality user attachments—images (`image_url`), audio (`input_audio` with base64 data and format), short videos (`video_url`), and PDFs (`file.file_data`), plus inline `audio_url` and inline audio/video/PDF wrapped in `image_url` or `file.file_data`—with parallel HTTP/2 uploads and per-session in-memory Blob-ID caching. Estimated image tokens count images only.
 - **Built-in Proxy Support**: Honors standard `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, and `NO_PROXY` environment variables.
 - **Opt-in Thought Streaming (`reasoning_content`)**: Disabled by default so pre-output retries (`thoughts_only`, `tool_protocol`, transient drops) remain intact. Set `GEMINI_OPENCODE_STREAM_THOUGHTS=1` (V1, V2, and Magpie), host V1 plugin options `{ streamThoughts: true }`, or `provider["gemini-app"].options.streamThoughts: true` in `opencode.json(c)` (V1 / Magpie; `provider.options` overrides plugin options and env) to stream verified native field `12.1` thoughts as `delta.reasoning_content` (SSE) and `message.reasoning_content` (JSON). Once thoughts stream on a turn, HTTP `200` is committed and post-thought automatic retries are disabled.
-- **Prefix Caching (On by Default)**: Enabled by default; opt out via `GEMINI_OPENCODE_PREFIX_CACHE=0` (V1 and V2), host V1 plugin options `{ prefixCache: false }`, or `provider["gemini-app"].options.prefixCache: false` in `opencode.json(c)` (V1; `provider.options` overrides plugin options and env). Reuses in-memory Robin continuation handles for exact-matching multi-turn text and tool-loop prefixes so sessions send only the new delta and avoid creating a new Gemini history chat on every turn (prompt-payload savings only; no guaranteed proportional drop in weekly quota; the cache stores no retrievable responses, but explicit `gemini-neon`/`gemini-carbon`/`gemini-helium`/`gemini-helium-low` turns are persisted in the Google account's Gemini history — only Auto-equivalent requests use `temporaryChat: true`). Enabling it overrides `store: false` for continuation cursors only (`store: true` still returns HTTP 400). Cursors live only in RAM, are scoped to the active OAuth account within each plugin instance or loader, and stay reusable for up to 25 minutes idle or 60 minutes total; no retrievable responses are stored. Media turns, structured output, and `gemini-auto` bypass safely; stale handles fall back transparently to full replay before output; switching accounts or logging out evicts old handles immediately.
+- **Prefix Caching (On by Default)**: Enabled by default; opt out via `GEMINI_OPENCODE_PREFIX_CACHE=0` (V1 and V2), host V1 plugin options `{ prefixCache: false }`, or `provider["gemini-app"].options.prefixCache: false` in `opencode.json(c)` (V1; `provider.options` overrides plugin options and env). Reuses in-memory Robin continuation handles for exact-matching multi-turn text and tool-loop prefixes so sessions send only the new delta and avoid creating a new Gemini history chat on every turn (prompt-payload savings only; no guaranteed proportional drop in weekly quota; the cache stores no retrievable responses, but explicit `gemini-neon`/`gemini-carbon`/`gemini-helium` turns are persisted in the Google account's Gemini history — `gemini-auto` requests use `temporaryChat: true` with `1014` continuation). Enabling it overrides `store: false` for continuation cursors only (`store: true` still returns HTTP 400). Cursors live only in RAM, are scoped to the active OAuth account within each plugin instance or loader, and stay reusable for up to 60 minutes idle or 3 hours total; no retrievable responses are stored. Turns whose new delta contains media (which still seed for follow-up text/tool deltas) and structured output bypass safely; stale handles fall back transparently to full replay before output; switching accounts or logging out evicts old handles immediately.
+- **Automatic Conversation Cleanup (On by Default)**: Retired/evicted prefix-cache conversations and non-cached/failed/aborted turns are automatically deleted upstream in the background (enabled by default; set `GEMINI_AUTO_DELETE_CONVERSATIONS=0` to disable). No LLM-callable clear-all tool is ever exposed; to permanently delete all existing Gemini conversations on your signed-in account manually, run `npx -y gemini-app-cli conversations clear-all`.
 
 ## Troubleshooting & Terms of Service (`NATIVE_PRECONDITION_REQUIRED`)
 
@@ -90,7 +89,7 @@ The package automatically exposes OpenCode V2's server plugin on `./server` and 
   GEMINI_OPENCODE_ACCEPT_TERMS=0 opencode
   ```
   If an already-connected account still hits a terms error, run `/connect` again (or accept terms once in the official Gemini mobile app).
-- **Mode / tier checks**: If an explicit model (`gemini-neon`, `gemini-helium`, `gemini-flash-lite`) fails with `NATIVE_PRECONDITION_REQUIRED`, try `gemini-app/gemini-auto` to distinguish an explicit-mode/subscription restriction from an account-wide precondition. The error response includes Google's sanitized `grpc-message` (when supplied).
+- **Mode / tier checks**: If an explicit model (`gemini-neon`, `gemini-carbon`, `gemini-helium`) fails with `NATIVE_PRECONDITION_REQUIRED`, try `gemini-app/gemini-auto` to distinguish an explicit-mode/subscription restriction from an account-wide precondition. The error response includes Google's sanitized `grpc-message` (when supplied).
 
 ## Disclaimer & License
 

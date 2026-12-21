@@ -147,14 +147,20 @@ test("P0 regression: repeated UsageInfo groups preserve both quota rows, timesta
   ]);
   const q = decodeUsageInfo(payload);
   assert.equal(q.usageRows.length, 2);
-  assert.equal(q.usageRows[0].providerPercent, 25);
-  assert.equal(q.usageRows[1].providerPercent, 0);
-  assert.equal(q.usageRows[1].providerTimestamp, "2023-11-14T22:13:20.033Z");
-  assert.equal(q.usageRows[1].timestampMeaning, "window_refresh");
-  assert.equal(q.usageRows[1].percentMeaning, "used");
-  assert.equal(q.usageRows[1].helpItems[0].description, "Your usage over a 5-hour window.");
+  assert.deepEqual(q.usageRows.map((r) => r.label), ["Current usage", "Weekly limit"]);
+  assert.equal(q.usageRows[0].providerPercent, 0);
+  assert.equal(q.usageRows[0].sourcePath, "getUsageInfo.3[1].2[0]");
+  assert.equal(q.usageRows[0].providerTimestamp, "2023-11-14T22:13:20.033Z");
+  assert.equal(q.usageRows[0].timestampMeaning, "window_refresh");
+  assert.equal(q.usageRows[0].percentMeaning, "used");
+  assert.equal(q.usageRows[0].helpItems[0].description, "Your usage over a 5-hour window.");
+  assert.equal(q.usageRows[1].providerPercent, 25);
+  assert.equal(q.usageRows[1].sourcePath, "getUsageInfo.3[0].2[0]");
   const cached = safeQuota({ source: "official", provider: "google-robin", status: "ok", ...q });
   assert.deepEqual(cached.usageRows, q.usageRows);
+  // Persisted snapshots with reversed order are also deterministically normalized by safeQuota().
+  const reversedCached = safeQuota({ source: "official", provider: "google-robin", status: "ok", usageRows: [...q.usageRows].reverse() });
+  assert.deepEqual(reversedCached.usageRows.map((r) => r.label), ["Current usage", "Weekly limit"]);
   assert.equal(cached.remainingPercent, null);
   assert.throws(() => decodeUsageInfo(m(3, m(2, Buffer.concat([floatField(2, .2), floatField(2, .3)])))), { code: "INVALID_QUOTA_METADATA" });
   assert.equal(quotaFailureCode({ code: "INVALID_QUOTA_METADATA" }), "INVALID_QUOTA_METADATA");

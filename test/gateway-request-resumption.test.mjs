@@ -1,11 +1,11 @@
-import test from 'node:test';
+import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { fixture, textFrame, toolBlock, tools, responseTools } from './gateway-fixture.mjs';
 import { RequestResumption } from '../src/gateway/request-resumption.mjs';
 import { NativeDirectProvider } from '../src/native-provider.mjs';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function until(fn) { for (let i = 0; i < 300; i++) { if (fn()) return; await sleep(5); } assert.fail('Condition did not become true'); }
+async function until(fn) { for (let i = 0; i < 600; i++) { if (fn()) return; await sleep(5); } assert.fail('Condition did not become true'); }
 const body = { model: 'gemini-argon', messages: [{ role: 'user', content: 'Synthetic resumption.' }], tools };
 const send = (f, value, signal, sid = 'synthetic-resume', key = f.key.key, route = 'chat/completions') => fetch(f.base + '/v1/' + route, {
   method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Session-ID': sid }, body: JSON.stringify(value), signal,
@@ -15,7 +15,8 @@ async function detach(f, value = body, route = 'chat/completions') {
   await until(() => f.seen.length === 1); controller.abort(); await assert.rejects(pending, { name: 'AbortError' });
   await until(() => f.app.overview().requestResumption.detached === 1);
 }
-for (const route of ['chat/completions', 'responses']) for (const stream of [false, true]) test(`${route} stream=${stream}: reconnect attaches to one ongoing validated tool generation`, async t => {
+describe('gateway request resumption', { concurrency: 8 }, () => {
+for (const route of ['chat/completions', 'responses']) for (const stream of [false, true]) it(`${route} stream=${stream}: reconnect attaches to one ongoing validated tool generation`, async t => {
   const f = await fixture({ turns: [toolBlock], delay: 150, allowAutomaticRecovery: true, allowFailover: false }); t.after(f.close);
   f.store.updateSettings({ maxConcurrent: 1 });
   const value = route === 'responses' ? { model: body.model, input: 'Synthetic resumption.', tools: responseTools, stream } : { ...body, stream };
@@ -29,7 +30,7 @@ for (const route of ['chat/completions', 'responses']) for (const stream of [fal
   assert.equal(f.app.overview().requests.length, 1); assert.equal(f.app.overview().requests[0].status, 200);
 });
 
-test('completed orphaned output is retained briefly and delivered without a second generation', async t => {
+it('completed orphaned output is retained briefly and delivered without a second generation', async t => {
   const f = await fixture({ turns: [toolBlock], delay: 80, allowAutomaticRecovery: true, allowFailover: false }); t.after(f.close);
   await detach(f); await until(() => f.app.overview().requestResumption.pending === 0);
   assert.ok(f.app.overview().requestResumption.retainedBytes > 0);
@@ -37,7 +38,7 @@ test('completed orphaned output is retained briefly and delivered without a seco
   const value = await r.json(); assert.equal(value.choices[0].message.tool_calls.length, 1); assert.equal(f.seen.length, 1);
 });
 
-test('exact concurrent requests share output while different input, owner and session remain isolated', async t => {
+it('exact concurrent requests share output while different input, owner and session remain isolated', async t => {
   const f = await fixture({ turns: [toolBlock, 'Changed input answer', 'Other owner answer', 'Other session answer'], allowAutomaticRecovery: true, allowFailover: false }); t.after(f.close);
   let release; const gate = new Promise(resolve => { release = resolve; }); t.after(() => release());
   const open = f.app.provider.openTurn;
@@ -70,7 +71,7 @@ test('exact concurrent requests share output while different input, owner and se
   assert.equal(f.seen.length, 4);
 });
 
-for (const route of ['chat/completions', 'responses']) test(`${route}: exact subscribers receive identical live SSE bytes and tool IDs`, async t => {
+for (const route of ['chat/completions', 'responses']) it(`${route}: exact subscribers receive identical live SSE bytes and tool IDs`, async t => {
   const f = await fixture({ allowAutomaticRecovery: true, allowFailover: false }); t.after(f.close);
   let release, calls = 0; const gate = new Promise(resolve => { release = resolve; }); t.after(() => release());
   f.app.provider.openTurn = () => ({ events: (async function* () {
@@ -95,7 +96,7 @@ for (const route of ['chat/completions', 'responses']) test(`${route}: exact sub
   assert.equal(calls, 1);
 });
 
-test('detached failures are discarded; identical later requests enter the provider without a replay wall', async t => {
+it('detached failures are discarded; identical later requests enter the provider without a replay wall', async t => {
   const bad = { text: 'Downgraded output', mode: 6 };
   const f = await fixture({ turns: [bad, bad, 'Recovered identical request'], delay: 80, allowAutomaticRecovery: true, allowFailover: false }); t.after(f.close);
   await detach(f); await until(() => f.app.overview().requestResumption.pending === 0);
@@ -107,7 +108,7 @@ test('detached failures are discarded; identical later requests enter the provid
   assert.equal(f.seen.length, 3);
 });
 
-for (const route of ['chat/completions', 'responses']) for (const stream of [false, true]) test(`${route} stream=${stream}: zero-output terminal errors retain cause but never negative-cache retries`, async t => {
+for (const route of ['chat/completions', 'responses']) for (const stream of [false, true]) it(`${route} stream=${stream}: zero-output terminal errors retain cause but never negative-cache retries`, async t => {
   const failure = () => Object.assign(Error('Synthetic private reset'), { code: 'NATIVE_STREAM_RESET', status: 502 });
   const f = await fixture({ accountCount: 1, turns: [failure(), failure(), failure(), failure(), 'Recovered'], allowAutomaticRecovery: true, allowFailover: false }); t.after(f.close);
   const value = route === 'responses' ? { model: body.model, input: 'Synthetic resumption.', stream } : { ...body, stream };
@@ -127,7 +128,7 @@ for (const route of ['chat/completions', 'responses']) for (const stream of [fal
   assert.equal(next.status, 200); assert.match(await next.text(), /Recovered/); assert.equal(f.seen.length, 5);
 });
 
-test('ordinary client cancellation is recorded as cancellation and does not block a later identical request', async t => {
+it('ordinary client cancellation is recorded as cancellation and does not block a later identical request', async t => {
   const f = await fixture({ delay: 100, allowAutomaticRecovery: false, allowFailover: false }); t.after(f.close);
   const controller = new AbortController(); const pending = send(f, body, controller.signal);
   await until(() => f.seen.length === 1); controller.abort(); await assert.rejects(pending, { name: 'AbortError' });
@@ -136,7 +137,7 @@ test('ordinary client cancellation is recorded as cancellation and does not bloc
   const retry = await send(f, body); assert.equal(retry.status, 200); await retry.text(); assert.equal(f.seen.length, 2);
 });
 
-test('an explicitly signalled request deadline is a timeout, not a caller cancellation', async () => {
+it('an explicitly signalled request deadline is a timeout, not a caller cancellation', async () => {
   const controller = new AbortController();
   const provider = new NativeDirectProvider({ getValidAccessToken: async () => 'synthetic-only' }, { openTurn: () => ({
     events: { async *[Symbol.asyncIterator]() { controller.abort({ code: 'REQUEST_DEADLINE' }); await sleep(10); } }, cancel() {},
@@ -150,7 +151,7 @@ function wire() {
   res.setHeader = () => {}; res.writeHead = () => {}; res.end = bytes => { res.bytes = bytes; res.writableEnded = true; res.emit('finish'); };
   return { req, res };
 }
-test('RAM retention has TTL, capacity and byte bounds; closing clears retained results', async () => {
+it('RAM retention has TTL, capacity and byte bounds; closing clears retained results', async () => {
   const registry = new RequestResumption({ ttlMs: 20, maxEntries: 1, maxBytes: 16 });
   const first = wire(); let finish;
   const work = registry.run({ ...first, owner: 'o', sessionId: 's', route: 'chat', body: {} }, async (_req, res) => {
@@ -164,7 +165,7 @@ test('RAM retention has TTL, capacity and byte bounds; closing clears retained r
   assert.equal(registry.snapshot().retainedBytes, 0); registry.close();
 });
 
-test('RAM byte overflow fails explicitly and closing pending work cannot restore retained bytes', async () => {
+it('RAM byte overflow fails explicitly and closing pending work cannot restore retained bytes', async () => {
   const small = new RequestResumption({ maxBytes: 2 });
   await assert.rejects(small.run({ ...wire(), owner: 'o', sessionId: 's', route: 'chat', body: {} }, async (_req, res) => res.end('safe')), { code: 'RESUMABLE_CACHE_LIMIT' });
   assert.equal(small.snapshot().retainedBytes, 0); small.close();
@@ -176,7 +177,7 @@ test('RAM byte overflow fails explicitly and closing pending work cannot restore
   assert.equal(registry.snapshot().retainedBytes, 0); assert.equal(registry.snapshot().retained, 0);
 });
 
-test('serialization-limit failures discard buffered output and do not retain a negative cache entry', async () => {
+it('serialization-limit failures discard buffered output and do not retain a negative cache entry', async () => {
   const registry = new RequestResumption(); const connection = wire();
   await registry.run({ ...connection, owner: 'o', sessionId: 's', route: 'chat', body: {} }, async (_req, res) => {
     try { res.write('discard this prefix'); res.write(Buffer.alloc(8 * 1024 * 1024)); }
@@ -186,7 +187,7 @@ test('serialization-limit failures discard buffered output and do not retain a n
   assert.equal(registry.snapshot().retained, 0); registry.close();
 });
 
-test('lazy parsed-body digest preserves JSON equivalence and key-order isolation while stringifying once per request', async t => {
+it('lazy parsed-body digest preserves JSON equivalence and key-order isolation while stringifying once per request', async t => {
   // 1. Unit verification: bodyScope stringifies once across has(), hasBodyCandidate(), and run().
   const registry = new RequestResumption();
   const otherRegistry = new RequestResumption();
@@ -255,4 +256,5 @@ test('lazy parsed-body digest preserves JSON equivalence and key-order isolation
   assert.equal(f.seen.length, 1);
   assert.equal((await equivRes.json()).choices[0].message.content, 'Leader answer');
   await leaderRes.json();
+});
 });

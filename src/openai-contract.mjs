@@ -17,18 +17,17 @@ import { toResponsesUsage } from './openai-usage.mjs';
 
 export const CANONICAL_BUILT = Symbol('canonicalBuilt');
 const fail = (code, status = 400, param = null) => { throw protocolError(code, status, param); };
-export const NATIVE_MODELS = Object.freeze(['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite']);
-// Resolve retired IDs before routing, caching and verification. One published ID per wire mode,
-// plus level-pinned variants that share a mode but declare their own fixed thinking level.
-export const MODEL_ALIASES = Object.freeze({ 'gemini-argon': 'gemini-neon', 'gemini-hydrogen': 'gemini-helium' });
-// Native ModeCategory wire values: PRO=3 (Gemini 4 Neon), ULTRA=8 (Gemini 4 Carbon, eligible Google AI Pro / Ultra accounts), FAST=1 (Hydrogen/Helium; gemini-helium-low is the same FAST wire request pinned to thinking level 1), 6 is the legacy Flash Lite ID, currently also used for Auto.
-export const MODEL_MODES = Object.freeze({ 'gemini-neon': 3, 'gemini-carbon': 8, 'gemini-helium': 1, 'gemini-helium-low': 1, 'gemini-flash-lite': 6 });
+export const NATIVE_MODELS = Object.freeze(['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-auto']);
+// Resolve retired IDs before routing, caching and verification. One published ID per wire mode.
+export const MODEL_ALIASES = Object.freeze({ 'gemini-argon': 'gemini-neon', 'gemini-hydrogen': 'gemini-helium', 'gemini-helium-low': 'gemini-auto', 'gemini-flash-lite': 'gemini-auto' });
+// Native ModeCategory wire values: PRO=3 (Gemini 4 Neon), ULTRA=8 (Gemini 4 Carbon, eligible Google AI Pro / Ultra accounts), FAST=1 (Hydrogen/Helium); 6 is the wire Auto mode.
+export const MODEL_MODES = Object.freeze({ 'gemini-neon': 3, 'gemini-carbon': 8, 'gemini-helium': 1 });
 // FAST (mode 1) has shipped under both identities during the Helium rollout.
 export const hasFastAttribution = value => typeof value === 'string' && /\b(?:hydrogen|helium)\b/i.test(value);
 // Robin `ClientGenerateRequest` field 31 (`isTemporaryChat = 1`) makes upstream resolve every turn
 // as Auto (mode category 6) and ignore the requested mode, so temporary chat is only valid for
 // Auto-equivalent requests (omitted/smart-selected mode or mode 6). Explicit modes must persist.
-const TEMPORARY_CHAT_MODES = Object.freeze([MODEL_MODES['gemini-flash-lite']]);
+const TEMPORARY_CHAT_MODES = Object.freeze([6]);
 export function temporaryChatForMode(modeCategory) {
   return modeCategory === null || modeCategory === undefined || TEMPORARY_CHAT_MODES.includes(modeCategory);
 }
@@ -103,13 +102,6 @@ export const MODEL_SPECS = Object.freeze({
   // Same advisory window as Neon (same app path); not measured with a needle test for Carbon.
   'gemini-carbon': Object.freeze({ name: 'Gemini Carbon', contextWindow: 256000, maxTokens: 16384, reasoning: true, advertiseContextWindow: true }),
   'gemini-helium': Object.freeze({ name: 'Gemini Helium', contextWindow: 256000, maxTokens: 16384, reasoning: true, advertiseContextWindow: true }),
-  // FAST variant pinned to thinking level 1: identical wire request to Helium at level 1, no
-  // caller-facing thinking control, and it shares Helium's per-account verification record.
-  // Free-tier Helium is pinned to thinking level 1. Needle probes on free accounts still recalled both
-  // ends up to ~820 KB (~200k tokens) and silently lost the tail from ~880 KB; 128k keeps a safety margin
-  // below both that truncation boundary and the observed quality drift on huge flattened full replays.
-  'gemini-helium-low': Object.freeze({ name: 'Gemini Helium Low', contextWindow: 128000, maxTokens: 16384, reasoning: false, advertiseContextWindow: true, fixedThinkingLevel: 1, providerStateKey: 'gemini-helium' }),
-  'gemini-flash-lite': Object.freeze({ name: 'Gemini Mode 6 (Auto-compatible)', contextWindow: 128000, maxTokens: 8192, reasoning: true, advertiseContextWindow: false }),
   'gemini-auto': Object.freeze({ name: 'Gemini Auto', contextWindow: 128000, maxTokens: 8192, reasoning: false, advertiseContextWindow: false }),
 });
 export function canonicalModel(model) {
@@ -119,9 +111,7 @@ export function canonicalModel(model) {
 }
 // Model-scoped facts declared once and consumed by the provider, the gateway and every extension:
 // attribution requirement, fixed thinking level and the shared per-account verification record.
-// gemini-helium-low is the same mode-1 Helium request as gemini-helium, so both published IDs
-// share one providerStates record instead of two independent verification truths.
-export const MODEL_ATTRIBUTION = Object.freeze({ 'gemini-neon': 'neon', 'gemini-carbon': 'carbon', 'gemini-helium': 'fast', 'gemini-helium-low': 'fast' });
+export const MODEL_ATTRIBUTION = Object.freeze({ 'gemini-neon': 'neon', 'gemini-carbon': 'carbon', 'gemini-helium': 'fast' });
 export const ATTRIBUTION_TESTS = Object.freeze({
   neon: value => typeof value === 'string' && /\bneon\b/i.test(value),
   carbon: value => typeof value === 'string' && /\bcarbon\b/i.test(value),
@@ -143,7 +133,7 @@ export function ignoresThinkingInput(model, { nativeTool = false } = {}) {
   return fixedThinkingLevelFor(model) !== null || (model === 'gemini-auto' && !nativeTool);
 }
 // Free-tier accounts may select only these published IDs; other free requests resolve to the default.
-export const FREE_TIER_MODELS = Object.freeze(['gemini-auto', 'gemini-helium-low']);
+export const FREE_TIER_MODELS = Object.freeze(['gemini-auto']);
 export const FREE_TIER_DEFAULT_MODEL = 'gemini-auto';
 export function freeTierEffectiveModel(model) {
   return FREE_TIER_MODELS.includes(model) ? model : FREE_TIER_DEFAULT_MODEL;
@@ -440,15 +430,14 @@ function requestedModel(body) {
     alias: typeof model === 'string' ? canonicalModel(model) : model,
   };
 }
-function settings(body, { allowAutoModel = false } = {}, outputConfigEffort = undefined) {
-  const { search, nativeTool, model, alias } = requestedModel(body);
+function settings(body, { allowAutoModel: _allowAutoModel = false } = {}, outputConfigEffort = undefined) {
+  const { nativeTool, model, alias } = requestedModel(body);
   if (typeof model !== 'string') fail('UNSUPPORTED_MODEL', 400, 'model');
-  const allowedModels = allowAutoModel || search ? [...NATIVE_MODELS, 'gemini-auto'] : NATIVE_MODELS;
-  if (!allowedModels.includes(alias)) fail('UNSUPPORTED_MODEL', 400, 'model');
+  if (!NATIVE_MODELS.includes(alias)) fail('UNSUPPORTED_MODEL', 400, 'model');
   // A fixed-level model (or Auto smart selection) carries a fixed/absent wire level, so caller
   // thinking hints are ignored rather than rejected. Native tool modes keep strict validation.
   const fixedLevel = fixedThinkingLevelFor(alias);
-  const thinking = fixedLevel ?? (ignoresThinkingInput(alias, { nativeTool }) ? 2 : thinkingSettings(body, outputConfigEffort));
+  const thinking = fixedLevel ?? (ignoresThinkingInput(alias, { nativeTool }) ? null : thinkingSettings(body, outputConfigEffort));
   if (body.stream !== undefined && typeof body.stream !== 'boolean') fail('INVALID_STREAM', 400, 'stream');
   if (body.native_search !== undefined && typeof body.native_search !== 'boolean' && body.native_search !== 'auto') fail('INVALID_NATIVE_SEARCH', 400, 'native_search');
   if (body.native_youtube !== undefined && typeof body.native_youtube !== 'boolean') fail('INVALID_NATIVE_YOUTUBE', 400, 'native_youtube');
@@ -977,7 +966,7 @@ export function normalizeResponsesRequest(payload, { allowAutoModel = false, max
 
 const thinkingHeaders = result => ({
   'X-Thinking-Level': String(result.thinkingLevel ?? ''),
-  ...(result.requestedThinkingLevel === undefined ? {} : {'X-Requested-Thinking-Level': String(result.requestedThinkingLevel)}),
+  ...(result.requestedThinkingLevel === undefined || result.requestedThinkingLevel === null ? {} : {'X-Requested-Thinking-Level': String(result.requestedThinkingLevel)}),
   ...(result.requestedReasoningEffort === undefined ? {} : {'X-Reasoning-Effort': result.requestedReasoningEffort}),
   ...(result.ignoredTokenParameters?.length ? { 'X-Gemini-Token-Limit': 'not-enforced', 'X-Gemini-Ignored-Parameters': result.ignoredTokenParameters.join(', ') } : {}),
 });

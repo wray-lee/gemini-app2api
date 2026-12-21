@@ -567,10 +567,11 @@ test("native-search diagnostic supports gemini-helium across thinking levels 0/1
 
   // Unsupported model/level pairs and prototype keys are rejected before transport.
   for (const [toolMode, badModel, badLevel] of [
-    ["google", "gemini-flash-lite", 2],
+    ["google", "gemini-flash", 2],
     ["google", "gemini-carbon", 2],
     ["google", "gemini-helium", 4],
     ["google", "gemini-neon", 4],
+    ["youtube_tool", "gemini-flash-lite", 2],
     ["youtube_tool", "gemini-neon", 0],
     ["youtube_tool", "gemini-neon", 1],
     ["youtube_tool", "gemini-neon", 4],

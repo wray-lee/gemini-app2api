@@ -158,10 +158,10 @@ export function createOpenClawAuthHandlers({
           subscriptionTier === 'free'
             ? `Free tier detected: configured ${FREE_TIER_MODELS[0]} (available: ${FREE_TIER_MODELS.join(', ')}).`
             : isNeonExcludedTier(subscriptionTier)
-              ? 'Configured gemini-helium (256k), gemini-helium-low (128k, fixed low thinking), gemini-flash-lite (128k), and gemini-auto.'
+              ? 'Configured gemini-helium (256k) and gemini-auto.'
               : isCarbonExcludedTier(subscriptionTier)
-                ? 'Configured gemini-neon (256k), gemini-helium (256k), gemini-helium-low (128k, fixed low thinking), gemini-flash-lite (128k), and gemini-auto.'
-                : 'Configured gemini-neon (256k), gemini-carbon (256k, Google AI Pro / Ultra), gemini-helium (256k), gemini-helium-low (128k, fixed low thinking), gemini-flash-lite (128k), and gemini-auto.',
+                ? 'Configured gemini-neon (256k), gemini-helium (256k), and gemini-auto.'
+                : 'Configured gemini-neon (256k), gemini-carbon (256k, Google AI Pro / Ultra), gemini-helium (256k), and gemini-auto.',
         ];
 
         progress?.stop?.('Google Gemini sign-in complete.');

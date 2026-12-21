@@ -6,6 +6,7 @@ import readline from "node:readline";
 import { Writable } from "node:stream";
 import { StateStore, fault } from "./state.mjs";
 import { Accounts } from "./accounts.mjs";
+import { boundedUpstreamHttpStatus, oauthFlowFailureHttpStatus } from "./oauth-login-policy.mjs";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 const MAX_ADMIN_RESPONSE_BYTES = 64 * 1024;
@@ -378,7 +379,11 @@ async function waitForOAuthFlow({
         return;
       }
       if (state.status === "failed") {
-        finishError(fault(safeErrorCode(state.errorCode, "OAUTH_LOGIN_FAILED"), 502));
+        const failedCode = safeErrorCode(state.errorCode, "OAUTH_LOGIN_FAILED");
+        const failure = fault(failedCode, oauthFlowFailureHttpStatus(failedCode));
+        const upstream = boundedUpstreamHttpStatus(state.upstreamHttpStatus);
+        if (upstream !== null) failure.upstreamHttpStatus = upstream;
+        finishError(failure);
         return;
       }
       if (state.status === "cancelled") {

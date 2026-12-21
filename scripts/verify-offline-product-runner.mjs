@@ -5,11 +5,13 @@ import path from 'node:path';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { selectTests, childEnvironment, stageProduct, execute } from './run-offline-product.mjs';
+import { productTests } from './offline-product-tests.mjs';
 const directory = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'product-runner-check-'));
 try {
   assert.equal(selectTests(['--list']), null);
   const files = selectTests(['--run']);
-  assert.equal(files.length, 91); assert.equal(new Set(files).size, 91);
+  assert.ok(productTests.length >= 92);
+  assert.equal(files.length, productTests.length); assert.equal(new Set(files).size, productTests.length);
   assert.deepEqual(selectTests(['--run', `--file=${files[0]}`]), [files[0]]);
   for (const args of [[], ['--unknown'], ['--run', '--file=../private.mjs'], ['--list', '--run']]) assert.throws(() => selectTests(args));
   const env = childEnvironment(path.join(directory, 'child'));

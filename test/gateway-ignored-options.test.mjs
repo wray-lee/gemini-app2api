@@ -111,7 +111,9 @@ test('real-world OpenAI ecosystem clients (OpenClaw, Cursor/Cline, LiteLLM/LangC
     }),
   });
   assert.equal(litellmRes.status, 200);
-  assert.equal((await litellmRes.json()).choices[0].message.content, 'litellm ok');
+  const litellmJson = await litellmRes.json();
+  assert.equal(litellmJson.model, 'gemini-auto');
+  assert.equal(litellmJson.choices[0].message.content, 'litellm ok');
 
   // 4. OpenAI Responses API with metadata, user, truncation, service_tier
   const respRes = await fetch(f.base + '/v1/responses', {

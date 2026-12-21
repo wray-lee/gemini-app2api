@@ -2657,10 +2657,15 @@ dialog details > summary { cursor: pointer; min-height: 36px; display: list-item
   .page-heading .actions { width: 100%; }
   .page-heading .actions > button,
   .page-heading .actions > .button { width: 100%; }
-  #prefix-cache-history-note .actions > .button {
+  .actions button,
+  .actions .button {
     max-width: 100%;
     white-space: normal;
+    overflow-wrap: anywhere;
     text-align: center;
+  }
+  .badge {
+    white-space: normal;
   }
   .sign-in-controls #add-account { margin-left: auto; }
 

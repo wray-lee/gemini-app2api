@@ -14,7 +14,8 @@ test('Helium is advertised, independently unverified, and selectable without hid
     await page.keyboard.press('Escape');
     await expect(page.locator('#account-drawer')).toBeHidden();
     await page.evaluate(() => { location.hash = 'models'; });
-    await expect(page.locator('#client-model option')).toHaveText(['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-helium-low', 'gemini-flash-lite']);
+    await expect(page.locator('#client-model option')).toHaveText(['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-auto']);
+    await expect(page.locator('#client-model option[value="gemini-helium-low"]')).toHaveCount(0);
     await page.locator('#client-model').selectOption('gemini-helium');
     await expect(page.locator('#client-snippet')).toContainText('"gemini-helium"');
     expect(f.seen).toHaveLength(0);
@@ -27,7 +28,8 @@ test('Helium is advertised, independently unverified, and selectable without hid
     await expect(state).toHaveAttribute('data-provider-state', 'verified');
     await expect(page.locator('#account-drawer [data-provider-model="gemini-neon"]')).toHaveAttribute('data-provider-state', 'unverified');
     await expect(page.locator('#account-drawer [data-provider-model="gemini-carbon"]')).toHaveAttribute('data-provider-state', 'unverified');
-    await expect(page.locator('#account-drawer [data-provider-model="gemini-flash-lite"]')).toHaveAttribute('data-provider-state', 'unverified');
+    await expect(page.locator('#account-drawer [data-provider-model="gemini-auto"]')).toHaveAttribute('data-provider-state', 'unverified');
+    await expect(page.locator('#account-drawer [data-provider-model="gemini-flash-lite"]')).toHaveCount(0);
     await page.keyboard.press('Escape');
     expect(quotaRequests).toBe(0); expect(errors).toEqual([]);
   } finally { await f.close(); }

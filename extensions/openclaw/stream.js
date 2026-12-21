@@ -3,12 +3,46 @@ import { openDirectTurn as defaultOpenDirectTurn } from '../../src/gateway/nativ
 import { NativeDirectProvider as DefaultNativeDirectProvider } from '../../src/native-provider.mjs';
 import { ContinuationCache } from '../../src/gateway/continuation-cache.mjs';
 import { resolveOptOutBoolean } from '../../src/gateway/continuation-turn.mjs';
+import { deleteNativeConversation as defaultDeleteNativeConversation } from '../../src/gateway/native-conversation-cleanup.mjs';
+import { createConversationAutoCleanup } from '../../src/gateway/conversation-auto-cleanup.mjs';
 import { createGeminiStreamHandler } from '../pi/stream.js';
 import { normalizeGeminiAppModelId, PROVIDER_ID } from './models.js';
 
 export function resolveOpenClawPrefixCache(pluginConfig, env = process.env, explicitOverride = undefined) {
   if (typeof explicitOverride === 'boolean') return explicitOverride;
   return resolveOptOutBoolean(pluginConfig?.prefixCache, env?.GEMINI_OPENCLAW_PREFIX_CACHE);
+}
+
+export function resolveOpenClawAutoDeleteConversations(pluginConfig, env = process.env, explicitOverride = undefined) {
+  if (typeof explicitOverride === 'boolean') return explicitOverride;
+  return resolveOptOutBoolean(pluginConfig?.autoDeleteConversations, env?.GEMINI_AUTO_DELETE_CONVERSATIONS);
+}
+
+const liveOpenClawClearHandlers = new Set();
+
+export function clearOpenClawPrefixCache(target = null) {
+  if (typeof target?.clearOpenClawPrefixCache === 'function') {
+    return target.clearOpenClawPrefixCache();
+  }
+  if (typeof target?.clearPrefixCache === 'function') {
+    return target.clearPrefixCache();
+  }
+  if (typeof target?.createStreamFn?.clearPrefixCache === 'function') {
+    return target.createStreamFn.clearPrefixCache();
+  }
+  if (typeof target?.clear === 'function') {
+    return target.clear();
+  }
+  let cleared = 0;
+  for (const ref of [...liveOpenClawClearHandlers]) {
+    const fn = ref.deref();
+    if (!fn) {
+      liveOpenClawClearHandlers.delete(ref);
+      continue;
+    }
+    cleared += fn();
+  }
+  return cleared;
 }
 
 export function createOpenClawStreamFnFactory({
@@ -19,12 +53,54 @@ export function createOpenClawStreamFnFactory({
   pluginConfig = null,
   env = process.env,
   continuationCache: providedContinuationCache = null,
+  autoDeleteConversations = undefined,
+  deleteConversation = undefined,
+  autoCleanup: providedAutoCleanup = null,
 } = {}) {
   const prefixCacheEnabled = resolveOpenClawPrefixCache(pluginConfig, env, prefixCache);
-  const sharedContinuationCache = prefixCacheEnabled
-    ? (providedContinuationCache || new ContinuationCache())
+  const isAutoDeleteEnabled = () =>
+    resolveOpenClawAutoDeleteConversations(pluginConfig, env, autoDeleteConversations);
+  const effectiveDeleteConversation =
+    deleteConversation ??
+    (openTurn === defaultOpenDirectTurn ? defaultDeleteNativeConversation : async () => ({ ok: true }));
+  const seenAccountIds = new Set();
+  const tokenHmacSecret = crypto.randomBytes(32);
+
+  let sharedContinuationCache = null;
+  const autoCleanup =
+    providedAutoCleanup ||
+    createConversationAutoCleanup({
+      enabled: true,
+      isEnabled: isAutoDeleteEnabled,
+      deleteConversation: effectiveDeleteConversation,
+      isActiveConvId: (accountId, convId) =>
+        Boolean(sharedContinuationCache?.hasActiveConversation(accountId, convId)),
+    });
+
+  sharedContinuationCache = prefixCacheEnabled
+    ? (providedContinuationCache ||
+        new ContinuationCache({
+          onRetire: ({ accountId, conversationId }) => {
+            if (accountId) seenAccountIds.add(accountId);
+            autoCleanup.enqueue(accountId, conversationId);
+          },
+        }))
     : null;
-  const tokenHmacSecret = prefixCacheEnabled ? crypto.randomBytes(32) : null;
+
+  const clearPrefixCache = (accountId = null) => {
+    if (typeof accountId === 'string' && accountId) {
+      const removed = sharedContinuationCache?.evictByAccount(accountId) ?? 0;
+      autoCleanup.removeAccount(accountId);
+      return removed;
+    }
+    const removed = sharedContinuationCache?.clear() ?? 0;
+    for (const id of seenAccountIds) {
+      autoCleanup.removeAccount(id);
+    }
+    seenAccountIds.clear();
+    return removed;
+  };
+  liveOpenClawClearHandlers.add(new WeakRef(clearPrefixCache));
 
   const toScopedCredential = (token, assertCurrent = null) => {
     const isCurrent = typeof assertCurrent === 'function'
@@ -37,19 +113,21 @@ export function createOpenClawStreamFnFactory({
           }
         }
       : null;
-    if (!prefixCacheEnabled) {
+    if (!prefixCacheEnabled && !isAutoDeleteEnabled()) {
       return isCurrent ? { accessToken: token, isCurrent } : token;
     }
     const digest = crypto.createHmac('sha256', tokenHmacSecret).update(token).digest('hex');
+    const accountId = `oclaw-tok:${digest}`;
+    seenAccountIds.add(accountId);
     return {
       accessToken: token,
-      accountId: `oclaw-tok:${digest}`,
+      accountId,
       tokenScopedIdentity: true,
       ...(isCurrent ? { isCurrent } : {}),
     };
   };
 
-  return function createStreamFn(ctx) {
+  function createStreamFn(ctx) {
     const requestAuth = ctx?.requestAuth;
     const hasRequestAuthV1 =
       requestAuth &&
@@ -91,6 +169,12 @@ export function createOpenClawStreamFnFactory({
       // Explicitly inject OpenClaw's resolved flag so GEMINI_PI_PREFIX_CACHE never leaks in.
       prefixCache: prefixCacheEnabled,
       ...(sharedContinuationCache ? { continuationCache: sharedContinuationCache } : {}),
+      autoCleanup,
+      deleteConversation: effectiveDeleteConversation,
+      ...(typeof autoDeleteConversations === 'boolean' || typeof pluginConfig?.autoDeleteConversations === 'boolean'
+        ? { autoDeleteConversations: isAutoDeleteEnabled() }
+        : {}),
+      env,
     });
 
     return (model, context, options) => {
@@ -100,7 +184,12 @@ export function createOpenClawStreamFnFactory({
         : { id: normalizedId, provider: PROVIDER_ID, api: 'openai-completions' };
       return streamSimple(normalizedModel, context, options);
     };
-  };
+  }
+
+  createStreamFn.clearPrefixCache = clearPrefixCache;
+  createStreamFn.clearOpenClawPrefixCache = clearPrefixCache;
+  createStreamFn.getAutoCleanupSnapshot = () => autoCleanup.snapshot();
+  return createStreamFn;
 }
 
 export function matchesOpenClawContextOverflow(ctx) {

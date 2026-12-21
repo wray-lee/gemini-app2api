@@ -1,0 +1,363 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { parse } from '../native-wire/protobuf.mjs';
+import { buildConsumerToolInitial } from '../native-wire/consumer-tool-codec.mjs';
+import { createToolCodec } from '../extensions/pi/transcript.js';
+import { MODELS } from '../extensions/pi/provider.js';
+import {
+  buildNativeFrame,
+  collectStream,
+  geminiModel,
+  installIsolatedPiHome,
+  makeDirectProviderHandler,
+  makeFramesHandler,
+  makeTurn,
+  registerTestExtension,
+} from './helpers/pi-extension-helpers.mjs';
+
+installIsolatedPiHome();
+
+test('stream maintains single mutable partial AssistantMessage across text and decoded tool calls', async () => {
+  const longMcpName = 'mcp.tools.deeply_nested_filesystem_reader_with_very_long_name_exceeding_64';
+  const codec = createToolCodec();
+  const encodedName = codec.encodeToolName(longMcpName);
+  const fence = '```tool_call\n' + JSON.stringify({ name: encodedName, arguments: { path: 'README.md' } }) + '\n```';
+  const fullText = 'Checking file now.\n' + fence;
+
+  const handler = makeFramesHandler(() =>
+    makeTurn([
+      { type: 'frame', bytes: buildNativeFrame(fullText, { mode: 1, thinking: 2, complete: true }) },
+      { type: 'end', httpStatus: 200, grpcStatus: 0 },
+    ]),
+  );
+
+  const longUserPrompt = 'Read README ' + 'x'.repeat(3500);
+  const context = {
+    messages: [
+      { role: 'system', content: 'Sys', toolsAdded: [{ name: longMcpName, description: 'Read', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } }], timestamp: 1 },
+      { role: 'user', content: longUserPrompt, timestamp: 2 },
+    ],
+  };
+
+  const stream = handler.streamSimple(geminiModel('gemini-helium'), context, { apiKey: 'fixture-token', reasoning: 'high' });
+  const { events, finalMsg } = await collectStream(stream);
+
+  assert.deepEqual(events.map((e) => e.type), [
+    'start',
+    'text_start',
+    'text_delta',
+    'text_end',
+    'toolcall_start',
+    'toolcall_delta',
+    'toolcall_end',
+    'done',
+  ]);
+  assert.strictEqual(events[0].partial, finalMsg);
+  assert.equal(finalMsg.stopReason, 'toolUse');
+  assert.equal(finalMsg.providerThinkingLevel, '2');
+  assert.equal(finalMsg.content[0].text, 'Checking file now.\n');
+  assert.equal(finalMsg.content[1].type, 'toolCall');
+  assert.equal(finalMsg.content[1].name, longMcpName);
+  assert.deepEqual(finalMsg.content[1].arguments, { path: 'README.md' });
+  assert.ok(finalMsg.usage.input >= 1000, `Expected input tokens >= 1000 for 3500+ char prompt, got ${finalMsg.usage.input}`);
+  assert.ok(finalMsg.usage.output > 0);
+  assert.equal(finalMsg.usage.totalTokens, finalMsg.usage.input + finalMsg.usage.output);
+  assert.equal(finalMsg.usage.cost.total, 0);
+});
+
+test('strict defer start holds <2KB prefix silently on reset, and errors if reset occurs after start', async () => {
+  const model = geminiModel();
+  const context = { messages: [{ role: 'user', content: 'Hi', timestamp: 1 }] };
+
+  const handlerA = makeFramesHandler(() =>
+    makeTurn([
+      { type: 'frame', bytes: buildNativeFrame('Draft prefix ', { complete: false }) },
+      { type: 'frame', bytes: buildNativeFrame('Final clean answer', { complete: true }) },
+      { type: 'end', httpStatus: 200, grpcStatus: 0 },
+    ]),
+  );
+  const msgA = await handlerA.streamSimple(model, context, { apiKey: 'fixture-token' }).result();
+  assert.equal(msgA.stopReason, 'stop');
+  assert.equal(msgA.content[0].text, 'Final clean answer');
+
+  const bigChunk = 'A'.repeat(2100);
+  const handlerB = makeFramesHandler(() =>
+    makeTurn([
+      { type: 'frame', bytes: buildNativeFrame(bigChunk, { complete: false }) },
+      { type: 'frame', bytes: buildNativeFrame('Rewritten after commit', { complete: true }) },
+      { type: 'end', httpStatus: 200, grpcStatus: 0 },
+    ]),
+  );
+  const msgB = await handlerB.streamSimple(model, context, { apiKey: 'fixture-token' }).result();
+  assert.equal(msgB.stopReason, 'error');
+});
+
+test('UTF-8 surrogate pairs split across deltas are never emitted as unpaired surrogates', async () => {
+  const rocket = '🚀';
+  const prefix = 'x'.repeat(2048) + rocket[0];
+  const second = rocket[1] + ' launch!';
+
+  const handler = makeDirectProviderHandler(async (_sessionId, _body, onDelta) => {
+    await onDelta({ content: prefix, response: { id: 'resp_utf8', thinkingLevel: 2 } });
+    await onDelta({ content: second, response: { id: 'resp_utf8', thinkingLevel: 2 } });
+    return { id: 'resp_utf8', thinkingLevel: 2 };
+  });
+
+  const { events } = await collectStream(
+    handler.streamSimple(geminiModel(), { messages: [{ role: 'user', content: 'Go', timestamp: 1 }] }, { apiKey: 'fixture-token' }),
+  );
+  const deltas = events.filter((e) => e.type === 'text_delta').map((e) => e.delta);
+  assert.equal(deltas.length, 2);
+  for (const delta of deltas) {
+    assert.equal(delta.isWellFormed(), true, 'Each text_delta must be well-formed Unicode');
+  }
+  assert.equal(deltas.join(''), prefix + second);
+});
+
+test('stream ending with an unpaired trailing high surrogate replaces it with U+FFFD so all deltas stay well-formed', async () => {
+  const truncated = 'Hello ' + '\uD83D';
+  const handler = makeDirectProviderHandler(async (_sessionId, _body, onDelta) => {
+    await onDelta({ content: truncated, response: { id: 'resp_trunc', thinkingLevel: 2 } });
+    return { id: 'resp_trunc', thinkingLevel: 2 };
+  });
+
+  const { events, finalMsg } = await collectStream(
+    handler.streamSimple(geminiModel(), { messages: [{ role: 'user', content: 'Hi', timestamp: 1 }] }, { apiKey: 'fixture-token' }),
+  );
+  const deltas = events.filter((e) => e.type === 'text_delta').map((e) => e.delta);
+  assert.equal(finalMsg.stopReason, 'stop');
+  assert.ok(deltas.length >= 1);
+  for (const delta of deltas) {
+    assert.equal(delta.isWellFormed(), true, 'Trailing lone surrogate must be replaced with well-formed U+FFFD');
+  }
+  assert.equal(deltas.join(''), 'Hello \uFFFD');
+});
+
+test('mid-string unpaired surrogates and lone low surrogates are sanitized via toWellFormed()', async () => {
+  const malformed = 'A\uDE80B\uD83DC';
+  const handler = makeDirectProviderHandler(async (_sessionId, _body, onDelta) => {
+    await onDelta({ content: malformed, response: { id: 'resp_malformed_utf16', thinkingLevel: 2 } });
+    return { id: 'resp_malformed_utf16', thinkingLevel: 2 };
+  });
+
+  const { events, finalMsg } = await collectStream(
+    handler.streamSimple(geminiModel(), { messages: [{ role: 'user', content: 'Hi', timestamp: 1 }] }, { apiKey: 'fixture-token' }),
+  );
+  const deltas = events.filter((e) => e.type === 'text_delta').map((e) => e.delta);
+  assert.equal(finalMsg.stopReason, 'stop');
+  for (const delta of deltas) assert.equal(delta.isWellFormed(), true);
+  assert.equal(deltas.join(''), 'A\uFFFDB\uFFFDC');
+});
+
+test('onResponse hook error terminates stream with error before emitting start', async () => {
+  const handler = makeFramesHandler(() =>
+    makeTurn([
+      { type: 'frame', bytes: buildNativeFrame('Short reply', { complete: true }) },
+      { type: 'end', httpStatus: 200, grpcStatus: 0 },
+    ]),
+  );
+
+  const { events } = await collectStream(
+    handler.streamSimple(
+      geminiModel(),
+      { messages: [{ role: 'user', content: 'Hi', timestamp: 1 }] },
+      {
+        apiKey: 'fixture-token',
+        onResponse: async () => {
+          throw new Error('onResponse hook failed');
+        },
+      },
+    ),
+  );
+  assert.deepEqual(events.map((e) => e.type), ['error']);
+  assert.equal(events[0].error.stopReason, 'error');
+  assert.match(events[0].error.errorMessage, /onResponse hook failed/);
+});
+
+test('stream() defaults to thinking_level 2 and AbortSignal produces aborted stopReason without retry', async () => {
+  let observedBody;
+  let runs = 0;
+  const controller = new AbortController();
+  const handler = makeFramesHandler((_token, config) => {
+    runs++;
+    observedBody = config;
+    return {
+      events: (async function* () {
+        controller.abort();
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      })(),
+      cancel() {},
+    };
+  });
+
+  const result = await handler
+    .stream(geminiModel(), { messages: [{ role: 'user', content: 'Hi', timestamp: 1 }] }, { apiKey: 'fixture-token', signal: controller.signal })
+    .result();
+  assert.equal(runs, 1);
+  assert.equal(observedBody.thinkingLevel, 2);
+  assert.equal(result.stopReason, 'aborted');
+});
+
+test('gemini-auto streams with smartModelSelection=true, omits mode/thinking wire tags, and accepts dynamic resolved modes', async () => {
+  const autoInitial = buildConsumerToolInitial({
+    userText: 'hello free tier',
+    modeCategory: null,
+    thinkingLevel: null,
+    smartModelSelection: true,
+    clientMetadata: { clientType: 21, clientVersion: 'fixture', clientInstanceId: 'fixture-id', triggerType: 1, uiSource: 1 },
+  });
+  const outer = parse(autoInitial).find((f) => f.number === 1000).payload;
+  const templateBytes = parse(parse(outer).find((f) => f.number === 1001).payload).find((f) => f.number === 1).payload;
+  const templateFields = parse(templateBytes);
+  assert.equal(templateFields.some((f) => f.number === 47), false, 'requestedModeCategory must be omitted');
+  assert.equal(templateFields.some((f) => f.number === 48), false, 'requestedThinkingLevel must be omitted');
+  assert.equal(templateFields.find((f) => f.number === 56)?.payload[0], 1, 'isSmartModelSelectionEnabled must be 1');
+
+  const autoModel = MODELS.find((item) => item.id === 'gemini-auto');
+  assert.ok(autoModel);
+
+  for (const resolvedMode of [6, 1, 0, null]) {
+    const openCalls = [];
+    const handler = makeFramesHandler((_token, config) => {
+      openCalls.push(config);
+      return makeTurn([
+        { type: 'frame', bytes: buildNativeFrame(`Auto reply mode=${resolvedMode}`, { mode: resolvedMode, complete: true }) },
+        { type: 'end', httpStatus: 200, grpcStatus: 0 },
+      ]);
+    });
+    const msg = await handler
+      .streamSimple(autoModel, { messages: [{ role: 'user', content: 'hi', timestamp: 1 }] }, { apiKey: 'fixture-token' })
+      .result();
+    assert.equal(msg.stopReason, 'stop');
+    assert.equal(msg.content[0].text, `Auto reply mode=${resolvedMode}`);
+    assert.equal(openCalls.length, 1);
+    assert.equal(openCalls[0].smartModelSelection, true);
+    assert.equal(openCalls[0].modeCategory, null);
+    assert.equal(openCalls[0].thinkingLevel, null);
+  }
+
+  let attempts = 0;
+  const recoverHandler = makeFramesHandler(() => {
+    attempts++;
+    if (attempts === 1) return makeTurn([{ type: 'end', httpStatus: 503, grpcStatus: 14 }]);
+    return makeTurn([
+      { type: 'frame', bytes: buildNativeFrame('Auto recovered', { mode: 6, complete: true }) },
+      { type: 'end', httpStatus: 200, grpcStatus: 0 },
+    ]);
+  });
+  const recovered = await recoverHandler
+    .streamSimple(autoModel, { messages: [{ role: 'user', content: 'retry auto', timestamp: 1 }] }, { apiKey: 'fixture-token' })
+    .result();
+  assert.equal(attempts, 2);
+  assert.equal(recovered.stopReason, 'stop');
+  assert.equal(recovered.content[0].text, 'Auto recovered');
+});
+
+test('pi-gemini-app opt-in thought streaming: default OFF preserves retry, opt-in emits Pi thinking blocks, handles divergence, and supports /gemini-thoughts', async () => {
+  const model = MODELS.find((item) => item.id === 'gemini-neon');
+  const context = { messages: [{ role: 'user', content: 'Think then answer', timestamp: 1 }] };
+  const thoughtFrame = (opts) => buildNativeFrame(opts.text ?? null, { responseId: 'resp_think_1', ...opts });
+
+  // 1. Default OFF: no thinking blocks, thoughts_only still retries and recovers.
+  let offAttempts = 0;
+  const offHandler = makeFramesHandler(
+    () => {
+      offAttempts++;
+      if (offAttempts === 1) {
+        return makeTurn([
+          { type: 'frame', bytes: thoughtFrame({ thought: 'Only thoughts', complete: true }) },
+          { type: 'end', httpStatus: 200, grpcStatus: 0 },
+        ]);
+      }
+      return makeTurn([
+        { type: 'frame', bytes: thoughtFrame({ thought: 'Hidden', text: 'Recovered text', complete: true }) },
+        { type: 'end', httpStatus: 200, grpcStatus: 0 },
+      ]);
+    },
+    { env: {} },
+  );
+  const { events: offEvents, finalMsg: offResult } = await collectStream(
+    offHandler.streamSimple(model, context, { apiKey: 'fixture-token' }),
+  );
+  assert.equal(offAttempts, 2);
+  assert.equal(offResult.stopReason, 'stop');
+  assert.equal(offEvents.some((e) => e.type.startsWith('thinking_')), false);
+  assert.deepEqual(offResult.content, [{ type: 'text', text: 'Recovered text' }]);
+
+  // 2. Opt-in via GEMINI_PI_STREAM_THOUGHTS=1: emits thinking_start/delta/end before text_start/delta/end.
+  const emoji = '🧠';
+  const onHandler = makeFramesHandler(
+    () =>
+      makeTurn([
+        { type: 'frame', bytes: thoughtFrame({ thought: 'Step 1 ' + emoji, complete: false }) },
+        { type: 'frame', bytes: thoughtFrame({ thought: 'Step 1 ' + emoji + ' -> Step 2', complete: false }) },
+        { type: 'frame', bytes: thoughtFrame({ thought: 'Completely different rewrite', complete: false }) },
+        { type: 'frame', bytes: thoughtFrame({ thought: 'Completely different rewrite', text: 'Final Pi reply', complete: true }) },
+        { type: 'end', httpStatus: 200, grpcStatus: 0 },
+      ]),
+    { env: { GEMINI_PI_STREAM_THOUGHTS: '1' } },
+  );
+  const { events: onEvents, finalMsg: onResult } = await collectStream(
+    onHandler.streamSimple(model, context, { apiKey: 'fixture-token' }),
+  );
+  assert.equal(onResult.stopReason, 'stop');
+  assert.deepEqual(
+    onEvents.map((e) => e.type),
+    ['start', 'thinking_start', 'thinking_delta', 'thinking_delta', 'thinking_end', 'text_start', 'text_delta', 'text_end', 'done'],
+  );
+  assert.deepEqual(onResult.content, [
+    { type: 'thinking', thinking: 'Step 1 🧠 -> Step 2' },
+    { type: 'text', text: 'Final Pi reply' },
+  ]);
+  assert.ok(onResult.usage.output >= 8, 'Pi usage.output must include thinking bytes');
+
+  // 3. Thought-only drop after thinking_delta is NEVER promoted to stopReason='stop' and does NOT retry.
+  let dropAttempts = 0;
+  const dropHandler = makeFramesHandler(
+    () => {
+      dropAttempts++;
+      return makeTurn([
+        { type: 'frame', bytes: thoughtFrame({ thought: 'Thinking before abrupt drop', complete: false }) },
+        { type: 'end', httpStatus: 200, grpcStatus: 0 },
+      ]);
+    },
+    { streamThoughts: true },
+  );
+  const dropResult = await dropHandler.streamSimple(model, context, { apiKey: 'fixture-token' }).result();
+  assert.equal(dropAttempts, 1);
+  assert.equal(dropResult.stopReason, 'error');
+  assert.equal(dropResult.content[0]?.type, 'thinking');
+
+  // 4. /gemini-thoughts command toggles thought streaming dynamically within a Pi session.
+  const notices = [];
+  const { registeredByName, commands } = registerTestExtension({
+    createProvider: undefined,
+    env: {},
+    openTurn: () =>
+      makeTurn([
+        { type: 'frame', bytes: thoughtFrame({ thought: 'Toggle thought', text: 'Toggle reply', complete: true }) },
+        { type: 'end', httpStatus: 200, grpcStatus: 0 },
+      ]),
+  });
+  const registeredProvider = registeredByName[0].config;
+  assert.ok(commands.has('gemini-thoughts'));
+  const cmd = commands.get('gemini-thoughts');
+  const uiCtx = { ui: { notify: (msg, level) => notices.push({ msg, level }) } };
+
+  const firstMsg = await registeredProvider.streamSimple(model, context, { apiKey: 'fixture-token' }).result();
+  assert.equal(firstMsg.content.some((b) => b.type === 'thinking'), false);
+
+  await cmd.handler('on', uiCtx);
+  const secondMsg = await registeredProvider.streamSimple(model, context, { apiKey: 'fixture-token' }).result();
+  assert.deepEqual(secondMsg.content, [
+    { type: 'thinking', thinking: 'Toggle thought' },
+    { type: 'text', text: 'Toggle reply' },
+  ]);
+
+  await cmd.handler('toggle', uiCtx);
+  const thirdMsg = await registeredProvider.streamSimple(model, context, { apiKey: 'fixture-token' }).result();
+  assert.equal(thirdMsg.content.some((b) => b.type === 'thinking'), false);
+  assert.ok(notices.some((n) => /enabled/i.test(n.msg)));
+  assert.ok(notices.some((n) => /disabled/i.test(n.msg)));
+});

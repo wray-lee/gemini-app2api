@@ -1,0 +1,372 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { lengthDelimited as m, varintField as v } from '../native-wire/protobuf.mjs';
+import { createGeminiAppOpenCodePlugin } from '../extensions/opencode/index.js';
+import { createOpenCodeFetch } from '../extensions/opencode/fetch.js';
+import {
+  installIsolatedOpenCodeHome,
+  loadV1PluginFetch,
+  makeFrame,
+  makeOAuthCred,
+  makeOkTurn,
+  makeThoughtFrame,
+  makeTurnFromFrames,
+  makeV2OAuthCred,
+  parseSseChunks,
+  postChat,
+  setupV2TestBridge,
+} from './helpers/opencode-extension-helpers.mjs';
+
+installIsolatedOpenCodeHome();
+
+test('OpenCode auth.loader returns in-process fetch supporting SSE streaming, JSON, usage, refresh retry, invalid JSON, and stream cancel', async () => {
+  const persistedAuths = [];
+  let refreshCount = 0;
+  let forceAuthFailOnce = true;
+  const seenTurns = [];
+  let upstreamCancelled = false;
+
+  const { hooks, loaded } = await loadV1PluginFetch(
+    {
+      refreshNativeCredential: async () => {
+        refreshCount++;
+        return { accessToken: `fresh-token-${refreshCount}`, expiresInSeconds: 3600 };
+      },
+      fetchGoogleUsageInfo: async () => ({ payload: Buffer.alloc(0) }),
+      decodeSubscription: () => ({ tier: 'pro' }),
+      openTurn: (accessToken, opts) => {
+        seenTurns.push({ accessToken, opts });
+        if (forceAuthFailOnce) {
+          forceAuthFailOnce = false;
+          return {
+            cancel() {},
+            getSafeStatus: () => ({ httpStatus: 401, grpcStatus: 16, ended: true }),
+            events: (async function* () {
+              throw Object.assign(new Error('expired'), { code: 'NATIVE_PERMISSION_OR_AUTH', status: 401 });
+            })(),
+          };
+        }
+        if ((opts.messages?.[0]?.content || '').includes('HANG_STREAM')) {
+          return {
+            cancel() { upstreamCancelled = true; },
+            getSafeStatus: () => ({ httpStatus: 200, grpcStatus: null, ended: false }),
+            events: (async function* () {
+              yield { type: 'frame', bytes: makeFrame('part 1') };
+              await new Promise((resolve) => {
+                opts.signal?.addEventListener('abort', () => { upstreamCancelled = true; resolve(); }, { once: true });
+              });
+            })(),
+          };
+        }
+        return makeOkTurn('Hello from OpenCode in-process HTTP/2!');
+      },
+    },
+    makeOAuthCred({ access: 'initial-access' }),
+    { input: { client: { auth: { set: async (payload) => { persistedAuths.push(payload); } } } } },
+  );
+
+  // Unauthenticated returns {}
+  assert.deepEqual(await hooks.auth.loader(async () => ({ type: 'api', key: 'x' })), {});
+  assert.equal(typeof loaded.fetch, 'function');
+
+  // 1. Streaming SSE text + usage + 1x force-refresh retry on auth error
+  const sseRes = await postChat(loaded.fetch, {
+    model: 'gemini-neon',
+    stream: true,
+    stream_options: { include_usage: true },
+    messages: [{ role: 'user', content: 'Say hello' }],
+  });
+  assert.equal(sseRes.status, 200);
+  assert.match(sseRes.headers.get('content-type'), /text\/event-stream/);
+  const sseText = await sseRes.text();
+  assert.match(sseText, /Hello from OpenCode in-process HTTP\/2!/);
+  assert.match(sseText, /"finish_reason":"stop"/);
+  assert.match(sseText, /"choices":\[\],"usage":\{"prompt_tokens":/);
+  assert.match(sseText, /data: \[DONE\]/);
+  assert.equal(refreshCount, 1);
+  assert.equal(persistedAuths.length, 1);
+  assert.equal(seenTurns[1].accessToken, 'fresh-token-1');
+
+  // 2. Non-streaming JSON completion
+  const jsonRes = await postChat(loaded.fetch, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'Hi JSON' }] });
+  assert.equal(jsonRes.status, 200);
+  const jsonBody = await jsonRes.json();
+  assert.equal(jsonBody.choices[0].message.content, 'Hello from OpenCode in-process HTTP/2!');
+  assert.equal(jsonBody.choices[0].finish_reason, 'stop');
+  assert.ok(jsonBody.usage.prompt_tokens > 0);
+
+  // 3. Invalid JSON body returns standard OpenAI 400 error JSON
+  const badRes = await postChat(loaded.fetch, '{invalid');
+  assert.equal(badRes.status, 400);
+  assert.equal((await badRes.json()).error.code, 'INVALID_JSON');
+
+  // 4. ReadableStream.cancel() aborts the underlying upstream turn
+  const hangRes = await postChat(loaded.fetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'HANG_STREAM' }] });
+  assert.equal(hangRes.status, 200);
+  const reader = hangRes.body.getReader();
+  await reader.read();
+  await reader.cancel('consumer done');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(upstreamCancelled, true);
+});
+
+test('OpenCode fetch: byte-bounded SSE backpressure pauses slow consumer without dropping data, coalesces keepalives, delivers [DONE], and wakes on cancel', async () => {
+  // 1. Slow reader pauses upstream producer, skips keepalive spam, then receives 100% data + [DONE]
+  let producedFrames = 0;
+  const customFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => ({ accessToken: 'tok-bp', subscriptionTier: 'pro' }),
+    keepaliveMs: 5,
+    sseHighWaterBytes: 300,
+    sseMaxBufferedBytes: 64 * 1024,
+    openTurn: () => ({
+      cancel() {},
+      events: (async function* () {
+        let acc = '';
+        for (let i = 0; i < 12; i++) {
+          producedFrames = i + 1;
+          acc += `CHUNK_${String(i).padStart(2, '0')}_${'X'.repeat(180)}\n`;
+          yield { type: 'frame', bytes: makeFrame(acc) };
+        }
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      })(),
+    }),
+  });
+
+  const res = await postChat(customFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'slow reader' }] });
+  assert.equal(res.status, 200);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(producedFrames < 12, `expected backpressure to pause upstream before frame 12, got ${producedFrames}`);
+
+  const wire = await res.text();
+  assert.equal(producedFrames, 12);
+  for (let i = 0; i < 12; i++) {
+    assert.ok(wire.includes(`CHUNK_${String(i).padStart(2, '0')}_`), `missing chunk ${i}`);
+  }
+  assert.match(wire, /data: \[DONE\]/);
+  const keepaliveCount = (wire.match(/: keepalive/g) || []).length;
+  assert.ok(keepaliveCount <= 2, `expected keepalive coalescing under backpressure, got ${keepaliveCount}`);
+
+  // 2. Cancelling a paused slow consumer wakes blocked onDelta and cancels upstream immediately
+  let cancelledUpstream = false;
+  const cancelFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => ({ accessToken: 'tok-bp-cancel', subscriptionTier: 'pro' }),
+    keepaliveMs: 0,
+    sseHighWaterBytes: 256,
+    sseMaxBufferedBytes: 64 * 1024,
+    openTurn: () => ({
+      cancel() { cancelledUpstream = true; },
+      events: (async function* () {
+        let acc = '';
+        for (let i = 0; i < 50; i++) {
+          acc += `CANCEL_${i}_${'Y'.repeat(200)}\n`;
+          yield { type: 'frame', bytes: makeFrame(acc) };
+        }
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      })(),
+    }),
+  });
+  const cancelRes = await postChat(cancelFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'cancel while paused' }] });
+  assert.equal(cancelRes.status, 200);
+  await new Promise((r) => setTimeout(r, 20));
+  await cancelRes.body.cancel(new Error('consumer gave up'));
+  for (let i = 0; i < 40 && !cancelledUpstream; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(cancelledUpstream, true, 'cancelling paused slow consumer must wake producer and cancel upstream');
+
+  // 3. Pre-start hard-cap overflow when role chunk itself exceeds maxBufferedBytes returns 503 JSON
+  const roleOverflowFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => ({ accessToken: 'tok-role-over', subscriptionTier: 'pro' }),
+    keepaliveMs: 0,
+    sseHighWaterBytes: 32,
+    sseMaxBufferedBytes: 64,
+    openTurn: () => makeOkTurn('hello'),
+  });
+  const roleOverflowRes = await postChat(roleOverflowFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'role overflow' }] });
+  assert.equal(roleOverflowRes.status, 503);
+  assert.equal((await roleOverflowRes.json()).error.code, 'SLOW_CONSUMER_BUFFER_LIMIT');
+
+  // 4. Pre-start overflow when first content chunk exceeds maxBufferedBytes propagates SLOW_CONSUMER_BUFFER_LIMIT
+  const firstChunkOverflowFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => ({ accessToken: 'tok-first-over', subscriptionTier: 'pro' }),
+    keepaliveMs: 0,
+    sseHighWaterBytes: 256,
+    sseMaxBufferedBytes: 300,
+    openTurn: () => makeOkTurn('Z'.repeat(400)),
+  });
+  const firstOverRes = await postChat(firstChunkOverflowFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'first chunk overflow' }] });
+  assert.equal(firstOverRes.status, 200);
+  await assert.rejects(
+    async () => {
+      const r = firstOverRes.body.getReader();
+      while (!(await r.read()).done) {}
+    },
+    (err) => err?.code === 'SLOW_CONSUMER_BUFFER_LIMIT',
+  );
+
+  // 5. Stream timeout wakes a paused consumer without pull() or cancel() and cancels upstream cleanly
+  let timedOutCancel = false;
+  const timeoutFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => ({ accessToken: 'tok-bp-timeout', subscriptionTier: 'pro' }),
+    keepaliveMs: 10,
+    timeoutMs: 60,
+    sseHighWaterBytes: 256,
+    sseMaxBufferedBytes: 64 * 1024,
+    openTurn: () => ({
+      cancel() { timedOutCancel = true; },
+      events: (async function* () {
+        let acc = '';
+        for (let i = 0; i < 40; i++) {
+          acc += `TO_${i}_${'T'.repeat(200)}\n`;
+          yield { type: 'frame', bytes: makeFrame(acc) };
+        }
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      })(),
+    }),
+  });
+  const timeoutRes = await postChat(timeoutFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'timeout paused' }] });
+  assert.equal(timeoutRes.status, 200);
+  for (let i = 0; i < 50 && !timedOutCancel; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(timedOutCancel, true, 'stream timeout must wake paused onDelta and cancel upstream without consumer pull/cancel');
+  assert.match(await timeoutRes.text(), /data: \[DONE\]/);
+});
+
+test('OpenCode V1 & V2 opt-in thought streaming: default OFF preserves retry; streamThoughts precedence emits reasoning_content', async () => {
+  // 1. Default OFF: omits reasoning_content and preserves thoughts_only retry
+  let offAttempts = 0;
+  const offFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => ({ accessToken: 'tok-oc-off', subscriptionTier: 'pro' }),
+    openTurn: () => {
+      offAttempts++;
+      const frame = offAttempts === 1
+        ? makeThoughtFrame({ thought: 'Only thoughts', complete: true })
+        : makeThoughtFrame({ thought: 'Hidden thought', text: 'Recovered OC', complete: true });
+      return makeTurnFromFrames([{ type: 'frame', bytes: frame }]);
+    },
+  });
+  const offRes = await postChat(offFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(offRes.status, 200);
+  const offWire = await offRes.text();
+  assert.equal(offAttempts, 2);
+  assert.equal(offWire.includes('reasoning_content'), false);
+  assert.equal(offWire.includes('Recovered OC'), true);
+
+  // 2. V1 plugin loader honors provider.options.streamThoughts > plugin options > env
+  const v1PluginFactory = createGeminiAppOpenCodePlugin({
+    env: { GEMINI_OPENCODE_STREAM_THOUGHTS: '1' },
+    fetchGoogleSubscription: async () => ({ payload: v(21, 3) }),
+    openTurn: () => makeTurnFromFrames([
+      { type: 'frame', bytes: makeThoughtFrame({ thought: 'OC step 1.', complete: false }) },
+      { type: 'frame', bytes: makeThoughtFrame({ thought: 'OC step 1. Step 2.', text: 'OC answer.', complete: true }) },
+    ]),
+  });
+  const v1Plugin = await v1PluginFactory({});
+  const getAuth = async () => makeOAuthCred({ refresh: 'r-oc-think', access: 'a-oc-think' });
+
+  const loadedOn = await v1Plugin.auth.loader(getAuth, { options: {} });
+  const sseRes = await postChat(loadedOn.fetch, {
+    model: 'gemini-neon',
+    stream: true,
+    stream_options: { include_usage: true },
+    messages: [{ role: 'user', content: 'think' }],
+  });
+  assert.equal(sseRes.status, 200);
+  const sseChunks = parseSseChunks(await sseRes.text());
+  assert.deepEqual(sseChunks.map((c) => c.choices?.[0]?.delta?.reasoning_content).filter(Boolean), ['OC step 1.', ' Step 2.']);
+  assert.deepEqual(sseChunks.map((c) => c.choices?.[0]?.delta?.content).filter(Boolean), ['OC answer.']);
+  const usageChunk = sseChunks.find((c) => c.usage && c.choices.length === 0);
+  assert.ok(usageChunk.usage.completion_tokens >= 7, 'OpenCode SSE usage must include thought bytes');
+
+  const jsonBody = await (await postChat(loadedOn.fetch, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'think' }] })).json();
+  assert.equal(jsonBody.choices[0].message.reasoning_content, 'OC step 1. Step 2.');
+  assert.equal(jsonBody.choices[0].message.content, 'OC answer.');
+
+  const loadedExplicitOff = await v1Plugin.auth.loader(getAuth, { options: { streamThoughts: false } });
+  const explicitOffBody = await (await postChat(loadedExplicitOff.fetch, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'think' }] })).json();
+  assert.equal(Object.hasOwn(explicitOffBody.choices[0].message, 'reasoning_content'), false);
+
+  // Host plugin options precedence: provider.options > plugin options > env
+  const v1HostOn = await createGeminiAppOpenCodePlugin({
+    env: {},
+    fetchGoogleSubscription: async () => ({ payload: v(21, 3) }),
+    openTurn: () => makeTurnFromFrames([{ type: 'frame', bytes: makeThoughtFrame({ thought: 'Host opt thought.', text: 'Host opt answer.', complete: true }) }]),
+  })({}, { streamThoughts: true });
+  const hostOnBody = await (await postChat((await v1HostOn.auth.loader(getAuth, {})).fetch, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'think' }] })).json();
+  assert.equal(hostOnBody.choices[0].message.reasoning_content, 'Host opt thought.');
+
+  const hostProvOffBody = await (await postChat((await v1HostOn.auth.loader(getAuth, { options: { streamThoughts: false } })).fetch, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'think' }] })).json();
+  assert.equal(Object.hasOwn(hostProvOffBody.choices[0].message, 'reasoning_content'), false);
+
+  const v1HostOffOverEnv = await v1PluginFactory({}, { streamThoughts: false });
+  const hostOffBody = await (await postChat((await v1HostOffOverEnv.auth.loader(getAuth, {})).fetch, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'think' }] })).json();
+  assert.equal(Object.hasOwn(hostOffBody.choices[0].message, 'reasoning_content'), false);
+
+  for (const badOpts of [null, 'bad', { streamThoughts: 'false' }, { streamThoughts: 0 }]) {
+    const v1Bad = await v1PluginFactory({}, badOpts);
+    const badBody = await (await postChat((await v1Bad.auth.loader(getAuth, {})).fetch, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'think' }] })).json();
+    assert.equal(badBody.choices[0].message.reasoning_content, 'OC step 1. Step 2.');
+  }
+
+  // 3. Post-thought drop in OpenCode SSE must NOT retry and must NOT emit finish_reason: 'stop'
+  let dropAttempts = 0;
+  const dropFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => ({ accessToken: 'tok-oc-drop', subscriptionTier: 'pro' }),
+    streamThoughts: true,
+    openTurn: () => {
+      dropAttempts++;
+      return makeTurnFromFrames([{ type: 'frame', bytes: makeThoughtFrame({ thought: 'Thought before drop', complete: false }) }]);
+    },
+  });
+  const dropRes = await postChat(dropFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'drop' }] });
+  assert.equal(dropRes.status, 200);
+  const dropWire = await dropRes.text();
+  assert.equal(dropAttempts, 1);
+  assert.equal(dropWire.includes('"finish_reason":"stop"'), false);
+  assert.equal(dropWire.includes('"incomplete":true'), true);
+  assert.equal(dropWire.includes('INCOMPLETE_NATIVE_RESPONSE'), true);
+
+  // 4. OpenCode V2 honors GEMINI_OPENCODE_STREAM_THOUGHTS=1 through the loopback bridge
+  const { cleanup, callBridge } = await setupV2TestBridge(
+    {
+      env: { GEMINI_OPENCODE_STREAM_THOUGHTS: '1' },
+      fetchGoogleSubscription: async () => ({ payload: Buffer.alloc(0) }),
+      decodeSubscription: () => ({ tier: 'pro' }),
+      openTurn: () => makeTurnFromFrames([{ type: 'frame', bytes: makeThoughtFrame({ thought: 'V2 thought', text: 'V2 answer', complete: true }) }]),
+    },
+    { initialCred: makeV2OAuthCred({ refresh: 'r-v2-think', access: 'a-v2-think' }) },
+  );
+  try {
+    const v2Res = await callBridge({ model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'v2' }] });
+    assert.equal(v2Res.status, 200);
+    const v2Wire = await v2Res.text();
+    assert.equal(v2Wire.includes('"reasoning_content":"V2 thought"'), true);
+    assert.equal(v2Wire.includes('"content":"V2 answer"'), true);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('OpenCode JSON and SSE usage stay identical on prefix-cache bypass (gemini-auto)', async () => {
+  const makeAutoFetch = () =>
+    createOpenCodeFetch({
+      resolveAccessToken: async () => 'tok-auto-parity',
+      openTurn: () => makeOkTurn('Parity ok', { mode: 4, thinking: 0, attribution: 'Used auto model selection' }),
+    });
+  const messages = [
+    { role: 'system', content: 'Be brief.' },
+    { role: 'user', content: 'Hello auto parity test' },
+  ];
+  const jsonRes = await postChat(makeAutoFetch(), { model: 'gemini-auto', stream: false, messages });
+  assert.equal(jsonRes.status, 200);
+  const jsonBody = await jsonRes.json();
+
+  const sseRes = await postChat(makeAutoFetch(), {
+    model: 'gemini-auto',
+    stream: true,
+    stream_options: { include_usage: true },
+    messages,
+  });
+  assert.equal(sseRes.status, 200);
+  const usageChunk = parseSseChunks(await sseRes.text()).find((chunk) => chunk.usage && typeof chunk.usage.prompt_tokens === 'number');
+  assert.ok(usageChunk, 'SSE stream must emit a final usage chunk');
+  assert.equal(usageChunk.usage.prompt_tokens, jsonBody.usage.prompt_tokens, 'SSE bypass prompt_tokens must match JSON bypass prompt_tokens');
+  assert.equal(usageChunk.usage.prompt_tokens_details?.cached_tokens ?? 0, 0);
+});

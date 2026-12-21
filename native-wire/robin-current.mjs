@@ -246,7 +246,8 @@ function expectedInvocation(mode, toolId, final) {
     default: return false;
   }
 }
-export function inspectNativeToolReports(fields, mode = null, remaining = 256, { saved = false, hasImage = false } = {}) {
+export const MAX_NATIVE_TOOL_STATUS_REPORTS = 256;
+export function inspectNativeToolReports(fields, mode = null, remaining = MAX_NATIVE_TOOL_STATUS_REPORTS, { saved = false, hasImage = false } = {}) {
   const progressField = saved ? 5 : 6, finalField = saved ? 6 : 8;
   const events = [];
   let count = 0, unexpected = 0;
