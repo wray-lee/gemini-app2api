@@ -50,6 +50,7 @@ import {
   accountRoutingEligible,
   accountStatus,
   accountIdentity,
+  KNOWN_REQUEST_PATHS,
   isNormalRequest,
   modelEvidence,
   modelEvidenceLabel,
@@ -241,7 +242,10 @@ function requestMetadata(r) {
     const value = r[key];
     if (['number', 'boolean'].includes(typeof value) || value === null) result[key] = value;
     else if (typeof value === 'string') {
-      if (key === 'path') result[key] = ['/v1/models', '/v1/chat/completions', '/v1/responses', '/mcp'].includes(value) ? value : '[other endpoint]';
+      if (key === 'path') {
+        const cleanPath = value.split(/[?#]/, 1)[0];
+        result[key] = KNOWN_REQUEST_PATHS.includes(cleanPath) ? cleanPath : '[other endpoint]';
+      }
       else if (key === 'errorCode') result[key] = /^[A-Z0-9_]{1,64}$/.test(value) ? value : '[redacted]';
       else if (key === 'prefixCacheStatus') result[key] = ['hit', 'miss', 'seed', 'bypass', 'fallback', 'disabled'].includes(value) ? value : '[redacted]';
       else if (key === 'prefixCacheBypassReason' || key === 'prefixCacheCommitRejection') result[key] = /^[a-z_]{1,40}$/.test(value) && value !== '__proto__' && value !== 'prototype' && value !== 'constructor' ? value : '[redacted]';

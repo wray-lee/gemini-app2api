@@ -1,5 +1,5 @@
 import { lengthDelimited as m, varintField as v } from '../../native-wire/protobuf.mjs';
-import { createGeminiAppOpenCodePlugin } from '../../extensions/opencode/index.js';
+import { createGeminiAppOpenCodePlugin } from '../../extensions/opencode/plugin.js';
 import { VIRTUAL_BASE_URL } from '../../extensions/opencode/models.js';
 import { createGeminiAppOpenClawPlugin } from '../../extensions/openclaw/index.js';
 

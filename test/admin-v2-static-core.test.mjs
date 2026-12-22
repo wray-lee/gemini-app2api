@@ -104,7 +104,8 @@ test('request exports use a field allowlist and redact URL, email and arbitrary 
   assert.deepEqual(Object.keys(result), ['id', 'at', 'path', 'model', 'accountId', 'status', 'durationMs', 'errorCode', 'toolCalls', 'continued']);
   const serialized = JSON.stringify(result);
   assert.doesNotMatch(serialized, /PRIVATE|private|oauth\.invalid|example\.invalid/);
-  assert.equal(result.path, '[other endpoint]');
+  assert.equal(result.path, '/v1/chat/completions');
+  assert.equal(requestMetadata({ path: '/unknown/private?token=x' }).path, '[other endpoint]');
   assert.equal(result.accountId, '[redacted]');
 });
 
@@ -400,7 +401,16 @@ test('versionTag reads overview.version dynamically without stale hardcoded fall
 test('admin-v2 supports /mcp path metadata, mcpEnabled editable setting, and MCP_DISABLED error copy', () => {
   const f = fixture(true);
   assert.equal(f.requestMetadata({ path: '/mcp' }).path, '/mcp');
-  assert.equal(f.requestMetadata({ path: '/mcp?token=secret' }).path, '[other endpoint]');
+  assert.equal(f.requestMetadata({ path: '/mcp?token=secret' }).path, '/mcp');
+  for (const mediaPath of ['/v1/images/generations', '/v1/music/generations', '/v1/videos/generations']) {
+    assert.equal(f.requestMetadata({ path: mediaPath }).path, mediaPath);
+    assert.equal(f.isNormalRequest({ path: mediaPath }), true);
+    assert.equal(f.requestMetadata({ path: `${mediaPath}?token=secret` }).path, mediaPath);
+  }
+  for (const adminPath of ['/admin/api/playground', '/admin/api/accounts/test']) {
+    assert.equal(f.requestMetadata({ path: adminPath }).path, '[other endpoint]');
+    assert.equal(f.isNormalRequest({ path: adminPath }), false);
+  }
   assert.ok(f.editableSettings.includes('mcpEnabled'));
   assert.ok(f.editableSettings.includes('nativeYoutubeEnabled'));
   assert.ok(f.editableSettings.includes('maxRequestImages'));

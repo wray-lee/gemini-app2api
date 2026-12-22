@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGeminiAppOpenCodePlugin } from '../extensions/opencode/index.js';
+import { createGeminiAppOpenCodePlugin } from '../extensions/opencode/plugin.js';
 import { createOpenCodeFetch } from '../extensions/opencode/fetch.js';
 import {
   OPENCODE_MODELS,
@@ -221,7 +221,18 @@ test('OpenCode reasoning effort: maps x-magpie-effort (V1 & V2), normalizes reas
     { headers: { 'x-magpie-effort': 'low' } },
   );
   assert.equal(rLevel4.status, 200);
-  assert.deepEqual(seenThinking, [1, 0, 1, 1]);
+
+  // Magpie-specific x-magpie-effort aliases: off -> 0 (none), medium -> 4, max -> 2 (xhigh)
+  for (const [hdr, expectedLevel] of [['off', 0], ['medium', 4], ['max', 2]]) {
+    const rMag = await postChat(
+      customFetch,
+      { model: 'gemini-neon', messages: [{ role: 'user', content: 'hi' }] },
+      { headers: { 'x-magpie-effort': hdr } },
+    );
+    assert.equal(rMag.status, 200, `x-magpie-effort: ${hdr}`);
+    assert.equal(seenThinking.at(-1), expectedLevel);
+  }
+  assert.deepEqual(seenThinking, [1, 0, 1, 1, 0, 4, 2]);
 
   const rBadHeader = await postChat(
     customFetch,

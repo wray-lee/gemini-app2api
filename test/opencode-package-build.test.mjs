@@ -13,6 +13,9 @@ import { verifyOpenCodePackageStaging } from '../scripts/check-opencode-package.
 test('traceOpenCodeRuntimeClosure resolves zero-dependency ESM closure with no child_process or state.mjs', () => {
   const files = traceOpenCodeRuntimeClosure();
   assert.ok(files.includes('extensions/opencode/index.js'));
+  assert.ok(files.includes('extensions/opencode/plugin.js'));
+  assert.ok(files.includes('extensions/opencode/server.js'));
+  assert.ok(files.includes('extensions/opencode/account-state.js'));
   assert.ok(files.includes('extensions/opencode/v2.js'));
   assert.ok(files.includes('extensions/opencode/models.js'));
   assert.ok(files.includes('extensions/opencode/auth.js'));
@@ -40,10 +43,10 @@ test('assertSafeOpenCodeOutDir rejects repository root, protected subdirs, and s
   }
 });
 
-test('verifyOpenCodePackageStaging packs, unpacks, and passes OpenCode plugin hook smoke test', async () => {
+test('verifyOpenCodePackageStaging packs, unpacks, and passes OpenCode + Magpie host-resolution & manifest checks', async () => {
   const result = await verifyOpenCodePackageStaging();
   assert.equal(result.verified, true);
   assert.equal(result.package, 'opencode-gemini-app');
   assert.equal(result.runtimeSmoke, 'passed');
-  assert.ok(result.unpackedFiles >= 35);
+  assert.ok(result.unpackedFiles >= 38);
 });

@@ -455,6 +455,7 @@ export function createDirectOpenAiBridge({
             ...(deleteConversation ? { deleteConversation } : {}),
             nativeToolRunner: runNativeToolTurn,
             blobCache: imageBlobCache,
+            ...(typeof authManager.getClientInstanceId === 'function' ? { clientInstanceId: authManager.getClientInstanceId() } : {}),
             timeoutMs: requestTimeoutMs,
           },
         );

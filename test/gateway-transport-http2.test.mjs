@@ -17,8 +17,8 @@ import {
   GrpcMessageReader,
   frameGrpcMessage,
   NATIVE_VERSION,
-  GATEWAY_USER_AGENT,
 } from "../native-wire/robin-current.mjs";
+import { DEFAULT_OUTBOUND_USER_AGENT } from "../src/gateway/outbound-proxy.mjs";
 import { lengthDelimited as m, varintField as v } from "../native-wire/protobuf.mjs";
 import { buildConsumerToolInitial } from "../native-wire/consumer-tool-codec.mjs";
 import { field, scalar, serverFor, makeFakeH2Client } from "./helpers/gateway-core-helpers.mjs";
@@ -78,7 +78,7 @@ test("product transport sends exactly three native frames and half-closes prompt
   assert.deepEqual(field(template, 13), metadata, "outer and generate metadata must match");
   assert.equal(NATIVE_COMPATIBILITY_VERSION, "1.159.4.1815");
   assert.equal(NATIVE_COMPATIBILITY_VERSION, NATIVE_VERSION);
-  assert.equal(GATEWAY_USER_AGENT, "node");
+  assert.equal(DEFAULT_OUTBOUND_USER_AGENT, "node");
   assert.equal(field(field(metadata, 3), 1).toString(), NATIVE_COMPATIBILITY_VERSION);
   assert.equal(scalar(field(metadata, 4)), 21);
   assert.match(field(metadata, 23).toString(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -472,4 +472,36 @@ test("buildConsumerToolInitial rejects leading UTF-8 BOM and lone surrogates ide
   assert.throws(() => buildConsumerToolInitial({ userText: "bad-\ud800-surrogate" }), (err) => err?.code === "INVALID_TOOL_STRING");
   const interior = buildConsumerToolInitial({ userText: "ok\uFEFFinterior 🚀" });
   assert.ok(Buffer.isBuffer(interior) && interior.length > 0);
+});
+
+test("openDirectTurn uses caller-supplied clientInstanceId deterministically on the wire and rejects invalid values", () => {
+  const wires = [];
+  const fakeConnect = () => {
+    const session = new EventEmitter();
+    session.destroyed = false;
+    session.closed = false;
+    session.close = () => { session.closed = true; };
+    session.destroy = () => { session.destroyed = true; };
+    session.ping = () => {};
+    session.request = () => {
+      const req = new EventEmitter();
+      const chunks = [];
+      req.write = (c) => chunks.push(Buffer.from(c));
+      req.end = (c) => { if (c) chunks.push(Buffer.from(c)); wires.push(Buffer.concat(chunks)); };
+      req.close = () => {};
+      return req;
+    };
+    return session;
+  };
+
+  const fixedId = "11111111-2222-4333-8444-555555555555";
+  const t1 = openDirectTurn("synthetic-token", { messages: [{ role: "user", content: "hi" }], clientInstanceId: fixedId, timeoutMs: 5000 }, { connect: fakeConnect });
+  const t2 = openDirectTurn("synthetic-token", { messages: [{ role: "user", content: "hi" }], clientInstanceId: fixedId, timeoutMs: 5000 }, { connect: fakeConnect });
+  const t3 = openDirectTurn("synthetic-token", { messages: [{ role: "user", content: "hi" }], clientInstanceId: "bad\nid", timeoutMs: 5000 }, { connect: fakeConnect });
+  t1.cancel(); t2.cancel(); t3.cancel();
+
+  assert.equal(Buffer.compare(wires[0], wires[1]), 0, "same clientInstanceId must produce identical wire bytes");
+  assert.ok(wires[0].includes(Buffer.from(fixedId, "utf8")));
+  assert.equal(wires[2].includes(Buffer.from("bad\nid", "utf8")), false, "invalid clientInstanceId must fall back to a fresh UUID");
+  assert.notEqual(Buffer.compare(wires[0], wires[2]), 0);
 });

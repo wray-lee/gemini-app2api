@@ -2,6 +2,12 @@
   "name": "opencode-gemini-app",
   "version": "0.1.27",
   "description": "Zero-dependency native Google Gemini HTTP/2 provider plugin for OpenCode (Gemini Neon, Carbon, Helium, Auto) using your Google Gemini subscription via OAuth.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./server": "./server.js"
+  },
   "license": "MIT",
   "author": "shawtim",
   "homepage": "https://github.com/ShawTim/gemini-app2api/blob/main/extensions/opencode/README.md",
@@ -16,6 +22,9 @@
   "keywords": [
     "opencode",
     "opencode-plugin",
+    "magpie",
+    "magpie-plugin",
+    "magpie-provider",
     "gemini",
     "gemini-neon",
     "gemini-carbon",
@@ -23,6 +32,15 @@
     "oauth",
     "http2"
   ],
+  "magpie": {
+    "name": "Gemini App (Direct HTTP/2)",
+    "icon": "https://raw.githubusercontent.com/ShawTim/gemini-app2api/main/extensions/antigravity/assets/logo.png",
+    "maxConcurrency": 2,
+    "summary": {
+      "en": "Zero-dependency native Google Gemini HTTP/2 provider (Neon, Carbon, Helium, Auto) via OAuth with quota cards, prefix caching, and auto history cleanup.",
+      "zh": "零依賴原生 Google Gemini HTTP/2 Provider（Neon、Carbon、Helium、Auto），支援 OAuth、額度卡、Prefix Cache 與自動清理歷史對話。"
+    }
+  },
   "engines": {
     "node": ">=22.0.0"
   }

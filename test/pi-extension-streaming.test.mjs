@@ -12,6 +12,7 @@ import {
   installIsolatedPiHome,
   makeDirectProviderHandler,
   makeFramesHandler,
+  makeStreamHandler,
   makeTurn,
   registerTestExtension,
 } from './helpers/pi-extension-helpers.mjs';
@@ -408,4 +409,24 @@ test('pi-gemini-app opt-in thought streaming: default OFF preserves retry, opt-i
   const getterErrMsg = await registeredProvider.streamSimple(model, context, throwingGetterOpts).result();
   assert.equal(getterErrMsg.stopReason, 'error');
   assert.match(getterErrMsg.errorMessage || '', /getter boom/);
+});
+
+test('Pi stream handler keeps clientInstanceId stable per account lineage and distinct across accounts', async () => {
+  const seenInstanceIds = [];
+  const { streamSimple } = makeStreamHandler({
+    resolveCredentialIdentity: (tok) => (tok.startsWith('tok-a') ? 'lin-A' : 'lin-B'),
+    openTurn: (_tok, opts) => {
+      seenInstanceIds.push(opts.clientInstanceId);
+      return makeTurn([buildNativeFrame({ text: 'ok' })]);
+    },
+  });
+  const model = geminiModel();
+  const ctx = { messages: [{ role: 'user', content: 'hi' }] };
+  await streamSimple(model, ctx, { apiKey: 'tok-a1' }).result();
+  await streamSimple(model, ctx, { apiKey: 'tok-a2' }).result();
+  await streamSimple(model, ctx, { apiKey: 'tok-b1' }).result();
+  assert.equal(seenInstanceIds.length, 3);
+  assert.ok(seenInstanceIds[0]);
+  assert.equal(seenInstanceIds[0], seenInstanceIds[1], 'same account lineage across refresh must keep clientInstanceId');
+  assert.notEqual(seenInstanceIds[0], seenInstanceIds[2], 'different accounts must have distinct clientInstanceIds');
 });

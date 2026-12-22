@@ -68,7 +68,13 @@ export function createMcpAuthManager({
   let inflightGen = -1;
   let authGeneration = 0;
   let accountEpoch = 0;
+  let clientInstanceId = crypto.randomUUID();
   let lastSeenDiskRefresh = null;
+
+  function bumpAccountEpoch() {
+    accountEpoch++;
+    clientInstanceId = crypto.randomUUID();
+  }
   // Separate external file identity (diskRefresh) from live in-memory rotated credential.
   let memoryExternalState = null;
   let externalEmailCache = { diskRefresh: null, email: null };
@@ -113,7 +119,7 @@ export function createMcpAuthManager({
     const stored = readStoredCredential(resolvedAuthPath, ownerOpts);
     if (!stored) {
       if (lastSeenDiskRefresh !== null) {
-        accountEpoch++;
+        bumpAccountEpoch();
         lastSeenDiskRefresh = null;
         accountOps.resetEmailBackfillAttempted();
       }
@@ -122,7 +128,7 @@ export function createMcpAuthManager({
     }
     if (lastSeenDiskRefresh !== stored.refresh) {
       if (lastSeenDiskRefresh !== null) {
-        accountEpoch++;
+        bumpAccountEpoch();
         resetExternalCaches();
         accountOps.resetEmailBackfillAttempted();
       }
@@ -228,7 +234,7 @@ export function createMcpAuthManager({
             });
           }
           if (currentStored.refresh !== startDiskRefresh) {
-            accountEpoch++;
+            bumpAccountEpoch();
             lastSeenDiskRefresh = currentStored.refresh;
             memoryExternalState = null;
             externalEmailCache = { diskRefresh: null, email: null };
@@ -312,7 +318,7 @@ export function createMcpAuthManager({
           } catch (err) {
             if (err?.code === 'OAUTH_ACCOUNT_CHANGED') {
               const latest = readStoredCredential(resolvedAuthPath, ownerOpts);
-              accountEpoch++;
+              bumpAccountEpoch();
               lastSeenDiskRefresh = latest?.refresh ?? null;
               resetExternalCaches();
               accountOps.resetEmailBackfillAttempted();
@@ -415,7 +421,7 @@ export function createMcpAuthManager({
     };
     writeStoredCredential(resolvedAuthPath, credential, { ...ownerOpts, expectedIdentity });
     authGeneration++;
-    accountEpoch++;
+    bumpAccountEpoch();
     accountOps.resetEmailBackfillAttempted();
     resetExternalCaches();
     lastSeenDiskRefresh = credential.refresh;
@@ -466,7 +472,7 @@ export function createMcpAuthManager({
     }
     loginController.resetLoginFlow('LOGIN_CANCELLED');
     authGeneration++;
-    accountEpoch++;
+    bumpAccountEpoch();
     accountOps.resetEmailBackfillAttempted();
     lastSeenDiskRefresh = null;
     resetExternalCaches();
@@ -531,6 +537,7 @@ export function createMcpAuthManager({
 
   return {
     authPath: resolvedAuthPath,
+    getClientInstanceId: () => clientInstanceId,
     loadCredential,
     refreshCredential,
     getValidCredential,

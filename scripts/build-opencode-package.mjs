@@ -17,12 +17,20 @@ import {
 } from './lib/package-builder.mjs';
 
 export const OPENCODE_ENTRY_FILE = 'extensions/opencode/index.js';
+export const OPENCODE_SERVER_ENTRY_FILE = 'extensions/opencode/server.js';
 export const OPENCODE_V2_ENTRY_FILE = 'extensions/opencode/v2.js';
-export const OPENCODE_ENTRY_FILES = Object.freeze([OPENCODE_ENTRY_FILE, OPENCODE_V2_ENTRY_FILE]);
+export const OPENCODE_ENTRY_FILES = Object.freeze([
+  OPENCODE_ENTRY_FILE,
+  OPENCODE_SERVER_ENTRY_FILE,
+  OPENCODE_V2_ENTRY_FILE,
+]);
 export const OPENCODE_BUILD_MARKER = '.opencode-package-build-marker';
 
 export const ALLOWED_OPENCODE_RUNTIME_FILES = Object.freeze([
   'extensions/opencode/index.js',
+  'extensions/opencode/plugin.js',
+  'extensions/opencode/server.js',
+  'extensions/opencode/account-state.js',
   'extensions/opencode/v2.js',
   'extensions/opencode/v2-bridge.js',
   'extensions/opencode/v2-oauth.js',
@@ -138,16 +146,16 @@ export function buildOpenCodePackage({
     });
   }
 
-  assertContainedRegularFile(baseRoot, 'extensions/opencode/package-meta.json', 'Unsafe file in OpenCode package');
+  assertContainedRegularFile(baseRoot, 'extensions/opencode/package.json', 'Unsafe file in OpenCode package');
   assertContainedRegularFile(baseRoot, 'package.json', 'Unsafe file in OpenCode package');
 
-  const meta = JSON.parse(fs.readFileSync(path.join(baseRoot, 'extensions', 'opencode', 'package-meta.json'), 'utf8'));
+  const meta = JSON.parse(fs.readFileSync(path.join(baseRoot, 'extensions', 'opencode', 'package.json'), 'utf8'));
 
   if (!meta?.name || typeof meta.name !== 'string' || !/^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(meta.name)) {
-    throw new Error('extensions/opencode/package-meta.json must specify a valid npm package name');
+    throw new Error('extensions/opencode/package.json must specify a valid npm package name');
   }
   if (!meta?.version || typeof meta.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(meta.version)) {
-    throw new Error('extensions/opencode/package-meta.json must specify a valid SemVer package version');
+    throw new Error('extensions/opencode/package.json must specify a valid SemVer package version');
   }
 
   const runtimeFiles = traceOpenCodeRuntimeClosure({
@@ -191,7 +199,7 @@ export function buildOpenCodePackage({
     main: './extensions/opencode/index.js',
     exports: {
       '.': './extensions/opencode/index.js',
-      './server': './extensions/opencode/v2.js',
+      './server': './extensions/opencode/server.js',
     },
     license: meta.license || 'MIT',
     author: meta.author || 'shawtim',
@@ -199,6 +207,7 @@ export function buildOpenCodePackage({
     repository: meta.repository,
     bugs: meta.bugs,
     keywords: meta.keywords,
+    ...(meta.magpie ? { magpie: meta.magpie } : {}),
     engines: meta.engines || { node: '>=22.0.0' },
     files: publishedFiles,
     dependencies: {},

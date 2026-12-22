@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startLoopbackLogin as realStartLoopbackLogin, refreshNativeCredential as realRefreshNativeCredential } from '../native-wire/oauth-loopback.mjs';
-import { createGeminiAppOpenCodePlugin } from '../extensions/opencode/index.js';
+import { createGeminiAppOpenCodePlugin } from '../extensions/opencode/plugin.js';
 import { OPENCODE_MODELS } from '../extensions/opencode/models.js';
 import {
   VIRTUAL_BASE_URL,
@@ -14,6 +14,7 @@ import {
   postChat,
   usagePayload,
 } from './helpers/opencode-extension-helpers.mjs';
+import { LONG_SYSTEM_BRIEF, okTurn } from './helpers/plugin-prefix-cache-helpers.mjs';
 
 installIsolatedOpenCodeHome();
 
@@ -438,4 +439,180 @@ test('OpenCode usage/store regressions: decoupled shared refresh cancellation, s
   tierLogoutAuth = null;
   assert.equal((await tierClearHooks.auth.usage(async () => tierLogoutAuth)).error, 'not signed in');
   assert.ok((await tierClearHooks.provider.models({ models: OPENCODE_MODELS }))['gemini-neon'], 'displayTierState must reset after logout');
+});
+
+test('OpenCode Magpie multi-account: provider.models(provider, { auth }) isolates tiers across Pro/Free accounts with cold-start probe', async () => {
+  const quotaBytes = usagePayload([{ label: 'Current usage', percent: 0.1, resetsAtSeconds: 1_799_000_000 }]);
+  let probeCalls = 0;
+  const hooks = await createGeminiAppOpenCodePlugin({
+    fetchGoogleQuota: async () => ({ payload: quotaBytes }),
+    fetchGoogleSubscription: async (token) => {
+      probeCalls++;
+      return { payload: Buffer.from(token === 'a-free' ? 'free' : 'pro') };
+    },
+    decodeSubscription: (buf) => ({ tier: buf.toString('utf8') }),
+  })({});
+
+  const proAuth = makeOAuthCred({ refresh: 'r-magpie-pro', access: 'a-pro' });
+  const freeAuth = makeOAuthCred({ refresh: 'r-magpie-free', access: 'a-free' });
+
+  // 1. Cold-start concurrent models() probes resolve per-account tiers without prior usage()/chat calls
+  const [proCold, freeCold] = await Promise.all([
+    hooks.provider.models({ models: OPENCODE_MODELS }, { auth: proAuth }),
+    hooks.provider.models({ models: OPENCODE_MODELS }, { auth: freeAuth }),
+  ]);
+  assert.deepEqual(Object.keys(proCold), ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-auto']);
+  assert.deepEqual(Object.keys(freeCold), ['gemini-auto']);
+  assert.equal(probeCalls, 2);
+
+  // 2. Subsequent usage() on Free MUST NOT contaminate Pro's model list, and vice versa
+  assert.equal((await hooks.auth.usage(async () => freeAuth)).plan, 'Free');
+  assert.deepEqual(Object.keys(await hooks.provider.models({ models: OPENCODE_MODELS }, { auth: proAuth })), [
+    'gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-auto',
+  ]);
+  assert.equal((await hooks.auth.usage(async () => proAuth)).plan, 'AI Pro');
+  assert.deepEqual(Object.keys(await hooks.provider.models({ models: OPENCODE_MODELS }, { auth: freeAuth })), ['gemini-auto']);
+
+  // 3. Explicit signed-out context ({ auth: null }) never borrows another account's tier
+  const signedOutModels = await hooks.provider.models({ models: OPENCODE_MODELS }, { auth: null });
+  assert.equal(Object.keys(signedOutModels).length, 4);
+});
+
+test('OpenCode runtime ownership (P1): switching accounts on a shared runtime isolates continuationCache and autoCleanup across loaders', async () => {
+  const seen = [];
+  const deleted = [];
+  let seq = 0;
+  let auth1 = makeOAuthCred({ refresh: 'r-shared-A', access: 'a-shared-A' });
+  let auth2 = makeOAuthCred({ refresh: 'r-shared-A', access: 'a-shared-A' });
+
+  const hooks = await createGeminiAppOpenCodePlugin({
+    fetchGoogleSubscription: async () => ({ payload: Buffer.alloc(0) }),
+    decodeSubscription: () => ({ tier: 'pro' }),
+    autoDeleteConversations: true,
+    deleteConversation: async (tok, convId) => { deleted.push({ tok, convId }); return { ok: true }; },
+    openTurn: (tok, opts) => {
+      seq++;
+      seen.push({ tok, continuation: opts.continuation, clientInstanceId: opts.clientInstanceId });
+      return okTurn(`Reply ${seq}`, { convId: `c_rt_${seq}`, token: `tok_${seq}` });
+    },
+  })({});
+
+  // Both loaders start on Account A (sharing initial runtime), then loader 2 switches to Account B
+  const loader1 = await hooks.auth.loader(async () => auth1, {});
+  const loader2 = await hooks.auth.loader(async () => auth2, {});
+  auth2 = makeOAuthCred({ refresh: 'r-shared-B', access: 'a-shared-B' });
+
+  const hist = [{ role: 'system', content: LONG_SYSTEM_BRIEF }, { role: 'user', content: 'Hello from B' }];
+  const rB = await postChat(loader2.fetch, { model: 'gemini-neon', stream: false, messages: hist });
+  assert.equal(rB.status, 200);
+  assert.equal(rB.headers.get('x-gemini-prefix-cache'), 'seed');
+
+  // Loader 1 (still on Account A) sends matching follow-up prefix -> MUST miss, never hit Account B's handle
+  hist.push({ role: 'assistant', content: 'Reply 1' }, { role: 'user', content: 'Follow-up from A' });
+  const rA = await postChat(loader1.fetch, { model: 'gemini-neon', stream: false, messages: hist });
+  assert.equal(rA.status, 200);
+  assert.equal(rA.headers.get('x-gemini-prefix-cache'), 'miss', 'Account A must never hit Account B continuation handle');
+  assert.equal(seen.at(-1).tok, 'a-shared-A');
+  assert.equal(seen.at(-1).continuation, undefined);
+  assert.ok(seen[0].clientInstanceId && seen[1].clientInstanceId);
+  assert.notEqual(seen[0].clientInstanceId, seen[1].clientInstanceId, 'distinct accounts must use distinct clientInstanceIds');
+  assert.equal(deleted.some((d) => d.convId === 'c_rt_1' && d.tok === 'a-shared-A'), false);
+
+  // Logout on loader 2 then re-login B while loader 1 remains on A -> still strictly isolated
+  auth2 = null;
+  assert.equal((await postChat(loader2.fetch, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'bye' }] })).status, 401);
+  auth2 = makeOAuthCred({ refresh: 'r-shared-B2', access: 'a-shared-B2' });
+  const hist2 = [{ role: 'system', content: LONG_SYSTEM_BRIEF }, { role: 'user', content: 'Fresh B2' }];
+  assert.equal((await postChat(loader2.fetch, { model: 'gemini-neon', stream: false, messages: hist2 })).headers.get('x-gemini-prefix-cache'), 'seed');
+  hist2.push({ role: 'assistant', content: `Reply ${seq}` }, { role: 'user', content: 'Cross check A' });
+  const rA2 = await postChat(loader1.fetch, { model: 'gemini-neon', stream: false, messages: hist2 });
+  assert.equal(rA2.headers.get('x-gemini-prefix-cache'), 'miss');
+  assert.equal(seen.at(-1).continuation, undefined);
+});
+
+test('OpenCode runtime rotation & tier authority (P2): verified rotation preserves cache for old loaders, failed auth.set keeps old key, and tier TTL + single-flight are unified', async () => {
+  let fakeNow = 1_700_000_000_000;
+  let currentTier = 'pro';
+  let subCalls = 0;
+  let releaseSub;
+  const subGate = new Promise((r) => { releaseSub = r; });
+  const modes = [];
+  let seq = 0;
+  let failPersist = false;
+  let auth = makeOAuthCred({ refresh: 'r-rot-1', access: 'a-rot-1', expires: fakeNow + 600_000 });
+
+  const hooks = await createGeminiAppOpenCodePlugin({
+    now: () => fakeNow,
+    refreshNativeCredential: async (_cfg, r) => ({ accessToken: `fresh-${r}`, refreshToken: r === 'r-rot-1' ? 'r-rot-2' : 'r-rot-3', expiresInSeconds: 3600 }),
+    fetchGoogleQuota: async () => ({ payload: Buffer.alloc(0) }),
+    fetchGoogleSubscription: async () => {
+      subCalls++;
+      if (subCalls === 1) await subGate;
+      return { payload: Buffer.from(currentTier) };
+    },
+    decodeSubscription: (buf) => ({ tier: buf.toString('utf8') }),
+    openTurn: (_tok, opts) => {
+      seq++;
+      modes.push({ modeCategory: opts.modeCategory, smartModelSelection: opts.smartModelSelection, clientInstanceId: opts.clientInstanceId });
+      const cid = Buffer.isBuffer(opts.continuation) ? 'c_rot_1' : `c_rot_${seq}`;
+      return okTurn(`R${seq}`, { convId: cid, token: `t${seq}` });
+    },
+  })({
+    client: {
+      auth: {
+        set: async (p) => {
+          if (failPersist) throw new Error('store busy');
+          auth = { ...p.body };
+        },
+      },
+    },
+  });
+
+  // 1. Concurrent cold-start across 2 loaders + 2 provider.models() shares ONE subscription probe
+  const oldLoader = await hooks.auth.loader(async () => auth, {});
+  const peerLoader = await hooks.auth.loader(async () => auth, {});
+  const hist = [{ role: 'system', content: LONG_SYSTEM_BRIEF }, { role: 'user', content: 'Turn 1' }];
+  const p1 = postChat(oldLoader.fetch, { model: 'gemini-neon', stream: false, messages: hist });
+  const p2 = postChat(peerLoader.fetch, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'Side' }] });
+  const p3 = hooks.provider.models({ models: OPENCODE_MODELS }, { auth });
+  const p4 = hooks.provider.models({ models: OPENCODE_MODELS }, { auth });
+  releaseSub();
+  const [res1, res2, m3, m4] = await Promise.all([p1, p2, p3, p4]);
+  assert.equal(res1.headers.get('x-gemini-prefix-cache'), 'seed');
+  assert.equal(res2.status, 200);
+  assert.equal(Object.keys(m3).length, 4);
+  assert.equal(Object.keys(m4).length, 4);
+  assert.equal(subCalls, 1, 'concurrent loaders + provider.models() must share one single-flight probe');
+
+  // 2. Refresh rotation via usage() -> oldLoader still recognizes verified rotation & preserves cache (hit)
+  auth = { ...auth, expires: fakeNow - 1000 };
+  assert.equal((await hooks.auth.usage(async () => auth)).signIn, 'renewed');
+  assert.equal(auth.refresh, 'r-rot-2');
+  hist.push({ role: 'assistant', content: 'R1' }, { role: 'user', content: 'Turn 2 via oldLoader' });
+  const rOld = await postChat(oldLoader.fetch, { model: 'gemini-neon', stream: false, messages: hist });
+  assert.equal(rOld.headers.get('x-gemini-prefix-cache'), 'hit', 'old loader must preserve cache across verified rotation');
+
+  // 3. Failed auth.set() during rotation keeps registry aligned with store key (new loader still hits)
+  failPersist = true;
+  auth = { ...auth, expires: fakeNow - 1000 };
+  assert.equal((await hooks.auth.usage(async () => auth)).signIn, 'renewed');
+  assert.equal(auth.refresh, 'r-rot-2');
+  auth = { ...auth, access: 'a-rot-2-valid', expires: fakeNow + 600_000 };
+  const rebuilt = await hooks.auth.loader(async () => auth, {});
+  hist.push({ role: 'assistant', content: `R${seq}` }, { role: 'user', content: 'Turn 3 after failed persist' });
+  assert.equal((await postChat(rebuilt.fetch, { model: 'gemini-neon', stream: false, messages: hist })).headers.get('x-gemini-prefix-cache'), 'hit');
+
+  // 4. Advance clock past 10-min tier TTL while account downgrades Pro -> Free:
+  // BOTH provider.models() AND existing oldLoader must pick up Free (Auto mode 6)
+  fakeNow += 11 * 60 * 1000;
+  auth = { ...auth, expires: fakeNow + 600_000 };
+  currentTier = 'free';
+  assert.deepEqual(Object.keys(await hooks.provider.models({ models: OPENCODE_MODELS }, { auth })), ['gemini-auto']);
+  const rDowngraded = await postChat(oldLoader.fetch, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'Check tier TTL' }] });
+  assert.equal(rDowngraded.status, 200);
+  assert.equal((await rDowngraded.json()).model, 'gemini-auto', 'existing loader must respect 10-min registry tier TTL and route Free to Auto');
+  assert.equal(modes.at(-1).modeCategory, null);
+  assert.equal(modes.at(-1).smartModelSelection, true);
+  const rotIds = new Set(modes.map((m) => m.clientInstanceId));
+  assert.equal(rotIds.size, 1, 'same-account turns and verified refresh rotations must keep one stable clientInstanceId');
 });

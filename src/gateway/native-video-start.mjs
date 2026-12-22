@@ -107,6 +107,7 @@ export async function startNativeVideoGeneration(
     signal,
     deadlineAt,
     timeoutMs = DEFAULT_VIDEO_GEN_TIMEOUT_MS,
+    clientInstanceId = null,
     uploadImages = defaultUploadNativeImages,
     openTurn = defaultOpenDirectTurn,
     onGenerationCommitted,
@@ -152,6 +153,7 @@ export async function startNativeVideoGeneration(
     nativeToolMode: 'video_generation',
     videoAspectRatio: normalizedRequest.aspectRatio,
     videoFormat: targetFormat,
+    ...(clientInstanceId ? { clientInstanceId } : {}),
     timeoutMs: Math.max(1, Math.min(turnRemaining, 600_000)),
     signal,
   });

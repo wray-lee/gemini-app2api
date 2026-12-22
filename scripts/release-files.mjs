@@ -22,6 +22,7 @@ export const releaseWalkDirs = [
 const fixed = [
   "package.json",
   "package-lock.json",
+  "magpie-plugin.json",
   "README.md",
   "README.zh.md",
   "README.zh-CN.md",

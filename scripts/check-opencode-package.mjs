@@ -10,8 +10,9 @@ import {
   OPENCODE_BUILD_MARKER,
   OPENCODE_DOC_FILES,
 } from './build-opencode-package.mjs';
+import { root as defaultRepoRoot } from './release-files.mjs';
 
-export async function verifyOpenCodePackageStaging({ baseRoot } = {}) {
+export async function verifyOpenCodePackageStaging({ baseRoot = defaultRepoRoot } = {}) {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-gemini-app-check-'));
   try {
     const outDir = path.join(tempRoot, 'package');
@@ -25,15 +26,40 @@ export async function verifyOpenCodePackageStaging({ baseRoot } = {}) {
     execFileSync('tar', ['-xzf', built.tarball, '-C', unpackDir], { stdio: 'ignore' });
     const pkgDir = path.join(unpackDir, 'package');
 
+    const sourceMeta = JSON.parse(fs.readFileSync(path.join(baseRoot, 'extensions', 'opencode', 'package.json'), 'utf8'));
+    assert.equal(sourceMeta.type, 'module');
+    assert.equal(sourceMeta.main, './index.js');
+    assert.deepEqual(sourceMeta.exports, {
+      '.': './index.js',
+      './server': './server.js',
+    });
+    const magpiePointer = JSON.parse(fs.readFileSync(path.join(baseRoot, 'magpie-plugin.json'), 'utf8'));
+    assert.deepEqual(magpiePointer, { path: 'extensions/opencode' });
+
     const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
     assert.equal(pkg.name, 'opencode-gemini-app');
+    assert.equal(pkg.version, sourceMeta.version);
     assert.equal(pkg.type, 'module');
     assert.deepEqual(pkg.dependencies, {});
     assert.equal(pkg.main, './extensions/opencode/index.js');
     assert.deepEqual(pkg.exports, {
       '.': './extensions/opencode/index.js',
-      './server': './extensions/opencode/v2.js',
+      './server': './extensions/opencode/server.js',
     });
+    assert.deepEqual(pkg.magpie, sourceMeta.magpie, 'unpacked magpie manifest must match extensions/opencode/package.json');
+    assert.deepEqual(pkg.keywords, sourceMeta.keywords, 'unpacked keywords must match extensions/opencode/package.json');
+    assert.deepEqual(pkg.repository, sourceMeta.repository, 'unpacked repository must match extensions/opencode/package.json');
+    assert.equal(typeof pkg.magpie?.name, 'string');
+    assert.ok(pkg.magpie.name.trim().length > 0 && Buffer.byteLength(pkg.magpie.name, 'utf8') <= 80);
+    assert.match(pkg.magpie?.icon || '', /^https:\/\//);
+    assert.equal(pkg.magpie?.maxConcurrency, 2);
+    assert.equal(typeof pkg.magpie?.summary?.en, 'string');
+    assert.ok(pkg.magpie.summary.en.trim().length > 0 && Buffer.byteLength(pkg.magpie.summary.en, 'utf8') <= 300);
+    assert.equal(typeof pkg.magpie?.summary?.zh, 'string');
+    assert.ok(pkg.magpie.summary.zh.trim().length > 0 && Buffer.byteLength(pkg.magpie.summary.zh, 'utf8') <= 300);
+    for (const kw of ['opencode', 'opencode-plugin', 'magpie', 'magpie-plugin', 'magpie-provider']) {
+      assert.ok(pkg.keywords.includes(kw), `unpacked keywords missing ${kw}`);
+    }
     assert.equal(fs.existsSync(path.join(pkgDir, OPENCODE_BUILD_MARKER)), false, 'build marker must not leak into tarball');
 
     const expectedRuntime = traceOpenCodeRuntimeClosure({ baseRoot });
@@ -76,6 +102,10 @@ export async function verifyOpenCodePackageStaging({ baseRoot } = {}) {
     const mod = resolvedMods.v1;
     assert.equal(typeof mod.default, 'function');
     assert.equal(mod.default, mod.GeminiAppOpenCodePlugin);
+    // Legacy loaders enumerate Object.values(mod): ensure public "." exports only one unique function (no factory leak).
+    const uniqueRootExports = [...new Set(Object.values(mod))];
+    assert.equal(uniqueRootExports.length, 1);
+    assert.equal(uniqueRootExports[0], mod.default);
 
     const hooks = await mod.default({});
     assert.equal(typeof hooks.config, 'function');
@@ -116,11 +146,20 @@ export async function verifyOpenCodePackageStaging({ baseRoot } = {}) {
     assert.equal(loaderRes.baseURL, 'https://gemini-app.local/v1');
     assert.equal(typeof loaderRes.fetch, 'function');
 
-    // Verify OpenCode V2 server entrypoint via package exports "./server" ("opencode-gemini-app/server").
+    // Verify dual-compatible "./server" entrypoint ("opencode-gemini-app/server") across all 3 host contracts:
+    // 1. OpenCode 1.x (v1.19.6+ readV1Plugin): resolves exports["./server"], requires default object with id + server() and no tui().
+    // 2. Magpie host.js: resolves exports["./server"] first, picks default.server() without fallback.
+    // 3. OpenCode V2: resolves exports["./server"], uses default.id + default.setup(ctx).
     const v2Mod = resolvedMods.v2;
     assert.equal(typeof v2Mod.default, 'object');
     assert.equal(v2Mod.default.id, 'opencode-gemini-app');
+    assert.equal(typeof v2Mod.default.server, 'function');
+    assert.equal(v2Mod.default.server, mod.default);
+    assert.equal(v2Mod.default.tui, undefined);
     assert.equal(typeof v2Mod.default.setup, 'function');
+    const serverV1Hooks = await v2Mod.default.server({});
+    assert.equal(serverV1Hooks.auth?.provider, 'gemini-app');
+    assert.equal(serverV1Hooks.provider?.id, 'gemini-app');
 
     const v2Providers = [];
     const v2Methods = [];

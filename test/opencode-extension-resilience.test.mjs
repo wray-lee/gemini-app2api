@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { varintField as v } from '../native-wire/protobuf.mjs';
-import { createGeminiAppOpenCodePlugin } from '../extensions/opencode/index.js';
+import { lengthDelimited as m, varintField as v } from '../native-wire/protobuf.mjs';
+import { createGeminiAppOpenCodePlugin } from '../extensions/opencode/plugin.js';
 import {
   DEFAULT_OPENCODE_TIMEOUT_MS,
   MAX_OPENCODE_TIMEOUT_MS,
@@ -95,6 +95,52 @@ test('OpenCode fetch surfaces History-ON guidance on MODEL_DOWNGRADE_REJECTED', 
   assert.equal(body?.error?.code, 'MODEL_DOWNGRADE_REJECTED');
   assert.match(body?.error?.message || '', /myactivity\.google\.com\/product\/gemini/);
   assert.match(body?.error?.message || '', /gemini-app\/gemini-auto/);
+});
+
+test('OpenCode fetch marks UNSUPPORTED_NATIVE_TOOL_REPORT and UNSUPPORTED_NATIVE_TOOL_EVENT non-retryable (422 + x-should-retry: false) with actionable guidance (#62)', async () => {
+  const reportFrame = m(1003, m(1, Buffer.concat([
+    m(1, m(2, m(1, Buffer.from('Drawing...')))),
+    m(8, m(2, Buffer.concat([m(1, Buffer.from('image_generation')), v(3, 4)]))),
+    v(41, 3),
+    v(42, 2),
+    v(9, 1),
+    m(14, Buffer.from('Used 4 Neon High model')),
+  ])));
+  const eventFrame = m(1003, m(1, Buffer.concat([
+    m(1, m(2, m(1, Buffer.from('Tool op')))),
+    m(7, Buffer.alloc(0)),
+    v(41, 3),
+    v(42, 2),
+    v(9, 1),
+    m(14, Buffer.from('Used 4 Neon High model')),
+  ])));
+
+  for (const [label, frameBytes, expectedCode] of [
+    ['report', reportFrame, 'UNSUPPORTED_NATIVE_TOOL_REPORT'],
+    ['event', eventFrame, 'UNSUPPORTED_NATIVE_TOOL_EVENT'],
+  ]) {
+    for (const stream of [false, true]) {
+      let openCalls = 0;
+      const ocFetch = createOpenCodeFetch({
+        resolveAccessToken: async () => 'tok-tool',
+        openTurn: () => {
+          openCalls++;
+          return makeTurnFromFrames([{ type: 'frame', bytes: frameBytes }]);
+        },
+      });
+      const res = await postChat(ocFetch, {
+        model: 'gemini-neon',
+        stream,
+        messages: [{ role: 'user', content: 'Draw an apple' }],
+      });
+      assert.equal(res.status, 422, `${label} stream=${stream} should return 422`);
+      assert.equal(res.headers.get('x-should-retry'), 'false', `${label} stream=${stream} must set x-should-retry: false`);
+      assert.equal(openCalls, 1, `${label} stream=${stream} must not retry internally`);
+      const body = await res.json();
+      assert.equal(body?.error?.code, expectedCode);
+      assert.match(body?.error?.message || '', /built-in native tool/i);
+    }
+  }
 });
 
 test('OpenCode REQUEST_DEADLINE: reports 504 phase diagnostic before output, during auth resolution, and on slow JSON turns', async () => {

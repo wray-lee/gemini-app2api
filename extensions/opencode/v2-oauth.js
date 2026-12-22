@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { refreshNativeCredential as defaultRefreshNativeCredential } from '../../native-wire/oauth-loopback.mjs';
 import { acceptGoogleMainTerms as defaultAcceptGoogleMainTerms } from '../../src/gateway/terms.mjs';
 import { fetchGoogleSubscription as defaultFetchGoogleSubscription } from '../../src/gateway/subscription-transport.mjs';
@@ -75,6 +76,7 @@ export function createOpenCodeV2CredentialManager({
   let activeTier = 'unknown';
   let appliedModelTier = 'unknown';
   let accountEpoch = 0;
+  let clientInstanceId = crypto.randomUUID();
   let switchGeneration = 0;
   let currentConnKey = null;
   let currentIdentity = null;
@@ -90,6 +92,7 @@ export function createOpenCodeV2CredentialManager({
   const bumpAccountEpoch = () => {
     const prev = accountEpoch;
     accountEpoch++;
+    clientInstanceId = crypto.randomUUID();
     continuationCache?.evictByOwner(`oc:${prev}`);
   };
 
@@ -464,6 +467,7 @@ export function createOpenCodeV2CredentialManager({
   return {
     getActiveTier: () => activeTier,
     getAccountEpoch: () => accountEpoch,
+    getClientInstanceId: () => clientInstanceId,
     bumpSwitchGeneration: () => {
       switchGeneration++;
     },

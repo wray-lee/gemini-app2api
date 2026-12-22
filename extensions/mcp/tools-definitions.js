@@ -248,6 +248,9 @@ export function formatFriendlyMcpError(err, loginCommand = 'npx mcp-gemini-app l
   if (code === 'MODEL_DOWNGRADE_REJECTED') {
     return `Google downgraded the requested model to Auto (${code}). Ensure Gemini History is enabled at https://myactivity.google.com/product/gemini (Google forces Auto when History is off), check account plan eligibility, or use \`gemini-auto\`.`;
   }
+  if (code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' || code === 'UNSUPPORTED_NATIVE_TOOL_EVENT') {
+    return `Gemini tried to invoke a built-in native tool (such as image, music, or video generation) that is not available in ordinary text chat turns (${code}). Rephrase as a text request, or call the dedicated media generation tool.`;
+  }
   const upstreamMessage = extractSafeUpstreamMessage(err, { singleLine: true });
   if (code === 'NATIVE_PRECONDITION_REQUIRED') {
     const detail = upstreamMessage ? ` (upstream: ${upstreamMessage})` : '';

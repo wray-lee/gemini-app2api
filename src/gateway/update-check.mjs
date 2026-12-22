@@ -11,7 +11,7 @@ const day = 86400000;
 
 export function installedVersion(product) {
   if (!Object.hasOwn(packages, product)) return null;
-  for (const path of ['../../package.json', `../../extensions/${product}/package-meta.json`]) {
+  for (const path of ['../../package.json', `../../extensions/${product}/package.json`, `../../extensions/${product}/package-meta.json`]) {
     try {
       const meta = JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
       if (meta.name === packages[product] && typeof meta.version === 'string' && stable.test(meta.version)) return meta.version;

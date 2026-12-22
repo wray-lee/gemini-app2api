@@ -184,6 +184,7 @@ export function createChatToolHandlers({
           ...(deleteConversation ? { deleteConversation } : {}),
           nativeToolRunner: runNativeToolTurn,
           blobCache: imageBlobCache,
+          ...(typeof authManager.getClientInstanceId === 'function' ? { clientInstanceId: authManager.getClientInstanceId() } : {}),
           modelAlias: effectiveModel,
           allowAutoModel: effectiveModel === 'gemini-auto',
           timeoutMs: attemptTimeout,

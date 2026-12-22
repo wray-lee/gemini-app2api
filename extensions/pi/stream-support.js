@@ -51,6 +51,9 @@ export function formatFriendlyError(error, isAborted, modelId) {
       : '';
     return `Requested model (${modelId || 'selected model'}) was downgraded or is unavailable for this account [MODEL_DOWNGRADE_REJECTED]. Ensure Gemini History is enabled at https://myactivity.google.com/product/gemini (Google forces Auto when History is off), ${alt}switch to gemini-auto (works with History off and on Free accounts).`;
   }
+  if (code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' || code === 'UNSUPPORTED_NATIVE_TOOL_EVENT') {
+    return `Gemini tried to invoke a built-in native tool (such as image, music, or video generation) that is not available in ordinary text chat turns [${code}]. Rephrase as a text request, or use a dedicated media generation tool.`;
+  }
   const param = typeof error?.param === 'string' && error.param.length > 0 ? ` (param: ${error.param})` : '';
   const message = typeof error?.message === 'string' && error.message.length > 0 ? error.message : '';
   if (code && (!message || GENERIC_PROTOCOL_MESSAGES.has(message))) {

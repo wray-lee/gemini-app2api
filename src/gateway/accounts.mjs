@@ -35,6 +35,7 @@ export class Accounts {
   #subscriptionEntries = new Map();
   #historyChecks = new WeakMap();
   #memoryChecks = new WeakMap();
+  #clientInstanceIds = new Map();
   constructor(
     store,
     {
@@ -701,6 +702,15 @@ export class Accounts {
     if (input.label !== undefined) a.label = input.label.trim();
     this.store.save();
   }
+  getClientInstanceId(id) {
+    if (typeof id !== "string" || !id) return null;
+    let instanceId = this.#clientInstanceIds.get(id);
+    if (!instanceId) {
+      instanceId = crypto.randomUUID();
+      this.#clientInstanceIds.set(id, instanceId);
+    }
+    return instanceId;
+  }
   remove(id) {
     this.record(id);
     for (const [flowId, flow] of this.flows) if (flow.status === "pending" && flow.accountId === id) this.cancelFlow(flowId);
@@ -712,6 +722,7 @@ export class Accounts {
       (a) => a.id !== id,
     );
     this.access.delete(id);
+    this.#clientInstanceIds.delete(id);
     this.store.save();
   }
   async refreshQuota(id, { signal } = {}) {

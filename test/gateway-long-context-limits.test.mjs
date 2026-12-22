@@ -7,7 +7,7 @@ import { protocolError } from '../src/tool-protocol.mjs';
 import { frameGrpcMessage } from '../native-wire/robin-current.mjs';
 import { lengthDelimited as m, varintField as v } from '../native-wire/protobuf.mjs';
 import { createGeminiStreamHandler } from '../extensions/pi/stream.js';
-import { createGeminiAppOpenCodePlugin } from '../extensions/opencode/index.js';
+import { createGeminiAppOpenCodePlugin } from '../extensions/opencode/plugin.js';
 import { VIRTUAL_BASE_URL } from '../extensions/opencode/models.js';
 
 const PI_SHAPED_TOOLS = [

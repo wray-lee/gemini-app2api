@@ -52,6 +52,8 @@ export function createOpenCodeFetch({
   resolveAccessToken,
   getSubscriptionTier = () => 'unknown',
   getAccountEpoch = null,
+  getActiveRuntime = null,
+  getClientInstanceId = null,
   openTurn = defaultOpenDirectTurn,
   uploadImages,
   automaticRecoveryKind = defaultAutomaticRecoveryKind,
@@ -63,6 +65,7 @@ export function createOpenCodeFetch({
   streamThoughts = false,
   prefixCache = true,
   continuationCache: providedContinuationCache = null,
+  blobCache: providedBlobCache = null,
   autoDeleteConversations = undefined,
   deleteConversation = undefined,
   autoCleanup: providedAutoCleanup = null,
@@ -71,7 +74,7 @@ export function createOpenCodeFetch({
   if (typeof resolveAccessToken !== 'function') {
     throw new TypeError('resolveAccessToken is required');
   }
-  const blobCache = createImageBlobCache();
+  const blobCache = providedBlobCache || createImageBlobCache();
   const prefixCacheEnabled = Boolean(prefixCache);
   let continuationCache = providedContinuationCache;
   const managedCleanup = providedAutoCleanup
@@ -92,23 +95,33 @@ export function createOpenCodeFetch({
 
   const makeSweepTokenGetter = (credSnap) => (targetAccountId) => {
     if (!credSnap || targetAccountId !== credSnap.owner) return null;
+    if (credSnap.runtime && !credSnap.runtime.isActive()) return null;
     if (typeof credSnap.isCurrent === 'function' && !credSnap.isCurrent()) return null;
     return credSnap.token || null;
   };
 
   const reconcileObservedConversations = (observedConversations, credSnap) => {
     if (!credSnap) return;
+    const rt = credSnap.runtime || null;
+    if (rt && !rt.isActive()) return;
+    if (typeof credSnap.isCurrent === 'function' && !credSnap.isCurrent()) return;
+    const targetCache = rt ? rt.continuationCache : continuationCache;
+    const targetCleanup = rt ? rt.autoCleanup : autoCleanup;
     for (const convId of observedConversations) {
-      if (continuationCache?.hasActiveConversation(credSnap.owner, convId)) {
-        autoCleanup.remove(credSnap.owner, convId);
+      if (targetCache?.hasActiveConversation(credSnap.owner, convId)) {
+        targetCleanup.remove(credSnap.owner, convId);
       } else {
-        autoCleanup.enqueue(credSnap.owner, convId);
+        targetCleanup.enqueue(credSnap.owner, convId);
       }
     }
-    void autoCleanup.triggerSweep({ getAccessToken: makeSweepTokenGetter(credSnap) });
+    void targetCleanup.triggerSweep({ getAccessToken: makeSweepTokenGetter(credSnap) });
   };
 
   const clearPrefixCache = (accountId = null) => {
+    const dynamicRt = typeof getActiveRuntime === 'function' ? getActiveRuntime() : null;
+    if (dynamicRt) {
+      return dynamicRt.clearPrefixCache(accountId);
+    }
     if (managedCleanup) {
       return managedCleanup.clearPrefixCache(accountId);
     }
@@ -120,7 +133,10 @@ export function createOpenCodeFetch({
     return continuationCache?.clear() ?? 0;
   };
 
-  const resolveOpaqueOwner = (token, epoch) => {
+  const resolveOpaqueOwner = (token, epoch, runtime = null) => {
+    if (runtime?.id) {
+      return `oc:${runtime.id}:${epoch ?? 0}`;
+    }
     if (epoch !== undefined && epoch !== null) {
       const owner = `oc:${epoch}`;
       if (lastEpochOwner && lastEpochOwner !== owner) {
@@ -153,6 +169,7 @@ export function createOpenCodeFetch({
     let recoveryReason;
     let authRefreshed = false;
     let pinnedAccountEpoch;
+    let pinnedRuntime = null;
     let continuationTurn = null;
     let activeCanonical = null;
     let activeCanonicalModel = null;
@@ -172,6 +189,7 @@ export function createOpenCodeFetch({
       let currentToken;
       let currentTier;
       let currentEpoch;
+      let currentRuntime = null;
       try {
         const resolved = await resolveAccessToken({ signal, forceRefresh });
         if (typeof resolved === 'string') {
@@ -181,6 +199,7 @@ export function createOpenCodeFetch({
           currentToken = resolved?.accessToken;
           currentTier = resolved?.subscriptionTier ?? getSubscriptionTier();
           currentEpoch = resolved?.accountEpoch;
+          currentRuntime = resolved?.runtime ?? null;
         }
         if (typeof currentToken !== 'string' || !currentToken) {
           throw Object.assign(new Error('OAuth did not return a valid access token'), {
@@ -188,8 +207,22 @@ export function createOpenCodeFetch({
             status: 401,
           });
         }
-        // Pin retries and continuation fallbacks strictly to the original request's account epoch
-        // so switching accounts never replays Account A's prompt to Account B or reuses revoked credentials.
+        // Pin retries and continuation fallbacks strictly to the original request's account runtime & epoch
+        // so switching accounts or revoking a runtime never replays Account A's prompt to Account B.
+        if (currentRuntime && !currentRuntime.isActive()) {
+          throw Object.assign(new Error('Google Gemini account runtime was revoked; retry request.'), {
+            code: 'OAUTH_ACCOUNT_CHANGED',
+            status: 401,
+          });
+        }
+        if (pinnedRuntime === null) {
+          pinnedRuntime = currentRuntime;
+        } else if (currentRuntime !== pinnedRuntime || !pinnedRuntime.isActive()) {
+          throw Object.assign(new Error('Google Gemini account changed before retry; aborting to prevent cross-account replay.'), {
+            code: 'OAUTH_ACCOUNT_CHANGED',
+            status: 401,
+          });
+        }
         if (pinnedAccountEpoch === undefined) {
           pinnedAccountEpoch = currentEpoch;
         } else if (currentEpoch !== undefined && currentEpoch !== pinnedAccountEpoch) {
@@ -238,7 +271,7 @@ export function createOpenCodeFetch({
       // Free accounts may select only the free-tier models; anything else resolves to Auto.
       const effectiveModel = currentTier === 'free' ? freeTierEffectiveModel(requestedModel) : requestedModel;
       const isAuto = effectiveModel === 'gemini-auto';
-      return { currentToken, currentTier, currentEpoch, effectiveModel, isAuto };
+      return { currentToken, currentTier, currentEpoch, currentRuntime, effectiveModel, isAuto };
     };
 
     const recordTurnConversation = (turnObj) => {
@@ -252,7 +285,7 @@ export function createOpenCodeFetch({
 
     try {
       while (true) {
-        let { currentToken, currentEpoch, effectiveModel, isAuto } = await resolveVerifiedCredential({
+        let { currentToken, currentEpoch, currentRuntime, effectiveModel, isAuto } = await resolveVerifiedCredential({
           forceRefresh: authRefreshed,
         });
 
@@ -271,17 +304,30 @@ export function createOpenCodeFetch({
         }
         onModelResolved?.(effectiveModel);
 
-        const resolvedOwner = resolveOpaqueOwner(currentToken, currentEpoch);
+        const activeRt = currentRuntime || pinnedRuntime;
+        const activeCache = activeRt
+          ? (prefixCacheEnabled ? activeRt.ensureContinuationCache() : null)
+          : continuationCache;
+        const activeBlobCache = activeRt ? activeRt.blobCache : blobCache;
+        const activeCleanup = activeRt ? activeRt.autoCleanup : autoCleanup;
+
+        const resolvedOwner = resolveOpaqueOwner(currentToken, currentEpoch, activeRt);
         const isCredStillCurrent = () =>
-          typeof getAccountEpoch !== 'function' ||
-          pinnedAccountEpoch === undefined ||
-          getAccountEpoch() === pinnedAccountEpoch;
-        const credSnap = { token: currentToken, owner: resolvedOwner, isCurrent: isCredStillCurrent };
+          (!activeRt || activeRt.isActive()) &&
+          (typeof getAccountEpoch !== 'function' ||
+            pinnedAccountEpoch === undefined ||
+            getAccountEpoch() === pinnedAccountEpoch);
+        const credSnap = {
+          token: currentToken,
+          owner: resolvedOwner,
+          isCurrent: isCredStillCurrent,
+          runtime: activeRt,
+        };
         onResolvedCredential?.(credSnap);
-        void autoCleanup.triggerSweep({ getAccessToken: makeSweepTokenGetter(credSnap) });
+        void activeCleanup.triggerSweep({ getAccessToken: makeSweepTokenGetter(credSnap) });
 
         let owner = resolvedOwner;
-        if (continuationCache) {
+        if (activeCache) {
           if (
             !continuationTurn ||
             activeOwner !== owner ||
@@ -294,13 +340,9 @@ export function createOpenCodeFetch({
             activeCanonicalAuto = isAuto;
             activeOwner = owner;
             continuationTurn = createContinuationTurn({
-              cache: continuationCache,
+              cache: activeCache,
               enabled: true,
-              isEnabled: () =>
-                prefixCacheEnabled &&
-                (typeof getAccountEpoch !== 'function' ||
-                  pinnedAccountEpoch === undefined ||
-                  getAccountEpoch() === pinnedAccountEpoch),
+              isEnabled: () => prefixCacheEnabled && isCredStillCurrent(),
               canonical: activeCanonical,
               owner,
               partition: '',
@@ -316,12 +358,16 @@ export function createOpenCodeFetch({
           }
         }
 
+        const resolvedClientInstanceId =
+          activeRt?.clientInstanceId ??
+          (typeof getClientInstanceId === 'function' ? getClientInstanceId() : null);
         const provider = new NativeDirectProvider(
           { getValidAccessToken: async () => currentToken },
           {
             openTurn,
             ...(uploadImages ? { uploadImages } : {}),
-            blobCache,
+            blobCache: activeBlobCache,
+            ...(resolvedClientInstanceId ? { clientInstanceId: resolvedClientInstanceId } : {}),
             modelAlias: payload.model,
             allowAutoModel: isAuto,
             timeoutMs,
@@ -337,13 +383,14 @@ export function createOpenCodeFetch({
               recoveryReason,
               onFallback: async ({ accountId: prevOwner }) => {
                 // Re-resolve credentials before fallback replay so logout, account switches,
-                // or tier/model changes fail closed instead of replaying with a stale token.
+                // runtime revocation, or tier/model changes fail closed instead of replaying stale state.
                 const next = await resolveVerifiedCredential({ forceRefresh: false });
-                const nextOwner = resolveOpaqueOwner(next.currentToken, next.currentEpoch);
+                const nextOwner = resolveOpaqueOwner(next.currentToken, next.currentEpoch, next.currentRuntime || pinnedRuntime);
                 if (
                   nextOwner !== prevOwner ||
                   next.effectiveModel !== effectiveModel ||
-                  next.isAuto !== isAuto
+                  next.isAuto !== isAuto ||
+                  (pinnedRuntime && (!pinnedRuntime.isActive() || next.currentRuntime !== pinnedRuntime))
                 ) {
                   throw Object.assign(
                     new Error('Google Gemini account or model state changed before continuation fallback.'),
@@ -351,7 +398,12 @@ export function createOpenCodeFetch({
                   );
                 }
                 currentToken = next.currentToken;
-                onResolvedCredential?.({ token: currentToken, owner: nextOwner, isCurrent: isCredStillCurrent });
+                onResolvedCredential?.({
+                  token: currentToken,
+                  owner: nextOwner,
+                  isCurrent: isCredStillCurrent,
+                  runtime: next.currentRuntime || pinnedRuntime,
+                });
                 return { accountId: nextOwner, canSeed: true };
               },
               dispatch: async (wireOptions) => {
@@ -556,14 +608,17 @@ export function createOpenCodeFetch({
   };
 
   openCodeGeminiFetch.clearPrefixCache = clearPrefixCache;
-  openCodeGeminiFetch.getAutoCleanupSnapshot = () => autoCleanup.snapshot();
+  openCodeGeminiFetch.getAutoCleanupSnapshot = () => {
+    const dynamicRt = typeof getActiveRuntime === 'function' ? getActiveRuntime() : null;
+    return (dynamicRt ? dynamicRt.autoCleanup : autoCleanup).snapshot();
+  };
   openCodeGeminiFetch.clearAllConversations = (opts = {}) =>
     clearAllGeminiConversations({
       getAccessToken: async () => {
         const resolved = await resolveAccessToken({});
         return typeof resolved === 'string' ? resolved : resolved?.accessToken;
       },
-      continuationCache,
+      continuationCache: (typeof getActiveRuntime === 'function' ? getActiveRuntime()?.continuationCache : null) || continuationCache,
       clearPrefixCache,
       ...opts,
     });

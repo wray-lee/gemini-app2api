@@ -108,6 +108,7 @@ export async function runNativeVideoGeneration(
     downloadTimeoutMs = DEFAULT_GENERATED_VIDEO_DOWNLOAD_TIMEOUT_MS,
     thumbnailTimeoutMs = MAX_SUPPLEMENTAL_THUMBNAIL_TIMEOUT_MS,
     maxBytes,
+    clientInstanceId = null,
     refreshAccessToken,
     uploadImages = defaultUploadNativeImages,
     openTurn = defaultOpenDirectTurn,
@@ -123,6 +124,10 @@ export async function runNativeVideoGeneration(
   const targetFormat = normalizedRequest.format === 'gif' ? 'gif' : 'mp4';
   const effectiveDeadlineAt = Number.isFinite(deadlineAt) ? deadlineAt : now() + timeoutMs;
   const remainingMs = () => Math.floor(effectiveDeadlineAt - now());
+  const effectiveClientInstanceId =
+    typeof clientInstanceId === 'string' && clientInstanceId.trim()
+      ? clientInstanceId.trim()
+      : crypto.randomUUID();
   let activeToken = accessToken;
   let createdConversationId = null;
 
@@ -132,6 +137,7 @@ export async function runNativeVideoGeneration(
       signal,
       deadlineAt: effectiveDeadlineAt,
       timeoutMs,
+      clientInstanceId: effectiveClientInstanceId,
       uploadImages,
       openTurn,
       onGenerationCommitted,
@@ -197,7 +203,7 @@ export async function runNativeVideoGeneration(
           { generationCommitted: true },
         );
       }
-      const clientInstanceId = crypto.randomUUID();
+      const pollClientInstanceId = effectiveClientInstanceId;
       let consecutiveTransient = 0;
       let pollAttempts = 0;
       let quotaFailoverBlocked = Boolean(started.hadMalformedFrame || started.sawTerminalVideoEvidence);
@@ -238,7 +244,7 @@ export async function runNativeVideoGeneration(
               conversationId: started.conversationId,
               requestId: started.requestId,
               responseId: started.responseId,
-              clientInstanceId,
+              clientInstanceId: pollClientInstanceId,
             },
             {
               signal,

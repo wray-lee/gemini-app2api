@@ -527,10 +527,17 @@ test('Veo animated GIF generation core: wire codec, normalization, field-21/fiel
   let dlCalls = 0;
   let capturedVideoFormat = null;
   let capturedTempChat = null;
+  let capturedStartInstanceId = null;
+  let capturedPollInstanceId = null;
   const gifRun = await runNativeVideoGeneration('tok-1', normGif, {
     pollIntervalMs: 0,
-    openTurn: (_tok, opts) => { capturedVideoFormat = opts.videoFormat; capturedTempChat = opts.temporaryChat; return makeFakeTurn([makeVideoProcessQueryFrame({ mode: 'pending' })]); },
-    pollTurn: async () => decoded21,
+    openTurn: (_tok, opts) => {
+      capturedVideoFormat = opts.videoFormat;
+      capturedTempChat = opts.temporaryChat;
+      capturedStartInstanceId = opts.clientInstanceId;
+      return makeFakeTurn([makeVideoProcessQueryFrame({ mode: 'pending' })]);
+    },
+    pollTurn: async (_tok, params) => { capturedPollInstanceId = params.clientInstanceId; return decoded21; },
     refreshAccessToken: async () => 'tok-2',
     downloadThumbnail: async (_url, token) => {
       dlCalls++;
@@ -542,6 +549,8 @@ test('Veo animated GIF generation core: wire codec, normalization, field-21/fiel
   });
   assert.equal(capturedVideoFormat, 'gif');
   assert.equal(capturedTempChat, false);
+  assert.ok(typeof capturedStartInstanceId === 'string' && capturedStartInstanceId.length >= 16);
+  assert.equal(capturedPollInstanceId, capturedStartInstanceId, 'video start and poll must share one clientInstanceId');
   assert.equal(dlCalls, 2);
   assert.equal(gifRun.videos[0].format, 'gif');
   assert.equal(gifRun.videos[0].mimeType, 'image/gif');

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { lengthDelimited as m, varintField as v } from '../../native-wire/protobuf.mjs';
-import { createGeminiAppOpenCodePlugin } from '../../extensions/opencode/index.js';
+import { createGeminiAppOpenCodePlugin } from '../../extensions/opencode/plugin.js';
 import {
   createGeminiAppOpenCodeV2Plugin,
   OPENCODE_V2_OAUTH_METHOD_ID,

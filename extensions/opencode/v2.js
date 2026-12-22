@@ -109,6 +109,7 @@ export function createGeminiAppOpenCodeV2Plugin(deps = {}) {
         resolveAccessToken: credentialManager.resolveAccessToken,
         getSubscriptionTier: credentialManager.getActiveTier,
         getAccountEpoch: credentialManager.getAccountEpoch,
+        getClientInstanceId: credentialManager.getClientInstanceId,
         ...(openTurn ? { openTurn } : {}),
         ...(uploadImages ? { uploadImages } : {}),
         streamThoughts: Boolean(streamThoughts),

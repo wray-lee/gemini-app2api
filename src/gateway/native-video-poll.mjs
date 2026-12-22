@@ -11,6 +11,7 @@ import {
 } from '../../native-wire/robin-video.mjs';
 import { fault } from './oauth-client-defaults.mjs';
 import { connectHttp2, resolveOutboundUserAgent } from './outbound-proxy.mjs';
+import { normalizeClientInstanceId } from './native-transport.mjs';
 import { decodeGrpcMessage } from './native-evidence.mjs';
 import { classifyNativeTurnEnd } from './native-image-generation.mjs';
 import { MAX_VIDEO_POLL_RESPONSE_BYTES, reject } from './native-video-contract.mjs';
@@ -59,7 +60,7 @@ export async function pollNativeVideoTurn(
       languageCode: 'en',
       interfaceLanguageCode: 'en',
       clientVersion: NATIVE_VERSION,
-      clientInstanceId: clientInstanceId || crypto.randomUUID(),
+      clientInstanceId: normalizeClientInstanceId(clientInstanceId) ?? crypto.randomUUID(),
       triggerType: 1,
       uiSource: 1,
       videoGenerationCapabilities: true,

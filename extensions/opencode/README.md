@@ -6,13 +6,24 @@
 
 [![npm](https://img.shields.io/npm/v/opencode-gemini-app?logo=npm&label=opencode-gemini-app)](https://www.npmjs.com/package/opencode-gemini-app)
 
-Zero-dependency native Google Gemini HTTP/2 provider plugin for **OpenCode V2 and V1** (`opencode`). Connect your Google Gemini subscription (**AI Pro**, **AI Ultra**, or **Free**) directly via OAuth—no external gateway daemon, no Docker, and zero external npm dependencies.
+Zero-dependency native Google Gemini HTTP/2 provider plugin for **OpenCode V2/V1** (`opencode`) and **Magpie** (`usemagpie.ai`). Connect your Google Gemini subscription (**AI Pro**, **AI Ultra**, **AI Plus**, or **Free**) directly via OAuth—no external gateway daemon, no separate Admin Panel, no Docker, and zero external npm dependencies.
 
 ## Update notices
 
 With `GEMINI_APP_CHECK_UPDATES=1`, OpenCode V1 can show a toast if npm has a newer version. Checks run only on plugin initialization with a supported TUI, at most once per process per day. V2 does not assume a toast API. No package is installed or changed.
 
 ## Install
+
+### Magpie (`usemagpie.ai` — No separate Gateway or Admin Panel)
+
+Install directly inside Magpie so Magpie's native UI manages accounts, quotas, failover, and routing across Claude Code, Codex, and OpenCode:
+
+```sh
+magpie plugin add opencode-gemini-app
+magpie plugin login gemini-app
+```
+
+Or open the Magpie install preview link: <https://usemagpie.ai/p/opencode-gemini-app> and sign in via Magpie's built-in **Plugins** UI.
 
 ### OpenCode V2 (`>=2.0.0`, recommended)
 
@@ -42,10 +53,15 @@ Add `opencode-gemini-app` to `plugin` in your `opencode.json`:
 }
 ```
 
-The package automatically exposes OpenCode V2's server plugin on `./server` and OpenCode V1's plugin entrypoint on `.`, registering the `gemini-app` provider and its models (`gemini-neon`, `gemini-carbon`, `gemini-helium`, `gemini-auto`) with no manual provider block required.
+The package exposes a dual-compatible `./server` entrypoint (supporting OpenCode V2, OpenCode 1.x, and Magpie) alongside `.`, registering the `gemini-app` provider and its models (`gemini-neon`, `gemini-carbon`, `gemini-helium`, `gemini-auto`) with no manual provider block required.
 
 ## Sign In & Select a Model
 
+### Magpie
+1. Run `magpie plugin login gemini-app` in your terminal, or open Magpie's **Plugins → Gemini App (Direct HTTP/2)** panel and click **Sign in** (you can add multiple Google accounts directly inside Magpie; each account's model eligibility and quota card are isolated automatically).
+2. Select `gemini-neon`, `gemini-carbon`, `gemini-helium`, or `gemini-auto` from Magpie's model picker or routing rules.
+
+### OpenCode (V2 & V1)
 1. Open OpenCode and run:
    ```text
    /connect
@@ -73,13 +89,13 @@ The package automatically exposes OpenCode V2's server plugin on `./server` and 
 
 ## Features
 
-- **Dual OpenCode V2 + V1 & Magpie Host Support**: Ships native V2 (`./server` via `ctx.integration` / `ctx.provider` / `ctx.model` + authenticated in-process loopback bridge) and native V1 (`.` via `auth.loader` custom `fetch`) from one package, exposing `provider.api` / `baseURL`, reasoning effort `variants` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, honoring `x-magpie-effort` across V1 and V2), `auth.usage()` quota cards (`GetUsageInfo`), and an inlined provider icon.
+- **Dual OpenCode V2 + V1 & Magpie Host Support**: Ships native V2 (`./server` via `ctx.integration` / `ctx.provider` / `ctx.model` + authenticated in-process loopback bridge) and native V1 (`.` via `auth.loader` custom `fetch`) from one package, exposing `provider.api` / `baseURL`, reasoning effort `variants` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, honoring `x-magpie-effort` including `off` and `max` across V1 and V2), `auth.usage()` quota cards (`GetUsageInfo`), `magpie` package metadata (`maxConcurrency: 2`), and an inlined provider icon.
 - **Direct Native HTTP/2**: Speaks Google Gemini's native HTTP/2 protocol directly with full live SSE streaming (`15s` keepalives + upstream stall watchdogs). Request and V2 bridge timeout defaults to `300,000 ms` (5 min) and can be tuned within `10,000–600,000 ms` via `GEMINI_OPENCODE_TIMEOUT_MS` (V1 and V2), host V1 plugin options `{ timeoutMs }`, or `provider["gemini-app"].options.timeoutMs` (`provider.options` > plugin options > env; invalid or out-of-range values fall back to lower precedence / `300,000 ms`).
 - **Zero Runtime Dependencies**: Pure ESM compatible with both Bun (OpenCode runtime) and Node.js `>=22`.
 - **Full Tool Calling & Multimodal Attachments**: Up to 256 caller tools, strict schema validation, hallucinated tool-result suppression, and 5-modality user attachments—images (`image_url`), audio (`input_audio` with base64 data and format), short videos (`video_url`), and PDFs (`file.file_data`), plus inline `audio_url` and inline audio/video/PDF wrapped in `image_url` or `file.file_data`—with parallel HTTP/2 uploads and per-session in-memory Blob-ID caching. Estimated image tokens count images only.
 - **Built-in Proxy Support**: Honors standard `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, and `NO_PROXY` environment variables.
 - **Opt-in Thought Streaming (`reasoning_content`)**: Disabled by default so pre-output retries (`thoughts_only`, `tool_protocol`, transient drops) remain intact. Set `GEMINI_OPENCODE_STREAM_THOUGHTS=1` (V1, V2, and Magpie), host V1 plugin options `{ streamThoughts: true }`, or `provider["gemini-app"].options.streamThoughts: true` in `opencode.json(c)` (V1 / Magpie; `provider.options` overrides plugin options and env) to stream verified native field `12.1` thoughts as `delta.reasoning_content` (SSE) and `message.reasoning_content` (JSON). Once thoughts stream on a turn, HTTP `200` is committed and post-thought automatic retries are disabled.
-- **Prefix Caching (On by Default)**: Enabled by default; opt out via `GEMINI_OPENCODE_PREFIX_CACHE=0` (V1 and V2), host V1 plugin options `{ prefixCache: false }`, or `provider["gemini-app"].options.prefixCache: false` in `opencode.json(c)` (V1; `provider.options` overrides plugin options and env). Reuses in-memory Robin continuation handles for exact-matching multi-turn text and tool-loop prefixes so sessions send only the new delta and avoid creating a new Gemini history chat on every turn (prompt-payload savings only; no guaranteed proportional drop in weekly quota; the cache stores no retrievable responses, but explicit `gemini-neon`/`gemini-carbon`/`gemini-helium` turns are persisted in the Google account's Gemini history — `gemini-auto` requests use `temporaryChat: true` with `1014` continuation). Enabling it overrides `store: false` for continuation cursors only (`store: true` still returns HTTP 400). Cursors live only in RAM, are scoped to the active OAuth account within each plugin instance or loader, and stay reusable for up to 60 minutes idle or 3 hours total; no retrievable responses are stored. Turns whose new delta contains media (which still seed for follow-up text/tool deltas) and structured output bypass safely; stale handles fall back transparently to full replay before output; switching accounts or logging out evicts old handles immediately.
+- **Prefix Caching (On by Default)**: Enabled by default; opt out via `GEMINI_OPENCODE_PREFIX_CACHE=0` (V1 and V2), host V1 plugin options `{ prefixCache: false }`, or `provider["gemini-app"].options.prefixCache: false` in `opencode.json(c)` (V1; `provider.options` overrides plugin options and env). Reuses in-memory Robin continuation handles for exact-matching multi-turn text and tool-loop prefixes so sessions send only the new delta and avoid creating a new Gemini history chat on every turn (prompt-payload savings only; no guaranteed proportional drop in weekly quota; the cache stores no retrievable responses, but explicit `gemini-neon`/`gemini-carbon`/`gemini-helium` turns are persisted in the Google account's Gemini history — `gemini-auto` requests use `temporaryChat: true` with `1014` continuation). Enabling it overrides `store: false` for continuation cursors only (`store: true` still returns HTTP 400). Cursors live only in RAM, are scoped to the active OAuth account within each plugin instance or loader, and stay reusable for up to 60 minutes idle or 3 hours total; no retrievable responses are stored. Turns whose new delta contains media (which still seed for follow-up text/tool deltas) and structured output bypass safely; stale handles fall back transparently to full replay before output; observable account switches or logouts evict old handles immediately, and host-dropped loaders age out via bounded in-memory LRU/TTL limits.
 - **Automatic Conversation Cleanup (On by Default)**: Retired/evicted prefix-cache conversations and non-cached/failed/aborted turns are automatically deleted upstream in the background (enabled by default; set `GEMINI_AUTO_DELETE_CONVERSATIONS=0` to disable). No LLM-callable clear-all tool is ever exposed; to permanently delete all existing Gemini conversations on your signed-in account manually, run `npx -y gemini-app-cli conversations clear-all`.
 
 ## Troubleshooting & Terms of Service (`NATIVE_PRECONDITION_REQUIRED`)

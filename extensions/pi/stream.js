@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { openDirectTurn as defaultOpenDirectTurn } from '../../src/gateway/native-transport.mjs';
 import { createImageBlobCache } from '../../src/gateway/image-upload.mjs';
 import { NativeDirectProvider as DefaultNativeDirectProvider } from '../../src/native-provider.mjs';
@@ -110,6 +111,22 @@ export function createGeminiStreamHandler({
   let ownedContinuationCache = null;
   const tokenHmacSecret = createTokenHmacSecret();
   const seenAccountIds = new Set();
+  const clientInstanceIdsByAccount = new Map();
+  const getClientInstanceIdForAccount = (accountId) => {
+    const key = typeof accountId === 'string' && accountId ? accountId : 'pi-session';
+    let instanceId = clientInstanceIdsByAccount.get(key);
+    if (instanceId) {
+      clientInstanceIdsByAccount.delete(key);
+      clientInstanceIdsByAccount.set(key, instanceId);
+      return instanceId;
+    }
+    if (clientInstanceIdsByAccount.size >= 32) {
+      clientInstanceIdsByAccount.delete(clientInstanceIdsByAccount.keys().next().value);
+    }
+    instanceId = crypto.randomUUID();
+    clientInstanceIdsByAccount.set(key, instanceId);
+    return instanceId;
+  };
 
   const isAutoDeleteEnabled = () =>
     autoDeleteConversations !== undefined
@@ -438,6 +455,7 @@ export function createGeminiStreamHandler({
                           signal: options?.signal,
                           recoveryCode,
                           recoveryReason,
+                          clientInstanceId: getClientInstanceIdForAccount(snapshot.accountId),
                           getOutputCommitState,
                           ...(imageCache?.size ? { imageCache } : {}),
                           ...continuationProviderOptions(wireOptions),
@@ -473,6 +491,7 @@ export function createGeminiStreamHandler({
                   signal: options?.signal,
                   recoveryCode,
                   recoveryReason,
+                  clientInstanceId: getClientInstanceIdForAccount(snapshot.accountId || 'pi-session'),
                   getOutputCommitState,
                   ...(imageCache?.size ? { imageCache } : {}),
                 });

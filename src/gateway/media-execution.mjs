@@ -309,6 +309,7 @@ export function createMediaExecutor({
           timeoutMs: Math.max(1000, deadlineAt - Date.now()),
           accountId: acc,
           blobCache: provider.blobCache ?? null,
+          clientInstanceId: accounts.getClientInstanceId?.(acc) ?? null,
           refreshAccessToken: () =>
             awaitWithAbort(accounts.getValidAccessToken(acc, { forceRefresh: true }), signal),
           ...(uploadImages ? { uploadImages } : {}),
@@ -349,6 +350,7 @@ export function createMediaExecutor({
           deadlineAt,
           timeoutMs: Math.max(1000, deadlineAt - Date.now()),
           ...(maxBytes !== undefined ? { maxBytes } : {}),
+          clientInstanceId: accounts.getClientInstanceId?.(acc) ?? null,
           refreshAccessToken: () =>
             awaitWithAbort(accounts.getValidAccessToken(acc, { forceRefresh: true }), signal),
           openTurn,
@@ -395,6 +397,7 @@ export function createMediaExecutor({
           timeoutMs: Math.max(1000, deadlineAt - Date.now()),
           ...(videoPollIntervalMs !== undefined ? { pollIntervalMs: videoPollIntervalMs } : {}),
           ...(maxBytes !== undefined ? { maxBytes } : {}),
+          clientInstanceId: accounts.getClientInstanceId?.(acc) ?? null,
           refreshAccessToken: () =>
             awaitWithAbort(accounts.getValidAccessToken(acc, { forceRefresh: true }), signal),
           ...(uploadImages ? { uploadImages } : {}),
