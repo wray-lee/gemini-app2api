@@ -768,6 +768,47 @@ export function createMcpFeatureSettingsStore({
     );
   }
 
+  function mutate(transform, isChanged) {
+    if (!persist) {
+      const prev = readMemoryState();
+      const patch = transform(prev);
+      if (Object.hasOwn(patch, 'overrides')) memoryOverrides = patch.overrides;
+      if (Object.hasOwn(patch, 'defaultModel')) memoryDefaultModel = patch.defaultModel;
+      if (Object.hasOwn(patch, 'connectionMode')) memoryConnectionMode = patch.connectionMode;
+      if (Object.hasOwn(patch, 'gateway')) memoryGateway = patch.gateway;
+      const next = readMemoryState();
+      if (isChanged(prev, next)) onChange?.(next);
+      return next;
+    }
+    const { prevState, nextState } = withSettingsLock(filePath, () => {
+      const currentFile = readSettingsFileBounded(filePath);
+      const prev = deriveStateFromFileResult(currentFile, normalizedProfile, youtubeDefault);
+      assertWritableState(prev);
+      const patch = transform(prev);
+      const existingProfiles = currentFile.kind === 'ok' && isPlainObject(currentFile.data?.profiles)
+        ? { ...currentFile.data.profiles }
+        : {};
+      existingProfiles[normalizedProfile] = buildProfileRecord(
+        Object.hasOwn(patch, 'overrides') ? patch.overrides : prev.overrides,
+        Object.hasOwn(patch, 'defaultModel') ? patch.defaultModel : prev.defaultModel,
+        Object.hasOwn(patch, 'connectionMode') ? patch.connectionMode : prev.connectionMode,
+        Object.hasOwn(patch, 'gateway') ? patch.gateway : prev.gateway,
+      );
+      const payload = { version: 1, profiles: existingProfiles };
+      writeSettingsFileAtomic(filePath, payload);
+      const next = deriveStateFromFileResult(
+        { kind: 'ok', exists: true, data: payload, corrupt: false, rawText: null },
+        normalizedProfile,
+        youtubeDefault,
+      );
+      return { prevState: prev, nextState: next };
+    });
+    if (isChanged(prevState, nextState)) {
+      onChange?.(nextState);
+    }
+    return nextState;
+  }
+
   function setFeature(featureId, enabled) {
     if (typeof featureId !== 'string' || !Object.hasOwn(FEATURE_BY_ID, featureId)) {
       throw Object.assign(new Error(`Unknown feature: ${featureId}`), { code: 'INVALID_FEATURE' });
@@ -775,101 +816,28 @@ export function createMcpFeatureSettingsStore({
     if (typeof enabled !== 'boolean') {
       throw Object.assign(new Error('`enabled` must be a boolean.'), { code: 'INVALID_ARGUMENTS' });
     }
-    if (!persist) {
-      const prev = readMemoryState();
-      memoryOverrides = { ...memoryOverrides, [featureId]: enabled };
-      const next = readMemoryState();
-      if (!featuresEqual(prev.features, next.features)) onChange?.(next);
-      return next;
-    }
-    const { prevState, nextState } = withSettingsLock(filePath, () => {
-      const currentFile = readSettingsFileBounded(filePath);
-      const prev = deriveStateFromFileResult(currentFile, normalizedProfile, youtubeDefault);
-      assertWritableState(prev);
-      const existingProfiles = currentFile.kind === 'ok' && isPlainObject(currentFile.data?.profiles)
-        ? { ...currentFile.data.profiles }
-        : {};
-      // Persist only explicit overrides so transient CLI/env defaults (e.g. --enable-youtube)
-      // are never accidentally crystallized into settings.json when toggling another switch.
-      const nextOverrides = { ...prev.overrides, [featureId]: enabled };
-      existingProfiles[normalizedProfile] = buildProfileRecord(nextOverrides, prev.defaultModel, prev.connectionMode, prev.gateway);
-      const payload = { version: 1, profiles: existingProfiles };
-      writeSettingsFileAtomic(filePath, payload);
-      const next = deriveStateFromFileResult(
-        { kind: 'ok', exists: true, data: payload, corrupt: false, rawText: null },
-        normalizedProfile,
-        youtubeDefault,
-      );
-      return { prevState: prev, nextState: next };
-    });
-    if (!featuresEqual(prevState.features, nextState.features)) {
-      onChange?.(nextState);
-    }
-    return nextState;
+    // Persist only explicit overrides so transient CLI/env defaults (e.g. --enable-youtube)
+    // are never accidentally crystallized into settings.json when toggling another switch.
+    return mutate(
+      (prev) => ({ overrides: { ...prev.overrides, [featureId]: enabled } }),
+      (prev, next) => !featuresEqual(prev.features, next.features),
+    );
   }
 
   function setDefaultModel(modelId) {
     const normalizedModel = normalizeWorkerDefaultModel(modelId);
-    if (!persist) {
-      const prev = readMemoryState();
-      memoryDefaultModel = normalizedModel;
-      const next = readMemoryState();
-      if (prev.defaultModel !== next.defaultModel) onChange?.(next);
-      return next;
-    }
-    const { prevState, nextState } = withSettingsLock(filePath, () => {
-      const currentFile = readSettingsFileBounded(filePath);
-      const prev = deriveStateFromFileResult(currentFile, normalizedProfile, youtubeDefault);
-      assertWritableState(prev);
-      const existingProfiles = currentFile.kind === 'ok' && isPlainObject(currentFile.data?.profiles)
-        ? { ...currentFile.data.profiles }
-        : {};
-      existingProfiles[normalizedProfile] = buildProfileRecord(prev.overrides, normalizedModel, prev.connectionMode, prev.gateway);
-      const payload = { version: 1, profiles: existingProfiles };
-      writeSettingsFileAtomic(filePath, payload);
-      const next = deriveStateFromFileResult(
-        { kind: 'ok', exists: true, data: payload, corrupt: false, rawText: null },
-        normalizedProfile,
-        youtubeDefault,
-      );
-      return { prevState: prev, nextState: next };
-    });
-    if (prevState.defaultModel !== nextState.defaultModel) {
-      onChange?.(nextState);
-    }
-    return nextState;
+    return mutate(
+      () => ({ defaultModel: normalizedModel }),
+      (prev, next) => prev.defaultModel !== next.defaultModel,
+    );
   }
 
   function setConnectionMode(mode) {
     const normalizedMode = normalizeConnectionMode(mode);
-    if (!persist) {
-      const prev = readMemoryState();
-      memoryConnectionMode = normalizedMode;
-      const next = readMemoryState();
-      if (prev.connectionMode !== next.connectionMode) onChange?.(next);
-      return next;
-    }
-    const { prevState, nextState } = withSettingsLock(filePath, () => {
-      const currentFile = readSettingsFileBounded(filePath);
-      const prev = deriveStateFromFileResult(currentFile, normalizedProfile, youtubeDefault);
-      assertWritableState(prev);
-      const existingProfiles = currentFile.kind === 'ok' && isPlainObject(currentFile.data?.profiles)
-        ? { ...currentFile.data.profiles }
-        : {};
-      existingProfiles[normalizedProfile] = buildProfileRecord(prev.overrides, prev.defaultModel, normalizedMode, prev.gateway);
-      const payload = { version: 1, profiles: existingProfiles };
-      writeSettingsFileAtomic(filePath, payload);
-      const next = deriveStateFromFileResult(
-        { kind: 'ok', exists: true, data: payload, corrupt: false, rawText: null },
-        normalizedProfile,
-        youtubeDefault,
-      );
-      return { prevState: prev, nextState: next };
-    });
-    if (prevState.connectionMode !== nextState.connectionMode) {
-      onChange?.(nextState);
-    }
-    return nextState;
+    return mutate(
+      () => ({ connectionMode: normalizedMode }),
+      (prev, next) => prev.connectionMode !== next.connectionMode,
+    );
   }
 
   function setGatewayConfig({ url, apiKey, clearApiKey = false, mode } = {}) {
@@ -885,121 +853,42 @@ export function createMcpFeatureSettingsStore({
         ? normalizeGatewayApiKey(apiKey)
         : undefined;
     const normalizedMode = mode !== undefined ? normalizeConnectionMode(mode) : undefined;
-    if (!persist) {
-      const prev = readMemoryState();
-      const normalizedUrl = resolveTargetUrl(prev.gateway);
-      memoryGateway = deriveNextGatewayConfig(prev.gateway, { normalizedUrl, explicitApiKey });
-      if (normalizedMode !== undefined) memoryConnectionMode = normalizedMode;
-      const next = readMemoryState();
-      if (prev.connectionMode !== next.connectionMode || !gatewayEqual(prev.gateway, next.gateway)) {
-        onChange?.(next);
-      }
-      return next;
-    }
-    const { prevState, nextState } = withSettingsLock(filePath, () => {
-      const currentFile = readSettingsFileBounded(filePath);
-      const prev = deriveStateFromFileResult(currentFile, normalizedProfile, youtubeDefault);
-      assertWritableState(prev);
-      const existingProfiles = currentFile.kind === 'ok' && isPlainObject(currentFile.data?.profiles)
-        ? { ...currentFile.data.profiles }
-        : {};
-      const normalizedUrl = resolveTargetUrl(prev.gateway);
-      const nextGateway = deriveNextGatewayConfig(prev.gateway, { normalizedUrl, explicitApiKey });
-      const nextMode = normalizedMode !== undefined ? normalizedMode : prev.connectionMode;
-      existingProfiles[normalizedProfile] = buildProfileRecord(prev.overrides, prev.defaultModel, nextMode, nextGateway);
-      const payload = { version: 1, profiles: existingProfiles };
-      writeSettingsFileAtomic(filePath, payload);
-      const next = deriveStateFromFileResult(
-        { kind: 'ok', exists: true, data: payload, corrupt: false, rawText: null },
-        normalizedProfile,
-        youtubeDefault,
-      );
-      return { prevState: prev, nextState: next };
-    });
-    if (prevState.connectionMode !== nextState.connectionMode || !gatewayEqual(prevState.gateway, nextState.gateway)) {
-      onChange?.(nextState);
-    }
-    return nextState;
+    return mutate(
+      (prev) => {
+        const normalizedUrl = resolveTargetUrl(prev.gateway);
+        return {
+          gateway: deriveNextGatewayConfig(prev.gateway, { normalizedUrl, explicitApiKey }),
+          ...(normalizedMode !== undefined ? { connectionMode: normalizedMode } : {}),
+        };
+      },
+      (prev, next) => prev.connectionMode !== next.connectionMode || !gatewayEqual(prev.gateway, next.gateway),
+    );
   }
 
   function setGatewayDefaultModel(modelId) {
     const normalizedModel = normalizeGatewayDefaultModel(modelId);
-    if (!persist) {
-      const prev = readMemoryState();
-      if (!prev.gateway?.url) {
-        throw Object.assign(new Error('Configure a Gateway URL before setting a Gateway default model.'), {
-          code: 'GATEWAY_NOT_CONFIGURED',
-          fromGateway: true,
-        });
-      }
-      memoryGateway = { ...prev.gateway, defaultModel: normalizedModel };
-      const next = readMemoryState();
-      if (!gatewayEqual(prev.gateway, next.gateway)) onChange?.(next);
-      return next;
-    }
-    const { prevState, nextState } = withSettingsLock(filePath, () => {
-      const currentFile = readSettingsFileBounded(filePath);
-      const prev = deriveStateFromFileResult(currentFile, normalizedProfile, youtubeDefault);
-      assertWritableState(prev);
-      if (!prev.gateway?.url) {
-        throw Object.assign(new Error('Configure a Gateway URL before setting a Gateway default model.'), {
-          code: 'GATEWAY_NOT_CONFIGURED',
-          fromGateway: true,
-        });
-      }
-      const existingProfiles = currentFile.kind === 'ok' && isPlainObject(currentFile.data?.profiles)
-        ? { ...currentFile.data.profiles }
-        : {};
-      const nextGateway = { ...prev.gateway, defaultModel: normalizedModel };
-      existingProfiles[normalizedProfile] = buildProfileRecord(prev.overrides, prev.defaultModel, prev.connectionMode, nextGateway);
-      const payload = { version: 1, profiles: existingProfiles };
-      writeSettingsFileAtomic(filePath, payload);
-      const next = deriveStateFromFileResult(
-        { kind: 'ok', exists: true, data: payload, corrupt: false, rawText: null },
-        normalizedProfile,
-        youtubeDefault,
-      );
-      return { prevState: prev, nextState: next };
-    });
-    if (!gatewayEqual(prevState.gateway, nextState.gateway)) {
-      onChange?.(nextState);
-    }
-    return nextState;
+    return mutate(
+      (prev) => {
+        if (!prev.gateway?.url) {
+          throw Object.assign(new Error('Configure a Gateway URL before setting a Gateway default model.'), {
+            code: 'GATEWAY_NOT_CONFIGURED',
+            fromGateway: true,
+          });
+        }
+        return { gateway: { ...prev.gateway, defaultModel: normalizedModel } };
+      },
+      (prev, next) => !gatewayEqual(prev.gateway, next.gateway),
+    );
   }
 
   function clearGatewayConfig({ resetModeToDirect = false } = {}) {
-    if (!persist) {
-      const prev = readMemoryState();
-      memoryGateway = null;
-      if (resetModeToDirect) memoryConnectionMode = CONNECTION_MODE_DIRECT;
-      const next = readMemoryState();
-      if (prev.connectionMode !== next.connectionMode || !gatewayEqual(prev.gateway, next.gateway)) {
-        onChange?.(next);
-      }
-      return next;
-    }
-    const { prevState, nextState } = withSettingsLock(filePath, () => {
-      const currentFile = readSettingsFileBounded(filePath);
-      const prev = deriveStateFromFileResult(currentFile, normalizedProfile, youtubeDefault);
-      assertWritableState(prev);
-      const existingProfiles = currentFile.kind === 'ok' && isPlainObject(currentFile.data?.profiles)
-        ? { ...currentFile.data.profiles }
-        : {};
-      const nextMode = resetModeToDirect ? CONNECTION_MODE_DIRECT : prev.connectionMode;
-      existingProfiles[normalizedProfile] = buildProfileRecord(prev.overrides, prev.defaultModel, nextMode, null);
-      const payload = { version: 1, profiles: existingProfiles };
-      writeSettingsFileAtomic(filePath, payload);
-      const next = deriveStateFromFileResult(
-        { kind: 'ok', exists: true, data: payload, corrupt: false, rawText: null },
-        normalizedProfile,
-        youtubeDefault,
-      );
-      return { prevState: prev, nextState: next };
-    });
-    if (prevState.connectionMode !== nextState.connectionMode || !gatewayEqual(prevState.gateway, nextState.gateway)) {
-      onChange?.(nextState);
-    }
-    return nextState;
+    return mutate(
+      () => ({
+        gateway: null,
+        ...(resetModeToDirect ? { connectionMode: CONNECTION_MODE_DIRECT } : {}),
+      }),
+      (prev, next) => prev.connectionMode !== next.connectionMode || !gatewayEqual(prev.gateway, next.gateway),
+    );
   }
 
   function resetFeatures() {

@@ -18,6 +18,12 @@
 !src/gateway/**
 !src/admin-v2/
 !src/admin-v2/index.html
+!src/admin-v2/i18n.js
+!src/admin-v2/state.js
+!src/admin-v2/demo.js
+!src/admin-v2/account-privacy.js
+!src/admin-v2/accounts.js
+!src/admin-v2/views.js
 !src/admin-v2/app.js
 !src/admin-v2/styles.css
 !src/admin-v2/logo.png

@@ -9,6 +9,7 @@ import {
 import { runGeminiCli } from '../extensions/cli/cli.js';
 import { runMcpCli } from '../extensions/mcp/cli.js';
 import { createMcpToolHandlers } from '../extensions/mcp/tools.js';
+import { createMcpFeatureSettingsStore } from '../extensions/mcp/settings.js';
 import { createMcpDispatcher } from '../src/gateway/mcp-core.mjs';
 import { registerGeminiAppExtension } from '../extensions/pi/provider.js';
 import { createGeminiStreamHandler } from '../extensions/pi/stream.js';
@@ -199,6 +200,40 @@ test('Regression: clearAllNativeConversations shouldSkipId and Gateway/MCP busy 
   assert.equal(mcpClearCalls, 0);
   mcpReleaseTurn();
   await askPromise;
+
+  // MCP Clear ALL getAccessToken() must fail closed (return null) if route switches to Gateway while awaiting credentials.
+  const baseSettings = createMcpFeatureSettingsStore({ persist: false });
+  let mode = 'direct';
+  const switchSettings = {
+    ...baseSettings,
+    readState: () => ({ ...baseSettings.readState(), connectionMode: mode }),
+  };
+  let observedPostSwitchToken = 'unset';
+  let credCalls = 0;
+  const switchHandlers = createMcpToolHandlers({
+    authManager: {
+      ...createMcpAuthMock(),
+      getValidCredential: async () => {
+        credCalls += 1;
+        if (credCalls === 2) mode = 'gateway';
+        return { access: 'tok-switch', accountEpoch: 2 };
+      },
+    },
+    featureSettings: switchSettings,
+    clearAllConversations: async ({ getAccessToken }) => {
+      observedPostSwitchToken = await getAccessToken();
+      return { ok: false, discovered: 0, attempted: 0, deleted: 0, skippedActive: 0, failed: 0, remaining: 0, verified: false, truncated: false, code: 'ACCOUNT_CHANGED' };
+    },
+  });
+  t.after(() => switchHandlers.dispose());
+  const swPoll = await switchHandlers.callTool('gemini_account_ui_action', { action: 'poll' }, { clientSupportsMcpApps: true });
+  const swRes = await switchHandlers.callTool(
+    'gemini_account_ui_action',
+    { action: 'clear_all_conversations', confirmed: true, expected_account_epoch: 2, expected_server_instance_id: swPoll.structuredContent.serverInstanceId },
+    { clientSupportsMcpApps: true },
+  );
+  assert.equal(observedPostSwitchToken, null);
+  assert.equal(swRes.isError, true);
 });
 
 test('Regression P1-3: Clear ALL in flight blocks new non-temporary turns on Gateway account (ACCOUNT_CLEAR_IN_PROGRESS) and MCP Direct (CONVERSATIONS_BUSY)', async (t) => {

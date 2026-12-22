@@ -283,3 +283,103 @@ test('Admin Memory panel strongly recommends turning off Memory and supports one
     expect(updates).toEqual([['acc-0', false], ['acc-0', true]]);
   } finally { await f.close(); }
 });
+
+test('Subscription plan grouping, AND filtering, sorting, dynamic title, and zero overflow at 390px/1440px', async ({ page }) => {
+  const f = await fixture({
+    adminPassword: '',
+    accountCount: 4,
+    historyFetch: async () => true,
+    memoryFetch: async () => false,
+    subscriptionFetch: async () => ({ payload: snapshot(2) }),
+  });
+  const nowIso = new Date().toISOString();
+  const q = pct => ({ source: 'official', provider: 'google-robin', status: 'ok', updatedAt: nowIso, usageRows: [{ label: 'Current usage', providerPercent: pct, sourcePath: 'getUsageInfo.3[0].2[0]' }] });
+  const sub = (nativeTier, nativePromo = null) => ({ source: 'official', provider: 'google-robin', rpc: 'GetUserStatus', status: 'ok', nativeTier, nativePromo, updatedAt: nowIso });
+  f.store.data.accounts[0].label = 'Zulu Ultra';
+  f.store.data.accounts[0].subscription = sub(5);
+  f.store.data.accounts[0].quota = q(65);
+  f.store.data.accounts[1].label = 'Beta Pro';
+  f.store.data.accounts[1].subscription = sub(2, 2);
+  f.store.data.accounts[1].quota = q(20);
+  f.store.data.accounts[2].label = 'Alpha Free';
+  f.store.data.accounts[2].subscription = sub(1);
+  f.store.data.accounts[2].enabled = false;
+  f.store.data.accounts[2].quota = q(90);
+  f.store.data.accounts[3].label = 'Gamma Unknown';
+  f.store.data.accounts[3].quota = { source: 'unknown', usageRows: [] };
+  f.store.save();
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(f.base + '/admin/#accounts');
+    await expect(page).toHaveTitle('Accounts · Gemini App2API');
+    // Grouped by default in canonical order with no heading inside summary.
+    await expect(page.locator('details.plan-group')).toHaveCount(4);
+    expect(await page.locator('details.plan-group').evaluateAll(ns => ns.map(n => n.dataset.planGroup))).toEqual(['ultra', 'pro', 'free', 'unknown']);
+    expect(await page.locator('details.plan-group > summary h1, details.plan-group > summary h2, details.plan-group > summary h3').count()).toBe(0);
+    // Individual collapse + Expand/Collapse all state sync.
+    const toggleAll = page.locator('#account-groups-toggle-all');
+    await expect(toggleAll).toHaveAttribute('aria-expanded', 'true');
+    await page.locator('details[data-plan-group="pro"] > summary').click();
+    await expect(toggleAll).toHaveAttribute('aria-expanded', 'false');
+    await toggleAll.click();
+    await expect(toggleAll).toHaveAttribute('aria-expanded', 'true');
+    await toggleAll.click();
+    await expect(toggleAll).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('details.plan-group[open]')).toHaveCount(0);
+    await toggleAll.click();
+    // Plan pill AND composition with Ready quick filter + search.
+    await page.locator('#plan-filter-pro').click();
+    await expect(page.locator('[data-account-card]')).toHaveCount(1);
+    await expect(page.locator('[data-account-card="acc-1"]')).toBeVisible();
+    await page.locator('#quick-filter-ready').click();
+    await expect(page.locator('#plan-filter-pro')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-account-card="acc-1"]')).toBeVisible();
+    await page.locator('#plan-filter-free').click();
+    await expect(page.locator('[data-account-card]')).toHaveCount(0);
+    await page.locator('#quick-filter-all').click();
+    await expect(page.locator('[data-account-card="acc-2"]')).toBeVisible();
+    await page.locator('#plan-filter-all').click();
+    await page.locator('#account-search').fill('jio');
+    await expect(page.locator('[data-account-card]')).toHaveCount(1);
+    await expect(page.locator('[data-account-card="acc-1"]')).toBeVisible();
+    await page.locator('#account-search').fill('');
+    // Flat list + sorting (usage_asc puts unknowns last, name sorts alphabetically).
+    await page.locator('#account-group-toggle').click();
+    await expect(page.locator('details.plan-group')).toHaveCount(0);
+    await page.locator('#account-sort').selectOption('usage_asc');
+    expect(await page.locator('[data-account-card]').evaluateAll(ns => ns.map(n => n.dataset.accountCard))).toEqual(['acc-1', 'acc-0', 'acc-2', 'acc-3']);
+    await page.locator('#account-sort').selectOption('name');
+    expect(await page.locator('[data-account-card]').evaluateAll(ns => ns.map(n => n.dataset.accountCard))).toEqual(['acc-2', 'acc-1', 'acc-3', 'acc-0']);
+    // Overflow & title checks at 1440px and 390px, plus route/lang title update.
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+    await page.locator('#account-group-toggle').click();
+    await expect(page.locator('details.plan-group')).toHaveCount(4);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // Deep link to an account inside a collapsed group expands the group and restores focus cleanly on Escape.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('#plan-group-summary-pro').click();
+    await expect(page.locator('details[data-plan-group="pro"]')).not.toHaveAttribute('open', '');
+    await page.goto(f.base + '/admin/#accounts?account=acc-1');
+    await expect(page.locator('#account-drawer')).toBeVisible();
+    await expect(page.locator('details[data-plan-group="pro"]')).toHaveAttribute('open', '');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#account-drawer')).toBeHidden();
+    expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
+    // P1 regression: subscription change during status scan immediately reconciles active plan filter & grouping.
+    await page.locator('#plan-filter-unknown').click();
+    await expect(page.locator('[data-account-card="acc-3"]')).toBeVisible();
+    await page.locator('#refresh-all').click();
+    await expect(page.locator('#plan-filter-pro')).toContainText('(3)');
+    await expect(page.locator('[data-account-card]')).toHaveCount(0);
+    await page.locator('#plan-filter-all').click();
+    await expect(page.locator('details[data-plan-group="pro"] [data-account-card="acc-3"]')).toBeVisible();
+    // Route/lang title update.
+    await page.locator('[data-route="keys"]').click();
+    await expect(page).toHaveTitle('API keys · Gemini App2API');
+    await page.locator('#lang-zh-HK').click();
+    await expect(page).toHaveTitle('API 金鑰 · Gemini App2API');
+  } finally { await f.close(); }
+});

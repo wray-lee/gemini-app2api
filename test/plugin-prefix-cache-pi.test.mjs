@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ContinuationCache } from '../src/gateway/continuation-cache.mjs';
+import { NativeDirectProvider } from '../src/native-provider.mjs';
 import { createGeminiStreamHandler } from '../extensions/pi/stream.js';
 import { registerGeminiAppExtension } from '../extensions/pi/provider.js';
 import {
@@ -300,4 +301,118 @@ test('P2-4 regression (Pi): local onProviderStreamEvent and onResponse callback 
   assert.equal(rB.stopReason, 'error');
   assert.equal(dispatches - beforeB, 1, 'onResponse failure on first thinking block must NOT trigger continuation fallback replay');
   assert.equal(cache.snapshot({ enabled: true }).leased, 0);
+});
+
+test('Pi: inline screenshot delta hits continuation (image-1.png), stale handle replays full history + images, and gRPC 9 preserves 412 no-retry', async () => {
+  const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const imgBlock = { type: 'image', data: PNG_B64, mimeType: 'image/png' };
+  const calls = [];
+  let staleMode = null;
+  let lastConvId = null;
+  let uploads = 0;
+
+  const handler = createGeminiStreamHandler({
+    prefixCache: true,
+    continuationCache: new ContinuationCache(),
+    NativeDirectProvider: class extends NativeDirectProvider {
+      constructor(auth, opts) {
+        super(auth, {
+          ...opts,
+          uploadImages: async (_tok, imgs) => {
+            uploads++;
+            return imgs.map((img, i) => ({ mimeType: img.mimeType, blobId: `pi_blob_${uploads}_${i}` }));
+          },
+        });
+      }
+    },
+    openTurn: (_tok, opts) => {
+      const isDelta = Buffer.isBuffer(opts.continuation);
+      calls.push({ isDelta, imageCount: opts.images?.length ?? 0, text: opts.messages?.[0]?.content ?? '' });
+      if (staleMode === 'grpc9' && isDelta) {
+        staleMode = null;
+        return makeTurn(async function* () {
+          yield { type: 'end', httpStatus: 200, grpcStatus: 9 };
+        });
+      }
+      if (staleMode === 'swap' && isDelta) {
+        staleMode = null;
+        return okTurn('Wrong conv', { convId: 'c_pi_swapped', token: 't_swapped' });
+      }
+      const cid = isDelta ? lastConvId : `c_pi_img_${calls.length}`;
+      if (!isDelta) lastConvId = cid;
+      return okTurn(`Img reply #${calls.length}`, { convId: cid, token: `t_${calls.length}` });
+    },
+  });
+
+  const t1 = await drainStream(handler.streamSimple(
+    PI_TEST_MODEL,
+    { messages: [{ role: 'user', content: [{ type: 'text', text: 'First screenshot' }, imgBlock] }] },
+    { apiKey: 'tok-pi-img', sessionId: 'sess-img' },
+  ));
+  assert.equal(t1.stopReason, 'stop');
+  assert.equal(calls[0].isDelta, false);
+  assert.equal(calls[0].imageCount, 1);
+
+  // Turn 2: inline screenshot delta hits continuation with only 1 image re-numbered as image-1.png.
+  const t2 = await drainStream(handler.streamSimple(
+    PI_TEST_MODEL,
+    {
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'First screenshot' }, imgBlock] },
+        { role: 'assistant', content: [{ type: 'text', text: 'Img reply #1' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Second screenshot' }, imgBlock] },
+      ],
+    },
+    { apiKey: 'tok-pi-img', sessionId: 'sess-img' },
+  ));
+  assert.equal(t2.stopReason, 'stop');
+  assert.equal(calls[1].isDelta, true);
+  assert.equal(calls[1].imageCount, 1);
+  assert.ok(calls[1].text.includes('[Attached user image 1: image-1.png]'));
+  assert.ok(!calls[1].text.includes('First screenshot'));
+
+  // Turn 3: stale handle (convId swap) falls back cleanly to Full Replay with all 3 historical + delta images.
+  staleMode = 'swap';
+  const beforeSwap = calls.length;
+  const t3 = await drainStream(handler.streamSimple(
+    PI_TEST_MODEL,
+    {
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'First screenshot' }, imgBlock] },
+        { role: 'assistant', content: [{ type: 'text', text: 'Img reply #1' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Second screenshot' }, imgBlock] },
+        { role: 'assistant', content: [{ type: 'text', text: 'Img reply #2' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Third screenshot' }, imgBlock] },
+      ],
+    },
+    { apiKey: 'tok-pi-img', sessionId: 'sess-img' },
+  ));
+  assert.equal(t3.stopReason, 'stop');
+  assert.equal(calls.length - beforeSwap, 2);
+  assert.equal(calls[beforeSwap].isDelta, true);
+  assert.equal(calls[beforeSwap].imageCount, 1);
+  assert.equal(calls[beforeSwap + 1].isDelta, false);
+  assert.equal(calls[beforeSwap + 1].imageCount, 3, 'stale fallback must replay all 3 images');
+  assert.ok(calls[beforeSwap + 1].text.includes('First screenshot'));
+
+  // Turn 4: gRPC 9 precondition error preserves Pi 412 no-retry contract (1 dispatch only).
+  staleMode = 'grpc9';
+  const beforeGrpc9 = calls.length;
+  const t4 = await drainStream(handler.streamSimple(
+    PI_TEST_MODEL,
+    {
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'First screenshot' }, imgBlock] },
+        { role: 'assistant', content: [{ type: 'text', text: 'Img reply #1' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Second screenshot' }, imgBlock] },
+        { role: 'assistant', content: [{ type: 'text', text: 'Img reply #2' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Third screenshot' }, imgBlock] },
+        { role: 'assistant', content: [{ type: 'text', text: 'Img reply #4' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Fourth screenshot' }, imgBlock] },
+      ],
+    },
+    { apiKey: 'tok-pi-img', sessionId: 'sess-img' },
+  ));
+  assert.equal(t4.stopReason, 'error');
+  assert.equal(calls.length - beforeGrpc9, 1, 'Pi must not silently retry gRPC 9 / 412 precondition error');
 });

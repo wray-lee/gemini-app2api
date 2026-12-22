@@ -39,14 +39,20 @@ export function measurePromptImagePayload(body) {
   return { imageCount, imageUrlChars };
 }
 
-export function estimateUsage({ promptChars = 0, imageCount = 0, outputBytes = 0, cachedPromptChars = 0 } = {}) {
+export function estimateUsage({ promptChars = 0, imageCount = 0, outputBytes = 0, cachedPromptChars = 0, cachedImageCount = 0 } = {}) {
   const safePrompt = Number.isFinite(promptChars) && promptChars > 0 ? promptChars : 0;
   const safeImages = Number.isInteger(imageCount) && imageCount > 0 ? imageCount : 0;
   const safeOutput = Number.isFinite(outputBytes) && outputBytes > 0 ? outputBytes : 0;
   const safeCached = Number.isFinite(cachedPromptChars) && cachedPromptChars > 0 ? cachedPromptChars : 0;
+  const safeCachedImages = Number.isInteger(cachedImageCount) && cachedImageCount > 0
+    ? Math.min(safeImages, cachedImageCount)
+    : 0;
   const prompt = Math.ceil(safePrompt / CHARS_PER_TOKEN) + safeImages * TOKENS_PER_IMAGE;
   const completion = Math.ceil(safeOutput / CHARS_PER_TOKEN);
-  const cachedTokens = safeCached > 0 ? Math.min(prompt, Math.floor(safeCached / CHARS_PER_TOKEN)) : 0;
+  const rawCachedTokens =
+    (safeCached > 0 ? Math.floor(safeCached / CHARS_PER_TOKEN) : 0) +
+    safeCachedImages * TOKENS_PER_IMAGE;
+  const cachedTokens = rawCachedTokens > 0 ? Math.min(prompt, rawCachedTokens) : 0;
   return {
     prompt_tokens: prompt,
     completion_tokens: completion,

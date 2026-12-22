@@ -2,9 +2,32 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 const root = new URL('../../src/admin-v2/', import.meta.url);
-export const source = await readFile(new URL('app.js', root), 'utf8');
+const moduleFiles = [
+  'i18n.js',
+  'state.js',
+  'demo.js',
+  'account-privacy.js',
+  'accounts.js',
+  'views.js',
+  'app.js',
+];
+const moduleSources = await Promise.all(
+  moduleFiles.map(file => readFile(new URL(file, root), 'utf8')),
+);
+export const source = moduleSources.join('\n');
 export const html = await readFile(new URL('index.html', root), 'utf8');
 export const css = await readFile(new URL('styles.css', root), 'utf8');
+
+function stripModuleSyntax(code) {
+  return code
+    .replace(/^\s*import\s+(?:\{[^}]*\}|\*\s+as\s+\w+|\w+)\s+from\s+['"]\.\/[^'"]+['"];?\s*$/gm, '')
+    .replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, '')
+    .replace(/^\s*export\s+(?=(?:async\s+)?function\b|const\b|let\b|var\b|class\b)/gm, '');
+}
+const vmScript = moduleSources
+  .map(stripModuleSyntax)
+  .join('\n')
+  .replace(/\nboot\(\);\s*$/, '\n');
 
 export const plain = value => JSON.parse(JSON.stringify(value));
 
@@ -39,6 +62,6 @@ export function fixture(demo = false, fetchImpl = () => { throw Error('Unexpecte
     window: { addEventListener() {} }, localStorage: { getItem: () => null, setItem() {} }, fetch: fetchImpl,
   };
   const context = vm.createContext(sandbox);
-  vm.runInContext(source.replace(/\nboot\(\);\s*$/, '\n') + '\nglobalThis.subject = { api, versionTag, shouldShowStarPrompt, dismissStarPrompt, hasSignedInAccountOrActivity, GITHUB_REPO_URL, requestMetadata, isNormalRequest, presetSnippetText, snippet, sanitizeDiagnostics, safeError, makeDemo, demoApi, setDemoScenario, syncDemoState, formatBytes, overviewModelTelemetry, accountModelTelemetryView, planExcludedLabel, modelExcludedByPlan, accountModelChips, S, words, I18N, t, toZhCN, reasonLabel, modelStateLabel, accountCoolingDown, accountNeedsSignIn, accountRoutingEligible, accountRoutingLabel, accountAttentionReasons, accountHasAttention, poolCurrentWindowSummary, filteredAccounts, editableSettings, filteredRequests, addAccount, modelEvidence, localRoutingState, readableMilliseconds, quotaRowIdentity, orderedQuotaRows, applyRouteFromHash, openAccountDrawer, closeAccountDrawer, renderAccountDrawer, refresh, focusRouteTarget, copyApiKey, toggleRevealKey, revealedKeys, expireSession, upstreamErrorView, prefixCacheStatsText };', context, { timeout: 2000 });
-  return { ...sandbox.subject, nodesById, createdTexts, location: sandbox.location };
+  vm.runInContext(vmScript + '\nglobalThis.subject = { api, versionTag, shouldShowStarPrompt, dismissStarPrompt, hasSignedInAccountOrActivity, GITHUB_REPO_URL, requestMetadata, isNormalRequest, presetSnippetText, snippet, sanitizeDiagnostics, safeError, makeDemo, demoApi, setDemoScenario, syncDemoState, formatBytes, overviewModelTelemetry, accountModelTelemetryView, planExcludedLabel, modelExcludedByPlan, accountModelChips, S, words, I18N, t, toZhCN, reasonLabel, modelStateLabel, accountCoolingDown, accountNeedsSignIn, accountRoutingEligible, accountRoutingLabel, accountAttentionReasons, accountHasAttention, poolCurrentWindowSummary, accountCurrentUsagePct, SUBSCRIPTION_GROUP_ORDER, accountSubscriptionKey, subscriptionGroupLabel, sortAccounts, filteredAccounts, editableSettings, filteredRequests, addAccount, modelEvidence, localRoutingState, readableMilliseconds, quotaRowIdentity, orderedQuotaRows, applyRouteFromHash, applyPreferences, openAccountDrawer, closeAccountDrawer, renderAccountDrawer, refresh, focusRouteTarget, copyApiKey, toggleRevealKey, revealedKeys, expireSession, upstreamErrorView, prefixCacheStatsText };', context, { timeout: 2000 });
+  return { ...sandbox.subject, nodesById, createdTexts, location: sandbox.location, document: sandbox.document };
 }

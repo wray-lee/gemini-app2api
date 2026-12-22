@@ -41,6 +41,19 @@ export function resolveOptOutBoolean(explicitConfig, envValue) {
   return parseOptOutBooleanEnv(envValue);
 }
 
+/** Forward atomic continuation options to `NativeDirectProvider.runTurn()` with zero dispatcher drift. */
+export function continuationProviderOptions(wireOptions = {}) {
+  const opts = { captureContinuation: wireOptions.captureContinuation };
+  if (wireOptions.continuation) opts.continuation = wireOptions.continuation;
+  if (wireOptions.deltaWire) {
+    opts.deltaWire = wireOptions.deltaWire;
+    opts.wireMessages = wireOptions.deltaWire.messages;
+  } else if (wireOptions.wireMessages) {
+    opts.wireMessages = wireOptions.wireMessages;
+  }
+  return opts;
+}
+
 /**
  * Request-scoped coordinator around ContinuationCache shared by Gateway and
  * standalone plugins. Owns plan evaluation, lease acquisition/release,
@@ -74,6 +87,7 @@ export function createContinuationTurn({
   let winningSeedGuard = null;
   let winningAccountId = null;
   let cachedPromptChars = 0;
+  let cachedImageCount = 0;
   let lastCommitRejection = null;
   let commitSettled = false;
 
@@ -112,6 +126,9 @@ export function createContinuationTurn({
     },
     get cachedPromptChars() {
       return cachedPromptChars;
+    },
+    get cachedImageCount() {
+      return cachedImageCount;
     },
     get usedDelta() {
       return winningUsedDelta;
@@ -176,11 +193,18 @@ export function createContinuationTurn({
           0,
           Buffer.byteLength(fullWireStr, "utf8") - Buffer.byteLength(continuationPlan.deltaPrompt ?? "", "utf8"),
         );
+        const fullImages = Array.isArray(canonical[CANONICAL_BUILT]?.images) ? canonical[CANONICAL_BUILT].images.length : 0;
+        const deltaImages = Array.isArray(continuationPlan.deltaWire?.images)
+          ? continuationPlan.deltaWire.images.length
+          : (Array.isArray(continuationPlan.deltaImages) ? continuationPlan.deltaImages.length : 0);
+        const savedImages = Math.max(0, fullImages - deltaImages);
         cachedPromptChars = savedChars;
-        delivery?.setCachedPromptChars?.(savedChars);
+        cachedImageCount = savedImages;
+        delivery?.setCachedPromptChars?.(savedChars, savedImages);
 
         try {
           const deltaResult = await dispatch({
+            deltaWire: continuationPlan.deltaWire,
             wireMessages: continuationPlan.deltaMessages,
             continuation: { bytes: lease.contBytes, expectedConvId: lease.convId },
             captureContinuation: true,
@@ -212,7 +236,8 @@ export function createContinuationTurn({
           cache.recordFallback();
           status = "fallback";
           cachedPromptChars = 0;
-          delivery?.setCachedPromptChars?.(0);
+          cachedImageCount = 0;
+          delivery?.setCachedPromptChars?.(0, 0);
           delivery?.discard?.();
           delivery?.onStatusChange?.("fallback");
 
@@ -256,7 +281,8 @@ export function createContinuationTurn({
       winningSeedGuard = attemptSeedGuard;
       winningAccountId = accountId;
       cachedPromptChars = 0;
-      delivery?.setCachedPromptChars?.(0);
+      cachedImageCount = 0;
+      delivery?.setCachedPromptChars?.(0, 0);
 
       return await dispatch({
         captureContinuation: shouldCaptureSeed,

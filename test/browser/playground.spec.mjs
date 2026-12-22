@@ -32,8 +32,12 @@ for (const width of [390, 1440]) test(`advanced test request keeps confirmation 
   await expect(page.locator('#playground-result')).toContainText(/\d[\d,.]* ms/);
   expect(f.seen).toHaveLength(1); expect(f.seen[0].modeCategory).toBe(1);
   await page.locator('#test-response-details-toggle').click();
+  await expect(page.locator('#test-response-details')).toContainText('Requested thinking level2');
   await expect(page.locator('#test-response-details')).toContainText('Resolved thinking level2');
   await expect(page.locator('#test-response-details')).toContainText('Resolved native mode1');
+  await page.locator('#playground-model').selectOption('gemini-auto');
+  await expect(page.locator('#test-response-details')).toContainText('Requested thinking level2');
+  await page.locator('#playground-model').selectOption('gemini-helium');
   expect(JSON.stringify(await page.evaluate(() => ({ ...localStorage, ...sessionStorage })))).not.toContain('Synthetic test message');
   await page.screenshot({ path: info.outputPath(`test-request-${width}.png`), fullPage: true });
   await page.locator('#lang-zh-HK').click(); await expect(page.locator('#page-title')).toHaveText('測試請求');
@@ -70,6 +74,7 @@ test('test request failure is explicit and input survives navigation; missing he
   await expect(page.locator('#test-response-details')).toContainText('Resolved native modeNot supplied');
   await page.locator('#clear-test-result').click();
   await expect(page.locator('#playground-result')).toHaveCount(0); await expect(page.locator('#playground-output')).toHaveCount(0);
+  await expect(page.locator('#playground-prompt')).toBeFocused();
   await expect(page.locator('#playground-prompt')).toHaveValue('Synthetic retained input');
   expect(calls).toBe(2); expect(f.seen).toHaveLength(0);
 });

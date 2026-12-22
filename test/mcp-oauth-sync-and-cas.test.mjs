@@ -341,6 +341,40 @@ test('Review regressions: quota preservation, verified tier sync, logout/login C
   assert.equal(authA.getLoginFlow(flowA.flowId)?.errorCode, 'OAUTH_ACCOUNT_CHANGED');
   assert.equal(JSON.parse(fs.readFileSync(casAuthPath, 'utf8')).accountEmail, 'process.b@example.com');
 
+  // 4b. CLI login() also enforces cross-process CAS if another process updates auth.json mid-login.
+  const cliCasAuthPath = path.join(dir, 'cas-cli-auth.json');
+  let resolveCliLogin;
+  const cliAuth = createMcpAuthManager({
+    authPath: cliCasAuthPath,
+    env,
+    startLoopbackLogin: async () => ({
+      authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=cli-cas',
+      done: new Promise((resolve) => { resolveCliLogin = resolve; }),
+      close() {},
+    }),
+    refreshNativeCredential: async (_cfg, refresh) => ({
+      accessToken: `access-${refresh}`,
+      refreshToken: refresh,
+      expiresInSeconds: 3600,
+    }),
+    fetchGoogleSubscription: async () => ({ payload: Buffer.from('mock') }),
+    decodeSubscription: () => ({ tier: 'pro' }),
+  });
+  t.after(() => cliAuth.dispose());
+  const cliOut = { write() {} };
+  const cliLoginPromise = cliAuth.login({ acceptTerms: false, output: cliOut });
+  await new Promise((r) => setTimeout(r, 15));
+  writeStoredCredential(cliCasAuthPath, {
+    refresh: 'ref-cli-process-b',
+    access: 'tok-cli-process-b',
+    expires: Date.now() + 600_000,
+    accountEmail: 'cli.b@example.com',
+    loginId: 'cli-b-id',
+  });
+  resolveCliLogin({ refreshToken: 'ref-cli-process-a', expiresInSeconds: 3600 });
+  await assert.rejects(cliLoginPromise, (err) => err?.code === 'OAUTH_ACCOUNT_CHANGED');
+  assert.equal(JSON.parse(fs.readFileSync(cliCasAuthPath, 'utf8')).accountEmail, 'cli.b@example.com');
+
   // 5. External auth file verified subscription stays memory-only (never touches disk or creates .lock)
   const extPath = path.join(dir, 'external-pi-auth.json');
   const extInitial = JSON.stringify({

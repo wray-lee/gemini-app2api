@@ -576,3 +576,52 @@ test('OpenCode V1: host plugin options (2nd arg) enable/disable prefixCache whil
   await checkIgnored({ GEMINI_OPENCODE_PREFIX_CACHE: '0' }, [null, 'bad', { prefixCache: 'true' }, { prefixCache: 1 }], null, 'Bad host option');
   await checkIgnored({}, [null, 'bad', { prefixCache: 'false' }, { prefixCache: 0 }], 'seed', 'Preserve default ON');
 });
+
+test('OpenCode: inline image delta with cached blob + gRPC 9 returns 412 once (no inner blob retry) and invalidates blob cache', async () => {
+  const PNG_DATA = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  let uploads = 0;
+  let openCalls = 0;
+  const ocFetch = createOpenCodeFetch({
+    prefixCache: true,
+    resolveAccessToken: async () => ({ accessToken: 'tok-oc-blob', subscriptionTier: 'pro', accountEpoch: 0 }),
+    uploadImages: async (_tok, imgs) => {
+      uploads++;
+      return imgs.map((img, i) => ({ mimeType: img.mimeType, blobId: `oc_blob_${uploads}_${i}` }));
+    },
+    openTurn: (_tok, opts) => {
+      openCalls++;
+      if (Buffer.isBuffer(opts.continuation)) {
+        return makeTurn(async function* () {
+          yield { type: 'end', httpStatus: 200, grpcStatus: 9, grpcMessage: 'precondition required' };
+        });
+      }
+      return okTurn('Seed OK', { convId: `c_oc_blob_${openCalls}`, token: `tok_${openCalls}` });
+    },
+  });
+
+  // 1. Seed with inline image (caches blob_1_0).
+  const rSeed = await postOpenCodeChat(ocFetch, [
+    { role: 'user', content: [{ type: 'text', text: 'See img' }, { type: 'image_url', image_url: { url: PNG_DATA } }] },
+  ]);
+  assert.equal(rSeed.status, 200);
+  assert.equal(rSeed.headers.get('x-gemini-prefix-cache'), 'seed');
+  assert.equal(uploads, 1);
+
+  // 2. Delta with same cached image hits continuation, receives HTTP 200/gRPC 9 -> MUST return 412 with ZERO retry.
+  const r412 = await postOpenCodeChat(ocFetch, [
+    { role: 'user', content: [{ type: 'text', text: 'See img' }, { type: 'image_url', image_url: { url: PNG_DATA } }] },
+    { role: 'assistant', content: 'Seed OK' },
+    { role: 'user', content: [{ type: 'text', text: 'Again' }, { type: 'image_url', image_url: { url: PNG_DATA } }] },
+  ]);
+  assert.equal(r412.status, 412);
+  assert.equal(r412.headers.get('x-should-retry'), 'false');
+  assert.equal(openCalls, 2, 'must dispatch continuation delta once with zero inner blob retry');
+  assert.equal(uploads, 1, 'must reuse cached blob on delta and not re-upload on 412');
+
+  // 3. Subsequent fresh turn re-uploads because stale blob key was invalidated on 412.
+  const rFresh = await postOpenCodeChat(ocFetch, [
+    { role: 'user', content: [{ type: 'text', text: 'Fresh img' }, { type: 'image_url', image_url: { url: PNG_DATA } }] },
+  ]);
+  assert.equal(rFresh.status, 200);
+  assert.equal(uploads, 2, 'stale blob key must have been invalidated after continuation 412');
+});

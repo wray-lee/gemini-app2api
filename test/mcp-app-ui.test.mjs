@@ -516,3 +516,107 @@ test('MCP App UI hides warning cards in Gateway mode and auto-detects History/Me
   assert.equal(partialAttempt, 2);
   assert.equal(partialHarness.rootEl.querySelector('[data-role="privacy-incomplete-card"]'), null, 'successful Recheck must clear the incomplete-check card');
 });
+
+test('MCP App UI accessibility, landmarks, focus preservation, busyAction scoping, and auto-refresh guards', async (t) => {
+  const html = renderAccountAppHtml();
+  assert.match(html, /<meta name="color-scheme" content="light dark"/);
+  assert.match(html, /color-scheme:\s*light;/);
+  assert.match(html, /color-scheme:\s*dark;/);
+  assert.match(html, /--accent-fill:\s*#2563eb;/);
+  assert.match(html, /--accent-fg:\s*#ffffff;/);
+  assert.match(html, /@media \(pointer: coarse\)/);
+  assert.doesNotMatch(html, /localStorage/);
+  assert.doesNotMatch(html, /innerHTML/);
+
+  // 1. Semantic landmarks, heading hierarchy, zero headings inside <summary>, live-region roles, callback validation
+  const h = createAccountAppDomHarness(t, { initHostContext: { locale: 'en' } });
+  const pendingState = {
+    signedIn: false,
+    pendingLogin: { flowId: 'flow-a11y', state: 'pending', authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=t&state=1' },
+  };
+  h.sendNotification('ui/notifications/tool-result', { structuredContent: pendingState });
+  await h.flushMicrotasks();
+  const findByTag = (node, tag) => {
+    const out = [];
+    const want = tag.toUpperCase();
+    const walk = (n) => {
+      for (const c of n.children || []) {
+        if (c && c.tagName === want) out.push(c);
+        if (c && c.children) walk(c);
+      }
+    };
+    walk(node);
+    return out;
+  };
+  assert.equal(h.rootEl.querySelectorAll('header').length, 1);
+  assert.equal(h.rootEl.querySelectorAll('main').length, 1);
+  assert.equal(h.rootEl.querySelectorAll('footer').length, 1);
+  assert.equal(findByTag(h.rootEl, 'h1').length, 1);
+  for (const s of h.rootEl.querySelectorAll('summary')) {
+    assert.equal(findByTag(s, 'h1').length + findByTag(s, 'h2').length, 0, 'no headings inside <summary>');
+  }
+  const cbInput = h.rootEl.querySelector('[id="oauth-callback-input"]');
+  assert.ok(cbInput?.getAttribute('aria-label'), 'callback input must have explicit aria-label');
+  const submitBtn = h.rootEl.querySelectorAll('button').find((b) => b.textContent === 'Submit');
+  await submitBtn.trigger('click');
+  await h.flushMicrotasks();
+  const errBanner = h.rootEl.querySelector('[data-role="banner"]');
+  assert.equal(errBanner?.getAttribute('role'), 'alert');
+  assert.match(errBanner?.textContent || '', /localhost redirect URL/i);
+
+  // 2. Signed-in Direct mode: h2 headings, non-danger 1-click Memory off, Clear ALL count interpolation,
+  //    focus preservation across render, busyAction scoping, and auto-refresh pause during Clear ALL confirm.
+  const hClock = createAccountAppDomHarness(t, { useFakeClock: true, initHostContext: { locale: 'en' } });
+  let resolveNonQuota;
+  const nonQuotaCalls = [];
+  hClock.setToolHandler((params) => {
+    nonQuotaCalls.push(params.arguments?.action);
+    if (params.arguments?.action === 'set_feature') {
+      return new Promise((r) => { resolveNonQuota = () => r({ structuredContent: signedInState }); });
+    }
+    return { structuredContent: signedInState };
+  });
+  const signedInState = {
+    connectionMode: 'direct',
+    signedIn: true,
+    serverInstanceId: 'srv-a11y',
+    accountEpoch: 9,
+    accountEmail: 'long.account.name@example.com',
+    termsAccepted: true,
+    tierConfirmed: true,
+    tierLabel: 'Google AI Pro',
+    subscriptionTier: 'pro',
+    eligibleModels: ['gemini-neon'],
+    history: { checked: true, enabled: true, checkedAt: '2026-12-20T00:00:00Z' },
+    memory: { checked: true, enabled: true, checkedAt: '2026-12-20T00:00:00Z' },
+    conversations: { checked: true, count: 42, truncated: false, checkedAt: '2026-12-20T00:00:00Z', lastClear: null },
+    features: { profile: 'antigravity', corrupt: false, defaultModel: 'auto', items: [{ id: 'image', enabled: true }, { id: 'worker', enabled: true }] },
+  };
+  hClock.sendNotification('ui/notifications/tool-result', { structuredContent: signedInState });
+  await hClock.flushMicrotasks();
+  assert.ok(findByTag(hClock.rootEl, 'h2').length >= 3);
+  const memBtn = hClock.rootEl.querySelector('[data-role="memory-turn-off-btn"]');
+  assert.ok(memBtn && !String(memBtn.className).includes('danger'), 'Turn off Memory must not use danger style');
+  const imgToggle = hClock.rootEl.querySelector('[data-feature-toggle="image"]');
+  assert.ok(imgToggle?.getAttribute('aria-labelledby'), 'feature switch must use aria-labelledby');
+  assert.ok(imgToggle?.getAttribute('aria-describedby'), 'feature switch must use aria-describedby');
+  imgToggle.focus();
+  const toggleClickPromise = imgToggle.trigger('click');
+  await hClock.flushMicrotasks();
+  assert.equal(hClock.rootEl.querySelector('[data-role="quota-refresh-btn"]')?.textContent, 'Refresh', 'non-quota action must not flip Quota button to Refreshing…');
+  resolveNonQuota();
+  await toggleClickPromise;
+  await hClock.flushMicrotasks();
+  assert.equal(hClock.rootEl.querySelector('[data-feature-toggle="image"]')?.focused, true, 'focus must restore to toggled feature switch');
+
+  // Clear ALL confirmation interpolates count and pauses auto-refresh
+  const clearBtn = hClock.rootEl.querySelector('[data-role="clear-conversations-btn"]');
+  await clearBtn.trigger('click');
+  await hClock.flushMicrotasks();
+  assert.match(hClock.rootEl.querySelector('[data-role="clear-conversations-warning"]')?.textContent || '', /42/);
+  const callsBeforePause = hClock.toolCalls().filter((c) => c.arguments?.action === 'refresh_quota').length;
+  hClock.advanceNow(10 * 60 * 1000);
+  await hClock.winListeners.get('focus') && [...hClock.winListeners.get('focus')].forEach((fn) => fn());
+  await hClock.flushMicrotasks();
+  assert.equal(hClock.toolCalls().filter((c) => c.arguments?.action === 'refresh_quota').length, callsBeforePause, 'auto-refresh must pause during Clear ALL confirmation');
+});

@@ -244,4 +244,109 @@ test('MCP App UI supports Direct <-> Gateway switching, Save & Test, masked key,
   assert.ok(forceCall, 'expected disable_antigravity_routing force call');
   assert.equal(forceCall.arguments.force, true);
   assert.equal(forceCall.arguments.confirmed, true);
+
+  // 9. A11y & safety regressions: linked Gateway <label for>, URL input type, API key visibility toggle,
+  //    2-step Clear Gateway confirmation, mode-switch lock parity, stepper non-duplicate alert role,
+  //    pending-restart pill text, Direct non-inProcess intro, and keyboard-scrollable command region.
+  pushState({
+    ...buildMockState(),
+    connectionMode: 'gateway',
+    antigravityRouting: {
+      supported: true,
+      enabled: true,
+      managedByPlugin: true,
+      modeSwitchLocked: false,
+      externallyModified: false,
+      unmanagedConflict: false,
+      configCorrupt: false,
+      canEnable: true,
+      urlEligible: true,
+      hasGatewayApiKey: true,
+      gatewayModeActive: true,
+      restartRequired: true,
+      restartKind: 'enabled',
+      modelIds: ['gemini-neon'],
+      overrides: { hasAdminSettings: false, envVars: [], hasHigherPrecedenceOverride: false },
+    },
+  });
+  assert.equal(root.querySelector('[data-role="agy-top-restart-callout"]')?.getAttribute('role'), 'alert');
+  assert.equal(root.querySelector('[data-role="agy-restart-stepper"]')?.getAttribute('role'), null, 'stepper must not duplicate role="alert"');
+  assert.match(root.querySelector('[data-role="antigravity-routing-pill"]')?.textContent || '', /已設定 · 需重啟生效/);
+  const cliCode = root.querySelector('[data-role="agy-cli-tip"]')?.querySelector('code');
+  assert.equal(cliCode?.getAttribute('tabindex'), '0');
+  assert.equal(cliCode?.getAttribute('role'), 'region');
+  assert.ok(cliCode?.getAttribute('aria-label'));
+
+  const gwUrlInput = root.querySelector('[data-role="gateway-url-input"]');
+  const gwKeyInput = root.querySelector('[data-role="gateway-apikey-input"]');
+  assert.equal(gwUrlInput?.getAttribute('type'), 'url');
+  assert.equal(gwUrlInput?.getAttribute('inputmode'), 'url');
+  assert.equal(gwUrlInput?.getAttribute('spellcheck'), 'false');
+  assert.equal(gwKeyInput?.getAttribute('spellcheck'), 'false');
+  assert.equal(gwUrlInput?.getAttribute('aria-label'), null);
+  assert.equal(gwKeyInput?.getAttribute('aria-label'), null);
+  assert.ok(root.querySelector('label[for="gateway-url-input"]'));
+  assert.ok(root.querySelector('label[for="gateway-apikey-input"]'));
+  const visBtn = root.querySelector('[data-role="gateway-apikey-visibility-btn"]');
+  assert.equal(visBtn?.getAttribute('aria-pressed'), 'false');
+  visBtn.click();
+  assert.equal(visBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(gwKeyInput.type, 'text');
+
+  // Clear Gateway requires 2-step confirmation and binds to the armed gateway URL/instance snapshot
+  const callsBeforeClear = toolCalls.length;
+  root.querySelector('[data-role="gateway-clear-btn"]').click();
+  assert.equal(toolCalls.length, callsBeforeClear, 'first click on Clear Gateway must only arm confirmation');
+  assert.ok(root.querySelector('[data-role="gateway-clear-confirm-note"]'));
+  // Switching to a different gateway URL mid-confirmation must disarm Clear Gateway (P1 snapshot guard)
+  pushState({
+    ...buildMockState(),
+    gateway: {
+      ...buildMockState().gateway,
+      url: 'http://127.0.0.1:19999',
+    },
+  });
+  assert.equal(root.querySelector('[data-role="gateway-clear-confirm-note"]'), null);
+  root.querySelector('[data-role="gateway-clear-btn"]').click();
+  assert.equal(toolCalls.length, callsBeforeClear, 'confirming after gateway URL change must re-arm rather than clear Gateway B');
+  // Editing input disarms confirmation in DOM immediately
+  const editedUrl = root.querySelector('[data-role="gateway-url-input"]');
+  editedUrl.value = 'http://127.0.0.1:20000';
+  editedUrl.fire('input');
+  assert.equal(root.querySelector('[data-role="gateway-clear-confirm-note"]')?.style?.display, 'none');
+  // Re-arm and complete 2-step clear cleanly
+  root.querySelector('[data-role="gateway-clear-btn"]').click();
+  root.querySelector('[data-role="gateway-clear-cancel-btn"]').click();
+  assert.equal(root.querySelector('[data-role="gateway-clear-confirm-note"]'), null);
+  root.querySelector('[data-role="gateway-clear-btn"]').click();
+  root.querySelector('[data-role="gateway-clear-btn"]').click();
+  await tick();
+  assert.equal(toolCalls.at(-1).arguments.action, 'clear_gateway_config');
+
+  // Mode-switch lock parity: modeSwitchLocked=false allows switch even when managedByPlugin=true
+  const switchToDirectBtn = root.querySelector('[data-role="mode-btn"][data-mode="direct"]');
+  assert.equal(switchToDirectBtn.disabled, false);
+  const callsBeforeSwitch = toolCalls.length;
+  switchToDirectBtn.click();
+  await tick();
+  const switchCall = toolCalls.slice(callsBeforeSwitch).find((c) => c.arguments?.action === 'set_connection_mode');
+  assert.ok(switchCall, 'expected set_connection_mode call when modeSwitchLocked is false');
+  assert.equal(switchCall.arguments.connection_mode, 'direct');
+
+  // Direct mode non-inProcess intro does not mention "through this Gateway"
+  pushState({
+    ...buildMockState(),
+    connectionMode: 'direct',
+    signedIn: true,
+    antigravityRouting: {
+      supported: true,
+      enabled: false,
+      managedByPlugin: false,
+      canEnable: false,
+      directBridge: { inProcessSupported: false, running: false, portConflict: false },
+      overrides: { hasAdminSettings: false, envVars: [], hasHigherPrecedenceOverride: false },
+    },
+  });
+  assert.match(root.querySelector('[data-role="antigravity-routing-card"]')?.textContent || '', /本機輕量橋接/);
+  assert.doesNotMatch(root.querySelector('[data-role="antigravity-routing-card"]')?.textContent || '', /使用此 Gateway/);
 });

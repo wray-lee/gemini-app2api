@@ -113,6 +113,16 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-HK': '提交',
     'zh-CN': '提交',
   }),
+  callbackUrlAriaLabel: Object.freeze({
+    en: 'Localhost OAuth redirect URL',
+    'zh-HK': 'localhost OAuth 回呼網址',
+    'zh-CN': 'localhost OAuth 回调 URL',
+  }),
+  callbackUrlRequired: Object.freeze({
+    en: 'Paste the full localhost redirect URL first.',
+    'zh-HK': '請先貼上完整的 localhost 回呼網址。',
+    'zh-CN': '请先粘贴完整的 localhost 回调 URL。',
+  }),
   manualCopyAriaLabel: Object.freeze({
     en: 'Google sign-in URL',
     'zh-HK': 'Google 登入網址',
@@ -293,11 +303,6 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-HK': 'Worker 子代理',
     'zh-CN': 'Worker 子代理',
   }),
-  workerToggleAria: Object.freeze({
-    en: 'Enable Worker Subagent (ask_gemini)',
-    'zh-HK': '啟用 Worker 子代理（ask_gemini）',
-    'zh-CN': '启用 Worker 子代理（ask_gemini）',
-  }),
   workerDisabledDesc: Object.freeze({
     en: 'Worker subagent (ask_gemini) is disabled. Turn it ON above to re-enable.',
     'zh-HK': 'Worker 子代理（ask_gemini）已停用。於上方開啟開關即可重新啟用。',
@@ -312,11 +317,6 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     en: 'Used when gemini-app-worker runs without an explicit model.',
     'zh-HK': '當 gemini-app-worker 未指定模型時預設使用。',
     'zh-CN': '当 gemini-app-worker 未指定模型时默认使用。',
-  }),
-  workerDefaultModelAria: Object.freeze({
-    en: 'Worker subagent default model',
-    'zh-HK': 'Worker 子代理預設模型',
-    'zh-CN': 'Worker 子代理默认模型',
   }),
   workerAutoByPlan: Object.freeze({
     en: 'Auto (by plan)',
@@ -578,6 +578,21 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-HK': 'API 金鑰',
     'zh-CN': 'API 密钥',
   }),
+  gatewayApiKeyShow: Object.freeze({
+    en: 'Show',
+    'zh-HK': '顯示',
+    'zh-CN': '显示',
+  }),
+  gatewayApiKeyHide: Object.freeze({
+    en: 'Hide',
+    'zh-HK': '隱藏',
+    'zh-CN': '隐藏',
+  }),
+  gatewayUnsavedChanges: Object.freeze({
+    en: 'Unsaved changes',
+    'zh-HK': '有未儲存變更',
+    'zh-CN': '有未保存更改',
+  }),
   gatewayApiKeySavedPlaceholder: Object.freeze({
     en: 'Saved ({mask}) — leave blank to keep',
     'zh-HK': '已儲存（{mask}）— 留空以保留現有金鑰',
@@ -607,6 +622,26 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     en: 'Clear',
     'zh-HK': '清除',
     'zh-CN': '清除',
+  }),
+  gatewayClearConfirmBtn: Object.freeze({
+    en: 'Confirm Clear',
+    'zh-HK': '確認清除',
+    'zh-CN': '确认清除',
+  }),
+  gatewayClearConfirmDesc: Object.freeze({
+    en: 'Remove the saved Gateway URL and API key from this plugin?',
+    'zh-HK': '要從此插件移除已儲存的 Gateway 網址與 API 金鑰嗎？',
+    'zh-CN': '要从此插件移除已保存的 Gateway 地址与 API 密钥吗？',
+  }),
+  tierFree: Object.freeze({
+    en: 'Free',
+    'zh-HK': '免費版',
+    'zh-CN': '免费版',
+  }),
+  tierUnknown: Object.freeze({
+    en: 'Unknown',
+    'zh-HK': '未知方案',
+    'zh-CN': '未知方案',
   }),
   gatewayClearKeyCheckbox: Object.freeze({
     en: 'Remove saved API key on save',
@@ -673,34 +708,9 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-HK': 'Gateway 模式會將請求轉發至您設定的 Gateway（/v1/* 與選用 /mcp 額度查詢），Google 憑證僅保留於 Gateway 端。',
     'zh-CN': 'Gateway 模式会将请求转发至你配置的 Gateway（/v1/* 与可选 /mcp 额度查询），Google 凭据仅保留在 Gateway 端。',
   }),
-  privacyCardTitle: Object.freeze({
-    en: 'Chat privacy & Gemini History',
-    'zh-HK': '對話私隱與 Gemini 記錄',
-    'zh-CN': '对话隐私与 Gemini 历史记录',
-  }),
-  privacyNoticeHeadline: Object.freeze({
-    en: 'Explicit models require Gemini History on',
-    'zh-HK': '明確指定模型需要開啟 Gemini 記錄',
-    'zh-CN': '明确指定模型需要开启 Gemini 历史记录',
-  }),
-  privacyNoticeBody: Object.freeze({
-    en: 'Neon, Helium and Carbon — plus Veo video and YouTube summary — require Gemini History on and run as normal Gemini conversations (Veo and YouTube run best-effort cleanup), so prompts, code and tool results may be saved in this account. Prefer a dedicated Google account for coding agents. Auto, Search, Image, and Music use temporary chat.',
-    'zh-HK': 'Neon、Helium、Carbon、Veo 影片與 YouTube 摘要需開啟 Gemini 記錄並以一般對話執行（Veo 與 YouTube 會自動嘗試清理），提示詞、程式碼及工具結果可能會保存於此帳戶，建議使用專用 Google 帳戶；Auto、搜尋、圖片與音樂使用暫時對話。',
-    'zh-CN': 'Neon、Helium、Carbon、Veo 视频与 YouTube 摘要需开启 Gemini 历史记录并以普通对话运行（Veo 与 YouTube 会自动尝试清理），提示词、代码及工具结果可能保存于此账号，建议使用专用 Google 账号；Auto、搜索、图片与音乐使用临时对话。',
-  }),
-  privacyNoticeFoot: Object.freeze({
-    en: 'If Gemini History is turned off, Google forces Auto model selection and explicit models / YouTube will fail. This panel never changes Google account settings automatically — History and Memory changes always require your explicit confirmation.',
-    'zh-HK': '若關閉 Gemini 記錄，Google 會強制使用 Auto 模型，導致明確指定模型與 YouTube 摘要失敗。此面板不會自動更改 Google 帳戶設定，所有記錄或記憶變更均需您明確確認。',
-    'zh-CN': '若关闭 Gemini 历史记录，Google 会强制使用 Auto 模型，导致明确指定模型与 YouTube 摘要失败。此面板不会自动更改 Google 账号设置，所有历史记录或记忆变更均需你明确确认。',
-  }),
-  historyGatewayHeadline: Object.freeze({
-    en: 'Chats sent through the Gateway pool follow pool account settings',
-    'zh-HK': '經 Gateway 帳號池發送的對話依帳號池設定執行',
-    'zh-CN': '经 Gateway 账号池发送的对话按账号池设置运行',
-  }),
   historyGatewayBody: Object.freeze({
     en: 'Explicit models (Neon, Helium, Carbon), Veo video, and YouTube require Gemini History on and run as ordinary Gemini chats on the pool accounts (Veo and YouTube run best-effort cleanup); Auto, Search, Image, and Music use temporary chat. Gateway mode keeps credentials on the Gateway, so this panel never queries a Google account — check account status in the Gateway Admin Panel → Accounts.',
-    'zh-HK': '明確指定模型（Neon、Helium、Carbon）、Veo 影片與 YouTube 需帳號池開啟 Gemini 記錄並以普通對話執行（Veo 與 YouTube 會自動嘗試清理）；Auto、搜尋、圖片與音樂使用暫時對話。Gateway 模式憑證留在 Gateway 端，此面板不會查詢 Google 帳戶，請在 Gateway Admin Panel → Accounts 查看狀態。',
+    'zh-HK': '明確指定模型（Neon、Helium、Carbon）、Veo 影片與 YouTube 需帳號池開啟 Gemini 記錄並以普通對話執行（Veo 與 YouTube 會自動嘗試清理）；Auto、搜尋、圖片與音樂使用暫時對話。Gateway 模式憑證留在 Gateway 端，此面板不會查詢 Google 帳號，請在 Gateway Admin Panel → Accounts 查看狀態。',
     'zh-CN': '明确指定模型（Neon、Helium、Carbon）、Veo 视频与 YouTube 需账号池开启 Gemini 历史记录并以普通对话运行（Veo 与 YouTube 会自动尝试清理）；Auto、搜索、图片与音乐使用临时对话。Gateway 模式凭据留在 Gateway 端，此面板不会查询 Google 账号，请在 Gateway Admin Panel → Accounts 查看状态。',
   }),
   historyLabelNotChecked: Object.freeze({
@@ -722,16 +732,6 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     en: 'History unknown',
     'zh-HK': '記錄未能確認',
     'zh-CN': '历史未能确认',
-  }),
-  historyLastChecked: Object.freeze({
-    en: 'Last checked: {time}',
-    'zh-HK': '上次查詢：{time}',
-    'zh-CN': '上次查询：{time}',
-  }),
-  historyStatusNotChecked: Object.freeze({
-    en: 'History setting has not been checked yet. Nothing is queried automatically.',
-    'zh-HK': '尚未查詢記錄設定，面板不會自動查詢。',
-    'zh-CN': '尚未查询历史记录设置，面板不会自动查询。',
   }),
   historyOffTitle: Object.freeze({
     en: 'Gemini History is turned off',
@@ -770,18 +770,28 @@ export const ACCOUNT_APP_I18N = Object.freeze({
   }),
   historyConfirmOnDesc: Object.freeze({
     en: 'Turns on Gemini History for this Google account so explicit models (Neon, Helium, Carbon) and YouTube summary work. Prompts and tool results may be saved in Gemini Activity.',
-    'zh-HK': '為此 Google 帳戶開啟 Gemini 記錄，使明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要可正常運作。提示詞與工具結果可能會保存於 Gemini 活動記錄。',
+    'zh-HK': '為此 Google 帳號開啟 Gemini 記錄，使明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要可正常運作。提示詞與工具結果可能會保存於 Gemini 活動記錄。',
     'zh-CN': '为此 Google 账号开启 Gemini 历史记录，使明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要正常运行。提示词与工具结果可能保存在 Gemini 活动记录中。',
   }),
   historyConfirmOffDesc: Object.freeze({
     en: 'Turns off Gemini History for this Google account. Google will force Auto model selection, so explicit models (Neon, Helium, Carbon) and YouTube summary will fail until turned back on.',
-    'zh-HK': '為此 Google 帳戶關閉 Gemini 記錄。關閉後 Google 會強制使用 Auto 模型，明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要將失敗，直到重新開啟。',
+    'zh-HK': '為此 Google 帳號關閉 Gemini 記錄。關閉後 Google 會強制使用 Auto 模型，明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要將失敗，直到重新開啟。',
     'zh-CN': '为此 Google 账号关闭 Gemini 历史记录。关闭后 Google 会强制使用 Auto 模型，明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要将失败，直到重新开启。',
   }),
   privacyRecheckBtn: Object.freeze({
     en: 'Re-check',
     'zh-HK': '重新檢查',
     'zh-CN': '重新检查',
+  }),
+  memoryLabelOn: Object.freeze({
+    en: 'ON',
+    'zh-HK': '已開啟',
+    'zh-CN': '已开启',
+  }),
+  privacyIncompletePill: Object.freeze({
+    en: 'Unchecked',
+    'zh-HK': '未完成',
+    'zh-CN': '未完成',
   }),
   memoryOnTitle: Object.freeze({
     en: 'Gemini Memory is ON (strongly recommended to turn off)',
@@ -790,7 +800,7 @@ export const ACCOUNT_APP_I18N = Object.freeze({
   }),
   memoryOnWarning: Object.freeze({
     en: 'Gemini Memory (Settings → Personal Intelligence → Memory) learns from chats on this Google account and can contaminate all other conversations. Turn it off for API/coding use — existing chats are not deleted and explicit models continue working.',
-    'zh-HK': 'Gemini 記憶（設定 → 個人化智能 → 記憶）會從此 Google 帳戶上的對話學習並污染其他所有對話。強烈建議在 API 與程式用途關閉；關閉不會刪除現有對話，明確模型亦可繼續正常運作。',
+    'zh-HK': 'Gemini 記憶（設定 → 個人化智能 → 記憶）會從此 Google 帳號上的對話學習並污染其他所有對話。強烈建議在 API 與程式用途關閉；關閉不會刪除現有對話，明確模型亦可繼續正常運作。',
     'zh-CN': 'Gemini 记忆（设置 → 个性化智能 → 记忆）会从此 Google 账号上的对话学习并污染其他所有对话。强烈建议在 API 与编程用途关闭；关闭不会删除现有对话，明确模型也可继续正常运行。',
   }),
   memoryTurnOffBtn: Object.freeze({
@@ -815,7 +825,7 @@ export const ACCOUNT_APP_I18N = Object.freeze({
   }),
   privacyCheckIncompleteBody: Object.freeze({
     en: 'One or more Google account privacy checks did not complete. Recheck to confirm History is ON and Memory is OFF.',
-    'zh-HK': '部分 Google 帳戶私隱狀態檢查未完成。請重新檢查，以確認 Gemini 記錄已開啟且記憶已關閉。',
+    'zh-HK': '部分 Google 帳號私隱狀態檢查未完成。請重新檢查，以確認 Gemini 記錄已開啟且記憶已關閉。',
     'zh-CN': '部分 Google 账号隐私状态检查未完成。请重新检查，以确认 Gemini 历史记录已开启且记忆已关闭。',
   }),
   agyRoutingSection: Object.freeze({
@@ -827,11 +837,6 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     en: 'Route all Antigravity conversations through this Gateway via ~/.gemini/config/config.json.',
     'zh-HK': '透過 ~/.gemini/config/config.json 讓所有 Antigravity 對話使用此 Gateway。',
     'zh-CN': '通过 ~/.gemini/config/config.json 让所有 Antigravity 对话使用此 Gateway。',
-  }),
-  agyRoutingDirectHint: Object.freeze({
-    en: 'Switch to Gateway Mode above and save a running gemini-app2api Gateway URL + API key to enable global Antigravity model routing.',
-    'zh-HK': '請先於上方切換至 Gateway 模式，並儲存運行中的 gemini-app2api Gateway 網址與 API 金鑰，即可啟用 Antigravity 全局模型路由。',
-    'zh-CN': '请先在上方切换至 Gateway 模式，并保存运行中的 gemini-app2api Gateway 地址与 API 密钥，即可启用 Antigravity 全局模型路由。',
   }),
   agyRoutingPillDisabled: Object.freeze({
     en: 'Disabled',
@@ -903,16 +908,6 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-HK': '已儲存的路由備份狀態檔無法讀取或已損毀。為保護 ~/.gemini/config/config.json，已停用自動寫入與還原；請手動檢查。',
     'zh-CN': '已保存的路由备份状态文件无法读取或已损坏。为保护 ~/.gemini/config/config.json，已禁用自动写入与恢复；请手动检查。',
   }),
-  agyRoutingTargetLabel: Object.freeze({
-    en: 'Target Gateway',
-    'zh-HK': '目標 Gateway',
-    'zh-CN': '目标 Gateway',
-  }),
-  agyRoutingDefaultModelLabel: Object.freeze({
-    en: 'Default model',
-    'zh-HK': '預設模型',
-    'zh-CN': '默认模型',
-  }),
   agyRoutingModelsLabel: Object.freeze({
     en: 'Routed models ({count})',
     'zh-HK': '已路由模型（{count}）',
@@ -957,11 +952,6 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     en: 'Force Restore',
     'zh-HK': '強制還原',
     'zh-CN': '强制恢复',
-  }),
-  agyRoutingConfirmEnableDesc: Object.freeze({
-    en: 'Global exclusive switch: routes ALL Antigravity conversations through this Gateway via ~/.gemini/config/config.json (replaces built-in Google Account quota; disables Voice and Remote Agents/Web; ACP IDEs are not supported). Your Gateway API key will be written to config.json (0600) — a dedicated revocable key is recommended. Restart Antigravity afterward to apply.',
-    'zh-HK': '全局互斥開關：將所有 Antigravity 對話經 ~/.gemini/config/config.json 路由至此 Gateway（會取代內建 Google 帳號額度，並停用 Voice 與 Remote Agents/Web；ACP IDE 不支援）。系統會將 Gateway API 金鑰寫入 config.json（0600），建議使用專用可撤銷金鑰。完成後需重啟 Antigravity 才會生效。',
-    'zh-CN': '全局互斥开关：将所有 Antigravity 对话通过 ~/.gemini/config/config.json 路由至此 Gateway（会替代内置 Google 账号额度，并停用 Voice 与 Remote Agents/Web；ACP IDE 不支持）。系统会将 Gateway API 密钥写入 config.json（0600），建议使用专用可撤销密钥。完成后需重启 Antigravity 生效。',
   }),
   agyRoutingConfirmEnableBtn: Object.freeze({
     en: 'Confirm & Write config.json',
@@ -1019,9 +1009,9 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-CN': '仅将本地专用密钥写入 ~/.gemini/config/config.json（0600），不会写入你的 Google OAuth 凭据。停用或卸载本插件前，请先点击“停用并恢复配置”。',
   }),
   agyRoutingBridgeKeepRunningNote: Object.freeze({
-    en: 'Keep `npx -y mcp-gemini-app proxy` running while using Antigravity with Direct OAuth routing.',
-    'zh-HK': '使用直連 OAuth 全局模型路由期間，請保持 `npx -y mcp-gemini-app proxy` 運行。',
-    'zh-CN': '使用直连 OAuth 全局模型路由期间，请保持 `npx -y mcp-gemini-app proxy` 运行。',
+    en: 'Keep npx -y mcp-gemini-app proxy running while using Antigravity with Direct OAuth routing.',
+    'zh-HK': '使用直連 OAuth 全局模型路由期間，請保持 npx -y mcp-gemini-app proxy 運行。',
+    'zh-CN': '使用直连 OAuth 全局模型路由期间，请保持 npx -y mcp-gemini-app proxy 运行。',
   }),
   agyRoutingBridgeAutoManagedNote: Object.freeze({
     en: 'Built-in local bridge starts automatically with Antigravity. Click Disable & Restore before disabling or removing this plugin.',
@@ -1032,6 +1022,31 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     en: 'Route all Antigravity conversations through this Google account via ~/.gemini/config/config.json (built-in local bridge, no separate Gateway needed).',
     'zh-HK': '透過 ~/.gemini/config/config.json 與內建輕量本機橋接，讓所有 Antigravity 對話直接使用此 Google 帳號（免安裝 Gateway）。',
     'zh-CN': '通过 ~/.gemini/config/config.json 与内置轻量本地桥接，让所有 Antigravity 对话直接使用此 Google 账号（免安装 Gateway）。',
+  }),
+  agyRoutingDirectBridgeIntro: Object.freeze({
+    en: 'Route all Antigravity conversations through this Google account via ~/.gemini/config/config.json and the local Direct Bridge (no separate Gateway needed).',
+    'zh-HK': '透過 ~/.gemini/config/config.json 與本機輕量橋接，讓所有 Antigravity 對話直接使用此 Google 帳號（免安裝 Gateway）。',
+    'zh-CN': '通过 ~/.gemini/config/config.json 与本地轻量桥接，让所有 Antigravity 对话直接使用此 Google 账号（免安装 Gateway）。',
+  }),
+  agyRoutingBridgeCmdAria: Object.freeze({
+    en: 'Direct Bridge start command',
+    'zh-HK': '本機橋接啟動指令',
+    'zh-CN': '本地桥接启动命令',
+  }),
+  agyRoutingCliCmdAria: Object.freeze({
+    en: 'Emergency CLI restore command',
+    'zh-HK': '離線 CLI 緊急還原指令',
+    'zh-CN': '离线 CLI 紧急恢复命令',
+  }),
+  agyRoutingCopyCmdBlocked: Object.freeze({
+    en: 'Clipboard access is blocked here. Select and copy the command below.',
+    'zh-HK': '目前環境已封鎖剪貼簿存取，請直接選取並複製下方的指令。',
+    'zh-CN': '当前环境已限制剪贴板访问，请直接选中并复制下方命令。',
+  }),
+  agyRoutingManualCopyAria: Object.freeze({
+    en: 'Command to copy manually',
+    'zh-HK': '手動複製指令',
+    'zh-CN': '手动复制命令',
   }),
   agyRoutingRestartBadge: Object.freeze({
     en: 'Restart required',
@@ -1072,31 +1087,6 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     en: 'Restart Antigravity to apply changes',
     'zh-HK': '請重新啟動 Antigravity 以套用變更',
     'zh-CN': '请重启 Antigravity 以应用更改',
-  }),
-  agyRoutingStepWritten: Object.freeze({
-    en: 'config.json updated',
-    'zh-HK': '已更新 config.json',
-    'zh-CN': '已更新 config.json',
-  }),
-  agyRoutingStepRestored: Object.freeze({
-    en: 'config.json restored',
-    'zh-HK': '已還原 config.json',
-    'zh-CN': '已恢复 config.json',
-  }),
-  agyRoutingStepRestart: Object.freeze({
-    en: 'Quit & reopen Antigravity',
-    'zh-HK': '結束並重開 Antigravity',
-    'zh-CN': '退出并重开 Antigravity',
-  }),
-  agyRoutingProtocolLabel: Object.freeze({
-    en: 'Wire protocol',
-    'zh-HK': '通訊協議',
-    'zh-CN': '通信协议',
-  }),
-  agyRoutingProtocolValue: Object.freeze({
-    en: 'OpenAI-compatible',
-    'zh-HK': 'OpenAI 相容協議',
-    'zh-CN': 'OpenAI 兼容协议',
   }),
   agyRoutingConfirmTitle: Object.freeze({
     en: 'Review before enabling global routing',
@@ -1178,10 +1168,25 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-HK': '全部清除',
     'zh-CN': '全部清除',
   }),
+  clearingConversations: Object.freeze({
+    en: 'Clearing…',
+    'zh-HK': '清除中…',
+    'zh-CN': '清除中…',
+  }),
   clearConversationsConfirmWarning: Object.freeze({
     en: 'Danger: This permanently deletes ALL Gemini conversations on this Google account across web, mobile, and API. It cannot be undone.',
     'zh-HK': '危險：這會永久刪除此 Google 帳號在網頁、手機及 API 上的所有 Gemini 對話，且無法復原。',
     'zh-CN': '危险：这将永久删除此 Google 账号在网页、手机及 API 上的所有 Gemini 对话，且无法恢复。',
+  }),
+  clearConversationsConfirmWarningCount: Object.freeze({
+    en: 'Danger: This permanently deletes {count} Gemini conversations on this Google account across web, mobile, and API. It cannot be undone.',
+    'zh-HK': '危險：這會永久刪除此 Google 帳號在網頁、手機及 API 上的 {count} 筆 Gemini 對話，且無法復原。',
+    'zh-CN': '危险：这将永久删除此 Google 账号在网页、手机及 API 上的 {count} 条 Gemini 对话，且无法恢复。',
+  }),
+  clearConversationsConfirmWarningCountTruncated: Object.freeze({
+    en: 'Danger: This permanently deletes {count}+ Gemini conversations on this Google account across web, mobile, and API. It cannot be undone.',
+    'zh-HK': '危險：這會永久刪除此 Google 帳號在網頁、手機及 API 上的 {count}+ 筆 Gemini 對話，且無法復原。',
+    'zh-CN': '危险：这将永久删除此 Google 账号在网页、手机及 API 上的 {count}+ 条 Gemini 对话，且无法恢复。',
   }),
   clearConversationsConfirmBtn: Object.freeze({
     en: 'Confirm Clear ALL',

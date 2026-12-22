@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
 import { lengthDelimited as m, varintField as v } from "../native-wire/protobuf.mjs";
+import { frameGrpcMessage } from "../native-wire/robin-current.mjs";
 import {
   buildModelSpec,
   classifyProbeOutcome,
@@ -20,6 +22,13 @@ import {
   buildModelProbePlan,
   runAccountModelProbe,
 } from "../scripts/probe-account-models.mjs";
+import {
+  parseLevelsArg,
+  parseThinkingProbeCliArgs,
+  classifyThinkingProbeRow,
+  rawThinkingProbe,
+  runThinkingLevelsProbe,
+} from "../scripts/probe-thinking-levels.mjs";
 
 const replyFrame = ({ text = "ok", mode = 3, thinking = 2, attribution = "Used 4 Neon High model", convId = "c_probe_1", downgrade = null, fallback = 0 }) =>
   m(
@@ -299,9 +308,196 @@ test("loadProbeAccounts reads Gateway state.json read-only without exposing emai
   assert.deepEqual(report.accounts[0].drifts, [], "History=OFF accounts must not emit false tier policy drift");
 });
 
+test("probe-thinking-levels CLI validation, real protobuf/HTTP2 decoding, fail-closed framing, and cleanup accounting", async () => {
+  // F3: strict fail-closed CLI arg parsing
+  assert.equal(parseThinkingProbeCliArgs(["-h"]).help, true);
+  assert.equal(parseThinkingProbeCliArgs(["--help"]).help, true);
+  assert.deepEqual(parseThinkingProbeCliArgs(["--levels", "2,4,5,5"]).levels, [2, 4, 5]);
+  for (const badArgs of [
+    ["--account", "--levels", "4"],
+    ["--levels"],
+    ["--levels", "2,3,4"],
+    ["--levels", "abc"],
+    ["--timeout", "abc"],
+    ["--delay"],
+    ["--auth", "/tmp/a.json", "--account", "0"],
+    ["--auth", "/tmp/a.json", "--state", "/tmp/s.json"],
+    ["--unknown-flag"],
+    ["stray-positional"],
+  ]) {
+    assert.throws(() => parseThinkingProbeCliArgs(badArgs), `expected rejection for ${badArgs.join(" ")}`);
+  }
+  assert.deepEqual(parseLevelsArg("2,3,4", { includeDeepThink: true }), [2, 3, 4]);
+
+  // Helper: tiny EventEmitter HTTP/2 mock for real rawThinkingProbe decoder/lifecycle tests
+  const makeMockConnect = (drive) => () => {
+    const client = new EventEmitter();
+    client.close = () => client.emit("close");
+    client.destroy = () => client.emit("close");
+    client.request = () => {
+      const req = new EventEmitter();
+      req.rstCode = 0;
+      req.close = () => {};
+      req.end = () => { queueMicrotask(() => drive(client, req)); };
+      return req;
+    };
+    return client;
+  };
+  const makeFrame = ({ text, thought = null, mode = 3, thinking = 5, attribution = "Used 4 Neon XHigh model", completed = true, convId = "c_mock_1" }) =>
+    frameGrpcMessage(
+      m(
+        1003,
+        m(
+          1,
+          Buffer.concat([
+            m(1, Buffer.concat([m(2, m(1, Buffer.from(text))), ...(thought ? [m(12, m(1, Buffer.from(thought)))] : [])])),
+            m(2, m(1, Buffer.from(convId))),
+            v(9, completed ? 1 : 0),
+            v(11, 0),
+            ...(attribution ? [m(30, Buffer.from(attribution))] : []),
+            v(41, mode),
+            v(42, thinking),
+          ]),
+        ),
+      ),
+    );
+
+  // F1: Real Deep Think placeholder + field 12.1 thoughts detected (never misclassified as new_level_detected)
+  const deepThinkPlaceholder = "I'm on it. Responses with Deep Think can take some time, so check back in a bit. https://googleusercontent.com/agentic_processing_chip/123";
+  const f1Res = await rawThinkingProbe(
+    "tok",
+    { model: "gemini-neon", modeCategory: 3, thinkingLevel: 5, timeoutMs: 2_000 },
+    {
+      connect: makeMockConnect((_c, req) => {
+        req.emit("response", { ":status": 200 });
+        req.emit("data", makeFrame({ text: deepThinkPlaceholder, thought: "plan", mode: 3, thinking: 5 }));
+        req.emit("trailers", { "grpc-status": "0" });
+        req.emit("end");
+        req.emit("close");
+      }),
+    },
+  );
+  assert.equal(f1Res.asyncDeepThink, true);
+  assert.equal(f1Res.thoughtBytes, 4);
+  assert.equal(f1Res.classification.verdict, "async_deep_think");
+  assert.equal(f1Res.classification.newLevelDetected, false);
+
+  // F2: Truncated trailing gRPC frame fails closed (never new_level_detected)
+  const f2Res = await rawThinkingProbe(
+    "tok",
+    { model: "gemini-neon", modeCategory: 3, thinkingLevel: 5, timeoutMs: 2_000 },
+    {
+      connect: makeMockConnect((_c, req) => {
+        req.emit("response", { ":status": 200 });
+        req.emit("data", Buffer.concat([makeFrame({ text: "506", mode: 3, thinking: 5 }), Buffer.from([0, 0])]));
+        req.emit("trailers", { "grpc-status": "0" });
+        req.emit("end");
+        req.emit("close");
+      }),
+    },
+  );
+  assert.equal(f2Res.classification.verdict, "error");
+  assert.equal(f2Res.classification.newLevelDetected, false);
+
+  // F4 & F5: Client error settles without crash; malformed grpc-message sanitized without URIError; timeout settles without close
+  const f4Err = await rawThinkingProbe(
+    "tok",
+    { model: "gemini-neon", modeCategory: 3, thinkingLevel: 2, timeoutMs: 2_000 },
+    {
+      connect: makeMockConnect((client) => {
+        client.emit("error", Object.assign(new Error("connect failed"), { code: "ECONNRESET" }));
+      }),
+    },
+  );
+  assert.equal(f4Err.classification.verdict, "error");
+  assert.equal(f4Err.errCode, "ECONNRESET");
+
+  const f4Timeout = await rawThinkingProbe(
+    "tok",
+    { model: "gemini-neon", modeCategory: 3, thinkingLevel: 2, timeoutMs: 20 },
+    {
+      connect: makeMockConnect(() => { /* never emits close */ }),
+    },
+  );
+  assert.equal(f4Timeout.errCode, "TIMEOUT");
+
+  const f5Res = await rawThinkingProbe(
+    "tok",
+    { model: "gemini-neon", modeCategory: 3, thinkingLevel: 2, timeoutMs: 2_000 },
+    {
+      connect: makeMockConnect((_c, req) => {
+        req.emit("response", { ":status": 200, "grpc-status": "8", "grpc-message": "invalid%v alice@example.com" });
+        req.emit("end");
+        req.emit("close");
+      }),
+    },
+  );
+  assert.equal(f5Res.classification.verdict, "error");
+  assert.equal(f5Res.grpcMessage.includes("alice@example.com"), false);
+  assert.match(f5Res.grpcMessage, /\[email redacted\]/);
+
+  // F7 & F8: Free / unknown history excluded; { ok: false } cleanup counted as failed; 429 stops remaining levels
+  const deleted = [];
+  const report = await runThinkingLevelsProbe(
+    [
+      { id: "acc-free", enabled: true },
+      { id: "acc-hist-unknown", enabled: true },
+      { id: "acc-pro", enabled: true },
+    ],
+    {
+      models: ["gemini-neon"],
+      levels: [2, 4, 5, 6],
+      delayMs: 0,
+      deps: {
+        resolveAccessToken: async (acc) => `tok-${acc.id}`,
+        inspectAccount: async (tok) => {
+          if (tok === "tok-acc-free") return { subscription: { status: "ok", tier: "free" }, history: { ok: true, enabled: true } };
+          if (tok === "tok-acc-hist-unknown") return { subscription: { status: "ok", tier: "pro" }, history: { ok: false, enabled: null } };
+          return { subscription: { status: "ok", tier: "pro" }, history: { ok: true, enabled: true } };
+        },
+        rawThinkingProbe: async (tok, { model, modeCategory, thinkingLevel }) => {
+          assert.equal(tok, "tok-acc-pro", "must skip free and unknown-history accounts");
+          const isRateLimited = thinkingLevel === 5;
+          const row = {
+            model,
+            reqMode: modeCategory,
+            reqThinking: thinkingLevel,
+            httpStatus: isRateLimited ? 429 : 200,
+            grpcStatus: isRateLimited ? 8 : 0,
+            streamEnded: true,
+            complete: !isRateLimited,
+            textLength: isRateLimited ? 0 : 3,
+            resolvedMode: modeCategory,
+            resolvedThinking: thinkingLevel,
+            attribution: thinkingLevel === 4 ? "Used Neon Medium model" : "Used Neon High model",
+            fallback: 0,
+            downgrade: 0,
+            elapsedMs: 10,
+            convId: `c_lvl_${thinkingLevel}`,
+          };
+          return { ...row, classification: classifyThinkingProbeRow(row) };
+        },
+        deleteConversation: async (_tok, convId) => {
+          deleted.push(convId);
+          return convId === "c_lvl_4" ? { ok: false, code: "DELETE_FAILED" } : { ok: true };
+        },
+      },
+    },
+  );
+  assert.equal(report.newLevelsDetected, false);
+  assert.equal(report.cleanupAttemptedCount, 3);
+  assert.equal(report.cleanedUpCount, 2);
+  assert.equal(report.cleanupFailedCount, 1);
+  assert.deepEqual(deleted, ["c_lvl_2", "c_lvl_4", "c_lvl_5"], "must abort level 6 after 429 on level 5");
+  assert.equal(report.models[0].rows.length, 3);
+  assert.ok(report.models[0].abortedReason);
+});
+
 test("probe CLI scripts render --help cleanly without network calls", () => {
   const h1 = execFileSync("node", ["scripts/probe-history-tempchat.mjs", "--help"], { encoding: "utf8" });
   assert.match(h1, /--toggle-history/);
   const h2 = execFileSync("node", ["scripts/probe-account-models.mjs", "--help"], { encoding: "utf8" });
   assert.match(h2, /--include-neon-low/);
+  const h3 = execFileSync("node", ["scripts/probe-thinking-levels.mjs", "-h"], { encoding: "utf8" });
+  assert.match(h3, /--include-deep-think/);
 });

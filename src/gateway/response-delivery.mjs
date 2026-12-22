@@ -208,10 +208,12 @@ export function createResponseDelivery(res, { route = 'chat', stream = false, in
   // labelled estimate over the caller request and the delivered output, never a
   // value read from Google.
   let cachedPromptChars = 0;
-  const setCachedPromptChars = (chars) => {
+  let cachedImageCount = 0;
+  const setCachedPromptChars = (chars, images = 0) => {
     cachedPromptChars = Number.isFinite(chars) && chars > 0 ? Math.floor(chars) : 0;
+    cachedImageCount = Number.isInteger(images) && images > 0 ? images : 0;
   };
-  const estimateUsage = (outputBytes = bytes + thoughtBytes) => estimateTokenUsage({ promptChars, imageCount, outputBytes, cachedPromptChars });
+  const estimateUsage = (outputBytes = bytes + thoughtBytes) => estimateTokenUsage({ promptChars, imageCount, outputBytes, cachedPromptChars, cachedImageCount });
   const output = [];
   const sendWire = async (chunk, onWrite = null) => {
     await write(res, chunk, signal, writeTimeoutMs, onWrite);
@@ -501,6 +503,7 @@ export function createResponseDelivery(res, { route = 'chat', stream = false, in
     if (!stream || res.destroyed || res.writableEnded) stopKeepalive();
     delete meta.annotations;
     cachedPromptChars = 0;
+    cachedImageCount = 0;
     content = ''; calls = []; bytes = 0; thoughtBytes = 0; publishedLength = 0; publishedBytes = 0; publishedThoughtBytes = 0; message = null; output.length = 0;
   }
   function attemptDisposition(error) {

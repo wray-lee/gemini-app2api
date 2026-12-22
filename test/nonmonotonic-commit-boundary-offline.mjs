@@ -103,5 +103,10 @@ try {
   for(const callback of [undefined,()=>({publishedBytes:-1,toolCallCount:0}),()=>{throw Error('unavailable');}]) {
     current=cases[0];await assert.rejects(provider.runTurn('synthetic',{model:'gemini-argon',messages:[{role:'user',content:'test'}]},()=>{}, {incrementalOutput:true,outputMode:'stream',...(callback?{getOutputCommitState:callback}:{})}),e=>e.code==='NON_MONOTONIC_NATIVE_RESPONSE'&&e.nativeEvidence?.nonMonotonicSite==='snapshot_stream');passed++;
   }
+  // Method-style getOutputCommitState must preserve `context` as its `this` receiver.
+  current=cases[0];
+  const receiverCtx={incrementalOutput:true,outputMode:'stream',feedback:{publishedBytes:0,toolCallCount:0},getOutputCommitState(){return this.feedback;}};
+  const methodRes=await provider.runTurn('synthetic',{model:'gemini-argon',messages:[{role:'user',content:'test'}]},()=>{},receiverCtx);
+  assert.equal(methodRes.content,revised);passed++;
   console.log(JSON.stringify({passed:true,cases:passed,realUpstreamRequests:0,callerToolExecutions:0,oneAttemptPerHttp:true,identityAndCommittedOutputGuardsPreserved:true}));
 } finally {clearTimeout(timer);app.server.closeAllConnections?.();await app.close();fs.rmSync(directory,{recursive:true,force:true});}

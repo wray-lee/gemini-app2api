@@ -33,6 +33,11 @@ test("real admin login, copyable key vault, revoke, cookie isolation and logout"
   await page.locator("#dialog-label").fill("Browser client");
   await page.locator("#dialog-confirm").click();
   await expect(page.locator("#created-key-secret")).toBeVisible();
+  await expect(page.locator("#action-dialog #dialog-toast")).toBeVisible();
+  await expect(page.locator("#action-dialog #dialog-toast")).toHaveAttribute("role", "status");
+  await expect(page.locator("#toast")).toBeHidden();
+  await page.locator("#copy-created-key").click();
+  await expect(page.locator("#action-dialog #dialog-toast")).toContainText("Copied to clipboard.");
   const key = await page.locator("#created-key-secret").textContent();
   expect(
     (await fetch(f.base + "/v1/models", { headers: { Authorization: "Bearer " + key } })).status,
@@ -126,11 +131,13 @@ test("account confirmation/cancel/removal, unknown quota, settings and sanitized
   await page.locator("#setting-timeoutMs").fill("92000");
   await page.locator("#save-settings").click();
   await expect(page.locator("#settings-feedback")).toBeVisible();
+  await expect(page.locator("#settings-feedback")).toBeFocused();
   expect(f.store.settings().timeoutMs).toBe(92000);
   await page.locator("#setting-maxConcurrent").fill("99999");
   await page.locator("#save-settings").click();
   await expect(page.locator("#settings-feedback")).toHaveAttribute("role", "alert");
   await page.locator("#discard-settings").click();
+  await expect(page.locator("#setting-timeoutMs")).toBeFocused();
   await page.locator("#advanced > summary").click();
   await page.locator("#load-diagnostics").click();
   await expect(page.locator("#diagnostics-output")).toBeVisible();

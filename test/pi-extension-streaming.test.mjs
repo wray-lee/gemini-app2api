@@ -197,6 +197,21 @@ test('stream() defaults to thinking_level 2 and AbortSignal produces aborted sto
   assert.equal(runs, 1);
   assert.equal(observedBody.thinkingLevel, 2);
   assert.equal(result.stopReason, 'aborted');
+
+  // reasoning: 'medium' and explicit thinking_level: 4 forward Robin Medium (4), while xhigh stays 2.
+  for (const [opts, expected] of [
+    [{ reasoning: 'medium' }, 4],
+    [{ thinking_level: 4 }, 4],
+    [{ reasoning: 'xhigh' }, 2],
+  ]) {
+    const c = new AbortController();
+    const h = makeFramesHandler((_token, config) => {
+      observedBody = config;
+      return { events: (async function* () { c.abort(); yield { type: 'end', httpStatus: 200, grpcStatus: 0 }; })(), cancel() {} };
+    });
+    await h.stream(geminiModel(), { messages: [{ role: 'user', content: 'Hi', timestamp: 1 }] }, { apiKey: 'fixture-token', signal: c.signal, ...opts }).result();
+    assert.equal(observedBody.thinkingLevel, expected);
+  }
 });
 
 test('gemini-auto streams with smartModelSelection=true, omits mode/thinking wire tags, and accepts dynamic resolved modes', async () => {
@@ -360,4 +375,37 @@ test('pi-gemini-app opt-in thought streaming: default OFF preserves retry, opt-i
   assert.equal(thirdMsg.content.some((b) => b.type === 'thinking'), false);
   assert.ok(notices.some((n) => /enabled/i.test(n.msg)));
   assert.ok(notices.some((n) => /disabled/i.test(n.msg)));
+
+  // 5. options.onResponse preserves `options` receiver, defers lookup until output starts, and isolates getter throws.
+  const optsWithReceiver = {
+    apiKey: 'fixture-token',
+    calls: 0,
+    onResponse() {
+      this.calls += 1;
+    },
+  };
+  const receiverMsg = await registeredProvider.streamSimple(model, context, optsWithReceiver).result();
+  assert.equal(receiverMsg.stopReason, 'stop');
+  assert.equal(optsWithReceiver.calls, 1);
+
+  const lateOpts = { apiKey: 'fixture-token', calls: 0 };
+  const lateStream = registeredProvider.streamSimple(model, context, lateOpts);
+  lateOpts.onResponse = function () { this.calls += 1; };
+  assert.equal((await lateStream.result()).stopReason, 'stop');
+  assert.equal(lateOpts.calls, 1);
+
+  const removedOpts = { apiKey: 'fixture-token', onResponse() { throw new Error('should not run'); } };
+  const removedStream = registeredProvider.streamSimple(model, context, removedOpts);
+  delete removedOpts.onResponse;
+  assert.equal((await removedStream.result()).stopReason, 'stop');
+
+  const throwingGetterOpts = {
+    apiKey: 'fixture-token',
+    get onResponse() {
+      throw new Error('getter boom');
+    },
+  };
+  const getterErrMsg = await registeredProvider.streamSimple(model, context, throwingGetterOpts).result();
+  assert.equal(getterErrMsg.stopReason, 'error');
+  assert.match(getterErrMsg.errorMessage || '', /getter boom/);
 });

@@ -16,8 +16,9 @@ test('routing and observed model evidence stay separate; absent readiness is unk
 
 test('human-readable units never replace or round the original millisecond value', () => {
   const f = fixture();
-  assert.match(f.readableMilliseconds(92000), /^92000 ms = 92 s/);
-  assert.match(f.readableMilliseconds(1234), /^1234 ms = 1\.234 s/);
+  assert.equal(f.readableMilliseconds(92000), '92000 ms = 92 s = 1.53 min');
+  assert.equal(f.readableMilliseconds(1234), '1234 ms = 1.234 s = 0.02 min');
+  assert.equal(f.readableMilliseconds(3600000), '3600000 ms = 3600 s = 60 min = 1 h');
   assert.equal(f.readableMilliseconds(''), 'Enter whole milliseconds.');
 });
 
@@ -542,4 +543,54 @@ test('Carbon is the fourth model: demo lists it, plan-gated on Free/Plus with it
   assert.match(css, /\.telemetry-grid \{\s*display: grid;\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
   assert.match(css, /\.telemetry-grid > :last-child:nth-child\(odd\) \{ grid-column: 1 \/ -1; \}/);
   assert.match(css, /@media \(min-width: 1700px\) \{\s*\.telemetry-grid \{ grid-template-columns: repeat\(5, minmax\(0, 1fr\)\); \}/);
+});
+
+test('subscription tier classifier, plan AND-filtering, plan search aliases, sorting, and dynamic document.title', () => {
+  const f = fixture();
+  const qRow = pct => ({ source: 'official', provider: 'google-robin', status: 'ok', usageRows: [{ label: 'Current usage', providerPercent: pct, percentMeaning: 'used' }] });
+  const accounts = [
+    { id: 'a-ultra', label: 'Zeta', enabled: true, status: 'ready', authenticationStatus: 'signed_in', subscription: { source: 'official', status: 'ok', tier: 'ultra_neon' }, quota: qRow(40) },
+    { id: 'a-pro', label: 'Beta', enabled: true, status: 'ready', authenticationStatus: 'signed_in', subscription: { source: 'official', status: 'ok', tier: 'pro', promo: 'jio' }, quota: qRow(15) },
+    { id: 'a-free', label: 'Alpha', enabled: true, status: 'cooldown', authenticationStatus: 'signed_in', subscription: { source: 'official', status: 'ok', tier: 'free', promo: 'student' }, quota: qRow(85) },
+    { id: 'a-err', label: 'Gamma', enabled: true, status: 'ready', authenticationStatus: 'signed_in', subscription: { source: 'official', status: 'error', tier: 'pro' }, quota: { source: 'unknown', usageRows: [] } },
+    { id: 'a-plus', label: 'Delta', enabled: true, status: 'ready', authenticationStatus: 'signed_in', subscription: { source: 'official', status: 'ok', tier: 'plus' }, quota: qRow(5) },
+  ];
+  assert.deepEqual(plain(f.SUBSCRIPTION_GROUP_ORDER), ['ultra', 'pro', 'plus', 'free', 'unknown']);
+  assert.deepEqual(accounts.map(f.accountSubscriptionKey), ['ultra', 'pro', 'free', 'unknown', 'plus']);
+
+  f.S.accounts = accounts;
+  // AND composition: plan + quick filter + search
+  f.S.accountPlan = 'pro';
+  f.S.accountQuickFilter = 'ready';
+  assert.deepEqual(f.filteredAccounts().map(a => a.id), ['a-pro']);
+  f.S.accountQuery = 'jio';
+  assert.deepEqual(f.filteredAccounts().map(a => a.id), ['a-pro']);
+  f.S.accountQuery = 'student';
+  assert.deepEqual(f.filteredAccounts().map(a => a.id), []);
+  f.S.accountPlan = ''; f.S.accountQuickFilter = '';
+  for (const [q, expected] of [['ultra', ['a-ultra']], ['plus', ['a-plus']], ['免費', ['a-free']], ['學生', ['a-free']], ['unknown', ['a-err']]]) {
+    f.S.accountQuery = q;
+    assert.deepEqual(f.filteredAccounts().map(a => a.id), expected, `search ${q}`);
+  }
+  f.S.accountQuery = '';
+  f.S.accountSort = 'usage_asc';
+  assert.deepEqual(plain(f.sortAccounts(accounts).map(a => a.id)), ['a-plus', 'a-pro', 'a-ultra', 'a-free', 'a-err']);
+  f.S.accountSort = 'usage_desc';
+  assert.deepEqual(plain(f.sortAccounts(accounts).map(a => a.id)), ['a-free', 'a-ultra', 'a-pro', 'a-plus', 'a-err']);
+  f.S.accountSort = 'name';
+  assert.deepEqual(plain(f.sortAccounts(accounts).map(a => a.id)), ['a-free', 'a-pro', 'a-plus', 'a-err', 'a-ultra']);
+
+  // Dynamic SPA document.title (WCAG 2.4.2)
+  f.S.authenticated = true; f.S.route = 'accounts'; f.S.lang = 'en';
+  f.applyPreferences();
+  assert.equal(f.document.title, 'Accounts · Gemini App2API');
+  f.S.route = 'keys'; f.S.lang = 'zh-HK';
+  f.applyPreferences();
+  assert.equal(f.document.title, 'API 金鑰 · Gemini App2API');
+  // Colloquial Cantonese cleanup & modern CSS guardrails
+  assert.doesNotMatch(source, /呢個係閘道文字簽名規則/);
+  assert.match(css, /scroll-padding-top:\s*var\(--sticky-offset/);
+  assert.match(css, /--sticky-offset:\s*124px/);
+  assert.match(css, /text-wrap:\s*balance/);
+  assert.match(css, /content-visibility:\s*auto/);
 });

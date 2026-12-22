@@ -7,6 +7,7 @@ import { PassThrough } from 'node:stream';
 import { createMcpAuthManager } from '../extensions/mcp/auth.js';
 import { createMcpFeatureSettingsStore } from '../extensions/mcp/settings.js';
 import { MCP_TOOL_DEFINITIONS } from '../extensions/mcp/tools.js';
+import { buildMcpToolDefinitions } from '../src/gateway/mcp-tools-schema.mjs';
 import { createMcpServer } from '../extensions/mcp/server.js';
 import {
   TINY_GIF,
@@ -94,6 +95,13 @@ test('ask_gemini, gemini_search, and gemini_quota work in direct mode and free-t
   assert.equal(seenTurns[1].accessToken, 'tok-refreshed');
   assert.equal(seenTurns[1].opts.thinkingLevel, 1);
   assert.equal(seenTurns[1].opts.images.length, 2);
+
+  // 1a. ask_gemini maps medium and numeric 4 to Robin Medium (thinkingLevel=4)
+  for (const rawThinking of ['medium', 4]) {
+    const medRes = await handlers.callTool('ask_gemini', { prompt: 'Medium check', model: 'gemini-neon', thinking_level: rawThinking });
+    assert.equal(medRes.isError, undefined, medRes.content?.[0]?.text);
+    assert.equal(seenTurns.at(-1).opts.thinkingLevel, 4);
+  }
 
   // 1b. ask_gemini accepts local .gif files (magic-byte detected) and inline data:image/gif URLs
   const gifPath = path.join(tmpDir, 'sample.gif');
@@ -555,6 +563,15 @@ test('ask_gemini defers thinking validation until the effective model is known: 
   const neon = await handlers.callTool('ask_gemini', { prompt: 'hi', model: 'gemini-neon', thinking_level: 3 });
   assert.equal(neon.isError, true);
   assert.match(neon.content?.[0]?.text ?? '', /Invalid `thinking_level`/);
+
+  // Public MCP schema: ask_gemini exposes 0/1/2/4 & medium; gemini_youtube omits medium & 4.
+  const toolsList = buildMcpToolDefinitions({ includeYoutube: true });
+  const askSchema = toolsList.find((t) => t.name === 'ask_gemini').inputSchema.properties.thinking_level;
+  const ytSchema = toolsList.find((t) => t.name === 'gemini_youtube').inputSchema.properties.thinking_level;
+  assert.deepEqual(askSchema.oneOf[0].enum, [0, 1, 2, 4]);
+  assert.ok(askSchema.oneOf[1].enum.includes('medium'));
+  assert.deepEqual(ytSchema.oneOf[0].enum, [0, 1, 2]);
+  assert.equal(ytSchema.oneOf[1].enum.includes('medium'), false);
 });
 
 test('Worker Subagent toggle disables ask_gemini, emits toolsChanged, blocks with [FEATURE_DISABLED], and restores cleanly', async (t) => {

@@ -1,5 +1,9 @@
 import crypto from 'node:crypto';
 import {
+  REASONING_EFFORT_LEVELS,
+  isSynchronousThinkingLevel,
+} from '../../src/openai-contract.mjs';
+import {
   createValidatedImageCache,
   MAX_IMAGES,
   MAX_IMAGE_BYTES,
@@ -135,7 +139,7 @@ export function createToolCodec() {
 
 export function resolveThinkingLevel(options = {}, { simple = false } = {}) {
   if (!simple && options?.thinking_level !== undefined) {
-    if (options.thinking_level === 0 || options.thinking_level === 1 || options.thinking_level === 2) {
+    if (isSynchronousThinkingLevel(options.thinking_level)) {
       return options.thinking_level;
     }
   }
@@ -143,9 +147,10 @@ export function resolveThinkingLevel(options = {}, { simple = false } = {}) {
   if (reasoning === undefined) {
     return simple ? 0 : 2;
   }
-  if (reasoning === 'off' || reasoning === 'minimal') return 0;
-  if (reasoning === 'low') return 1;
-  if (reasoning === 'medium' || reasoning === 'high' || reasoning === 'xhigh') return 2;
+  if (reasoning === 'off') return 0;
+  if (typeof reasoning === 'string' && Object.hasOwn(REASONING_EFFORT_LEVELS, reasoning)) {
+    return REASONING_EFFORT_LEVELS[reasoning];
+  }
   return simple ? 0 : 2;
 }
 

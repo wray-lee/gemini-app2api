@@ -227,10 +227,25 @@ export function createAccountAppDomHarness(t, {
       this.scrollWidth = 400;
       this.scrollHeight = 600;
     }
+    _detachChildren() {
+      const detach = (node) => {
+        if (!node || typeof node !== 'object') return;
+        if (docRef && docRef.activeElement === node) docRef.activeElement = null;
+        node.parentNode = null;
+        if (Array.isArray(node.children)) {
+          for (const c of node.children) detach(c);
+        }
+      };
+      for (const c of this.children) detach(c);
+    }
     set innerHTML(v) {
-      if (v === '') this.children = [];
+      if (v === '') {
+        this._detachChildren();
+        this.children = [];
+      }
     }
     set textContent(v) {
+      this._detachChildren();
       this.children = v ? [{ nodeType: 3, textContent: String(v) }] : [];
     }
     get textContent() {

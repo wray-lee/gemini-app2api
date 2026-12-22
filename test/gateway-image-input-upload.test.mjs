@@ -173,6 +173,45 @@ test('per-account blob cache isolates accounts and transparently re-uploads if a
   assert.equal(r4.status, 200);
   assert.equal(uploadedByToken.length, 3);
   assert.deepEqual(seenTurns.at(-1).blobs, ['blob_3']);
+
+  // Cached blob + continuation + HTTP 200/gRPC 9 MUST invalidate the stale blob key
+  // and rethrow without retrying the continuation handle inside NativeDirectProvider.
+  let contAttempts = 0;
+  f.app.provider.openTurn = (token, options) => {
+    contAttempts++;
+    seenTurns.push({ token, blobs: options.images.map(i => i.blobId), cont: Buffer.isBuffer(options.continuation) });
+    return {
+      cancel() {},
+      getSafeStatus() { return { httpStatus: 200, grpcStatus: 9, ended: true }; },
+      events: (async function* () { yield { type: 'end', httpStatus: 200, grpcStatus: 9 }; })(),
+    };
+  };
+  const body = { model: 'gemini-neon', messages: [user()] };
+  await assert.rejects(
+    () => f.app.provider.runTurn(f.app.accounts.list()[0].id, body, () => {}, {
+      continuation: { bytes: Buffer.from('cont_tok'), expectedConvId: 'c_1' },
+      deltaWire: { messages: [{ role: 'user', content: '[User]\n[Attached user image 1: image-1.png]' }], images: [{ kind: 'image', mimeType: 'image/png', data: PNG, width: 1, height: 1 }] },
+    }),
+    err => err.code === 'NATIVE_PRECONDITION_REQUIRED',
+  );
+  assert.equal(contAttempts, 1, 'continuation turn must NOT retry inner blobAttempt loop');
+  assert.equal(uploadedByToken.length, 3, 'continuation turn must not re-upload inside inner loop');
+  // Next Full Replay turn sees the evicted blob key and uploads a fresh blob once.
+  f.app.provider.openTurn = (token, options) => {
+    seenTurns.push({ token, blobs: options.images.map(i => i.blobId) });
+    return {
+      cancel() {},
+      getSafeStatus() { return { httpStatus: 200, grpcStatus: 0, ended: true }; },
+      events: (async function* () {
+        yield { type: 'frame', bytes: textFrame('Fresh blob ok', 3, 2) };
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      })(),
+    };
+  };
+  const rAfterEvict = await f.api('/v1/chat/completions', { method: 'POST', headers: { 'X-Session-ID': 's1' }, body: { messages: [user()] } });
+  assert.equal(rAfterEvict.status, 200);
+  assert.equal(uploadedByToken.length, 4, 'stale blob key must have been invalidated on continuation 412');
+  assert.deepEqual(seenTurns.at(-1).blobs, ['blob_4']);
 });
 
 test('bad images fail before auth; upload failure/missing IDs never starts generation or emits SSE', async t => {

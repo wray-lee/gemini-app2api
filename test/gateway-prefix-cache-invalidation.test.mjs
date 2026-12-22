@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolvePostCompleteGraceMs, DEFAULT_POST_COMPLETE_GRACE_MS, DEFAULT_MEDIA_CONTINUATION_POST_COMPLETE_GRACE_MS } from "../src/native-provider.mjs";
+import {
+  resolvePostCompleteGraceMs,
+  selectIdleDeadline,
+  DEFAULT_POST_COMPLETE_GRACE_MS,
+  DEFAULT_CONTINUATION_POST_COMPLETE_GRACE_MS,
+  DEFAULT_MEDIA_CONTINUATION_POST_COMPLETE_GRACE_MS,
+  NativeDirectProvider,
+} from "../src/native-provider.mjs";
 import {
   ContinuationCache,
   buildContinuationPlan,
@@ -364,12 +371,119 @@ test("complete_grace names incomplete, delta-hit rejection surfaces end-to-end, 
   assert.equal(f.app.overview().requests[0].nativeEvidence.wireEnded, false);
   assert.equal(f.app.overview().prefixCache.commitRejections.incomplete, 1);
 
-  assert.equal(resolvePostCompleteGraceMs({ hasImages: true, captureContinuation: true }), DEFAULT_MEDIA_CONTINUATION_POST_COMPLETE_GRACE_MS);
-  assert.equal(resolvePostCompleteGraceMs({ hasImages: false, captureContinuation: true }), DEFAULT_POST_COMPLETE_GRACE_MS);
+  assert.equal(DEFAULT_CONTINUATION_POST_COMPLETE_GRACE_MS, 15_000);
+  assert.equal(DEFAULT_MEDIA_CONTINUATION_POST_COMPLETE_GRACE_MS, 15_000);
+  assert.equal(resolvePostCompleteGraceMs({ hasImages: true, captureContinuation: true }), 15_000);
+  assert.equal(resolvePostCompleteGraceMs({ hasImages: false, captureContinuation: true }), 15_000);
   assert.equal(resolvePostCompleteGraceMs({ hasImages: true, captureContinuation: false }), DEFAULT_POST_COMPLETE_GRACE_MS);
+  assert.equal(resolvePostCompleteGraceMs({ hasImages: false, captureContinuation: false }), DEFAULT_POST_COMPLETE_GRACE_MS);
+  assert.equal(resolvePostCompleteGraceMs({ configuredGraceMs: DEFAULT_POST_COMPLETE_GRACE_MS, hasExplicitConfig: true, hasImages: false, captureContinuation: true }), DEFAULT_POST_COMPLETE_GRACE_MS);
+  assert.equal(resolvePostCompleteGraceMs({ configuredGraceMs: DEFAULT_POST_COMPLETE_GRACE_MS, hasExplicitConfig: true, hasImages: true, captureContinuation: true }), DEFAULT_POST_COMPLETE_GRACE_MS);
   assert.equal(resolvePostCompleteGraceMs({ configuredGraceMs: 20, hasImages: true, captureContinuation: true }), 20);
   assert.equal(resolvePostCompleteGraceMs({ configuredGraceMs: null, hasImages: true, captureContinuation: true }), null);
   assert.equal(resolvePostCompleteGraceMs({ configuredGraceMs: DEFAULT_POST_COMPLETE_GRACE_MS, hasContextOverride: true, hasImages: true, captureContinuation: true }), DEFAULT_POST_COMPLETE_GRACE_MS);
+  // Auto-widened 15s continuation grace must NOT widen post_tool_error recovery wait.
+  assert.deepEqual(
+    selectIdleDeadline({
+      verified: true,
+      hasText: true,
+      hasLiveToolError: false,
+      hasClosedToolError: true,
+      modelComplete: true,
+      modelCompleteAt: 1_000,
+      lastTextProgressAt: 1_000,
+      postCompleteGraceMs: 15_000,
+      postToolErrorCompleteCapMs: 2_000,
+      postToolIdleMs: 6_000,
+    }, 1_000),
+    { kind: "post_tool_error", ms: 2_000 },
+  );
+  // Auto-widened 15s grace caps to remaining turnDeadlineAt budget (-250ms) floored at base 2s
+  // (never shrinking pre-widening deadline behavior) and caps recoverable completed tool errors
+  // (streamingTool / requiredToolUnsatisfied) at postToolErrorCompleteCapMs (2s).
+  assert.deepEqual(
+    selectIdleDeadline({
+      verified: true,
+      hasText: true,
+      modelComplete: true,
+      modelCompleteAt: 1_000,
+      turnDeadlineAt: 4_000,
+      postCompleteAutoWidened: true,
+      postCompleteBaseGraceMs: 2_000,
+      postCompleteGraceMs: 15_000,
+      postToolErrorCompleteCapMs: 2_000,
+    }, 1_000),
+    { kind: "post_complete", ms: 2_750 },
+  );
+  assert.deepEqual(
+    selectIdleDeadline({
+      verified: true,
+      hasText: true,
+      modelComplete: true,
+      modelCompleteAt: 1_000,
+      turnDeadlineAt: 1_100,
+      postCompleteAutoWidened: true,
+      postCompleteBaseGraceMs: 2_000,
+      postCompleteGraceMs: 15_000,
+      postToolErrorCompleteCapMs: 2_000,
+    }, 1_000),
+    { kind: "post_complete", ms: 2_000 },
+  );
+  assert.deepEqual(
+    selectIdleDeadline({
+      verified: true,
+      hasText: true,
+      modelComplete: true,
+      modelCompleteAt: 1_000,
+      turnDeadlineAt: 121_000,
+      postCompleteAutoWidened: true,
+      postCompleteBaseGraceMs: 2_000,
+      postCompleteGraceMs: 15_000,
+      postToolErrorCompleteCapMs: 2_000,
+    }, 1_000),
+    { kind: "post_complete", ms: 15_000 },
+  );
+  for (const extra of [{ streamingTool: true }, { requiredToolUnsatisfied: true }]) {
+    assert.deepEqual(
+      selectIdleDeadline({
+        verified: true,
+        hasText: true,
+        modelComplete: true,
+        modelCompleteAt: 1_000,
+        turnDeadlineAt: 121_000,
+        postCompleteAutoWidened: true,
+        postCompleteBaseGraceMs: 2_000,
+        postCompleteGraceMs: 15_000,
+        postToolErrorCompleteCapMs: 2_000,
+        ...extra,
+      }, 1_000),
+      { kind: "post_complete", ms: 2_000 },
+    );
+  }
+  // Short timeoutMs (between 2s and 15s) with captureContinuation must finish cleanly instead of hitting 504.
+  const shortBudgetProv = new NativeDirectProvider(
+    { getValidAccessToken: async () => "tok" },
+    {
+      timeoutMs: 2_600,
+      openTurn: () => turnFromFrames([contFrame("c_short"), responseFrame("ok", { convId: "c_short", completed: true })], { hangAfter: true, end: null }),
+    },
+  );
+  const shortBudgetRes = await shortBudgetProv.runTurn("a1", { model: "gemini-neon", messages: [{ role: "user", content: "hi" }] }, () => {}, { captureContinuation: true });
+  assert.equal(shortBudgetRes.content, "ok");
+
+  // Explicit constructor postCompleteGraceMs: 2000 must stay 2000 (not auto-widened to 15s).
+  const explicitProv = new NativeDirectProvider(
+    { getValidAccessToken: async () => "tok" },
+    {
+      postCompleteGraceMs: 2_000,
+      openTurn: () => turnFromFrames([contFrame("c_exp"), responseFrame("ok", { convId: "c_exp", completed: true })], { hangAfter: true, end: null }),
+    },
+  );
+  const tStart = Date.now();
+  const explicitRes = await explicitProv.runTurn("a1", { model: "gemini-neon", messages: [{ role: "user", content: "hi" }] }, () => {}, { captureContinuation: true });
+  const explicitElapsed = Date.now() - tStart;
+  assert.equal(explicitRes.content, "ok");
+  assert.ok(explicitElapsed >= 1_800 && explicitElapsed < 5_000, `expected explicit 2s grace finish, got ${explicitElapsed}ms`);
 
   const ledger = "Hit-path rejection padding: " + "P".repeat(4000);
   let turnNum = 0;

@@ -1,13 +1,18 @@
 export const ACCOUNT_APP_CSS = `  :root {
+    color-scheme: light;
     --bg: var(--color-background-primary, #ffffff);
     --bg-card: var(--color-background-secondary, #f6f7f9);
     --bg-subtle: var(--color-background-tertiary, #eef0f4);
     --fg: var(--color-text-primary, #17191c);
     --fg-muted: var(--color-text-secondary, #5a6270);
-    --fg-faint: var(--color-text-tertiary, #7a8394);
+    --fg-faint: var(--color-text-tertiary, #5b6475);
     --border: var(--color-border-primary, #dfe3ea);
+    --border-control: var(--color-border-control, #767f8e);
     --border-subtle: var(--color-border-secondary, #eceff4);
     --accent: var(--color-ring-primary, #2563eb);
+    --accent-fill: #2563eb;
+    --accent-fg: #ffffff;
+    --switch-knob-off: #5a6270;
     --ok-bg: var(--color-background-success, #e8f7ee);
     --ok-fg: var(--color-text-success, #157347);
     --warn-bg: var(--color-background-warning, #fef3c7);
@@ -27,15 +32,20 @@ export const ACCOUNT_APP_CSS = `  :root {
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
+      color-scheme: dark;
       --bg: var(--color-background-primary, #14161a);
       --bg-card: var(--color-background-secondary, #1c1f26);
       --bg-subtle: var(--color-background-tertiary, #252932);
       --fg: var(--color-text-primary, #f1f3f7);
       --fg-muted: var(--color-text-secondary, #9aa3b2);
-      --fg-faint: var(--color-text-tertiary, #737c8c);
+      --fg-faint: var(--color-text-tertiary, #8e98a8);
       --border: var(--color-border-primary, #2e3440);
+      --border-control: var(--color-border-control, #6b7485);
       --border-subtle: var(--color-border-secondary, #242933);
       --accent: var(--color-ring-primary, #60a5fa);
+      --accent-fill: #2563eb;
+      --accent-fg: #ffffff;
+      --switch-knob-off: #f1f3f7;
       --ok-bg: var(--color-background-success, rgba(22, 163, 74, 0.18));
       --ok-fg: var(--color-text-success, #4ade80);
       --warn-bg: var(--color-background-warning, rgba(217, 119, 6, 0.2));
@@ -53,15 +63,20 @@ export const ACCOUNT_APP_CSS = `  :root {
     }
   }
   :root[data-theme="dark"] {
+    color-scheme: dark;
     --bg: var(--color-background-primary, #14161a);
     --bg-card: var(--color-background-secondary, #1c1f26);
     --bg-subtle: var(--color-background-tertiary, #252932);
     --fg: var(--color-text-primary, #f1f3f7);
     --fg-muted: var(--color-text-secondary, #9aa3b2);
-    --fg-faint: var(--color-text-tertiary, #737c8c);
+    --fg-faint: var(--color-text-tertiary, #8e98a8);
     --border: var(--color-border-primary, #2e3440);
+    --border-control: var(--color-border-control, #6b7485);
     --border-subtle: var(--color-border-secondary, #242933);
     --accent: var(--color-ring-primary, #60a5fa);
+    --accent-fill: #2563eb;
+    --accent-fg: #ffffff;
+    --switch-knob-off: #f1f3f7;
     --ok-bg: var(--color-background-success, rgba(22, 163, 74, 0.18));
     --ok-fg: var(--color-text-success, #4ade80);
     --warn-bg: var(--color-background-warning, rgba(217, 119, 6, 0.2));
@@ -78,6 +93,7 @@ export const ACCOUNT_APP_CSS = `  :root {
     --info-border: rgba(147, 197, 253, 0.3);
   }
   * { box-sizing: border-box; }
+  html { scroll-padding: 12px; }
   html, body {
     margin: 0;
     padding: 0;
@@ -88,10 +104,16 @@ export const ACCOUNT_APP_CSS = `  :root {
     line-height: 1.45;
     -webkit-font-smoothing: antialiased;
   }
+  body { overflow-wrap: break-word; }
   .wrap {
     padding: 14px;
     max-width: 560px;
     margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .main {
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -124,7 +146,9 @@ export const ACCOUNT_APP_CSS = `  :root {
     background: transparent;
     color: var(--fg-muted);
     border-radius: 6px;
-    padding: 2px 6px;
+    padding: 3px 7px;
+    min-height: 24px;
+    min-width: 24px;
     font-size: 11px;
     font-weight: 600;
     line-height: 1.4;
@@ -152,7 +176,7 @@ export const ACCOUNT_APP_CSS = `  :root {
     object-fit: contain;
     flex-shrink: 0;
   }
-  .title { font-weight: 650; font-size: 14px; letter-spacing: -0.01em; }
+  .title { margin: 0; font-weight: 650; font-size: 14px; letter-spacing: -0.01em; line-height: 1.3; }
   .subtitle { font-size: 11.5px; color: var(--fg-muted); }
   .pill {
     display: inline-flex;
@@ -184,9 +208,11 @@ export const ACCOUNT_APP_CSS = `  :root {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
   }
   .section-title {
+    margin: 0;
     font-size: 11.5px;
     font-weight: 650;
     text-transform: uppercase;
@@ -208,7 +234,7 @@ export const ACCOUNT_APP_CSS = `  :root {
   .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   button {
     appearance: none;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     background: var(--bg);
     color: var(--fg);
     border-radius: 8px;
@@ -227,7 +253,7 @@ export const ACCOUNT_APP_CSS = `  :root {
   button:active:not(:disabled) { transform: translateY(0.5px); }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   button:disabled { opacity: 0.55; cursor: not-allowed; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  button.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-fg); }
   button.primary:hover:not(:disabled) { opacity: 0.92; }
   button.danger { color: var(--err-fg); border-color: transparent; background: var(--err-bg); }
   button.danger:hover:not(:disabled) { border-color: var(--err-fg); }
@@ -257,6 +283,7 @@ export const ACCOUNT_APP_CSS = `  :root {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
+    flex-wrap: wrap;
     gap: 8px;
     font-size: 12px;
   }
@@ -267,13 +294,15 @@ export const ACCOUNT_APP_CSS = `  :root {
   .bar-fill.warn { background: var(--warn-fg); }
   .bar-fill.err { background: var(--err-fg); }
   details { border-top: 1px solid var(--border-subtle); padding-top: 8px; }
-  summary { font-size: 12px; color: var(--fg-muted); cursor: pointer; user-select: none; }
-  .input-row { display: flex; gap: 6px; margin-top: 8px; }
+  summary { font-size: 12px; color: var(--fg-muted); cursor: pointer; user-select: none; min-height: 24px; padding: 3px 0; }
+  .input-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .field-group .input-row { margin-top: 0; }
   input[type="text"],
+  input[type="url"],
   input[type="password"] {
     flex: 1;
     min-width: 0;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     background: var(--bg);
     color: var(--fg);
     border-radius: 8px;
@@ -281,8 +310,9 @@ export const ACCOUNT_APP_CSS = `  :root {
     font: inherit;
     font-size: 12px;
   }
-  input[type="text"]:focus,
-  input[type="password"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  input[type="text"]:focus-visible,
+  input[type="url"]:focus-visible,
+  input[type="password"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   .mode-bar {
     display: flex;
     flex-direction: column;
@@ -342,6 +372,7 @@ export const ACCOUNT_APP_CSS = `  :root {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
     padding: 6px 9px;
     border-radius: 8px;
@@ -369,15 +400,18 @@ export const ACCOUNT_APP_CSS = `  :root {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
     font-size: 12px;
   }
   .tier-quota-name { font-weight: 650; color: var(--fg); }
+  .dirty-note { font-size: 11.5px; font-weight: 600; color: var(--warn-fg); }
   .foot { font-size: 11px; color: var(--fg-faint); line-height: 1.45; }
   .account-identity {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 10px;
     padding: 8px 10px;
     border-radius: 9px;
@@ -388,9 +422,7 @@ export const ACCOUNT_APP_CSS = `  :root {
     font-size: 12.5px;
     font-weight: 650;
     color: var(--fg);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     min-width: 0;
   }
   .account-email.muted {
@@ -412,45 +444,47 @@ export const ACCOUNT_APP_CSS = `  :root {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 12px;
     padding: 8px 10px;
     border-radius: 9px;
     background: var(--bg);
     border: 1px solid var(--border-subtle);
   }
-  .feature-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .feature-info { min-width: 0; flex: 1 1 180px; display: flex; flex-direction: column; gap: 2px; }
   .feature-name { font-weight: 600; font-size: 12.5px; color: var(--fg); }
   .feature-desc { font-size: 11.5px; color: var(--fg-muted); line-height: 1.35; }
   .switch {
     position: relative;
     width: 38px;
-    height: 22px;
+    height: 24px;
     padding: 0;
     border-radius: 999px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     background: var(--bg-subtle);
     cursor: pointer;
     flex-shrink: 0;
     transition: background 0.15s ease, border-color 0.15s ease;
   }
   .switch[aria-checked="true"] {
-    background: var(--accent);
-    border-color: var(--accent);
+    background: var(--accent-fill);
+    border-color: var(--accent-fill);
   }
   .switch:disabled { opacity: 0.5; cursor: not-allowed; }
   .switch-knob {
     position: absolute;
-    top: 2px;
-    left: 2px;
+    top: 3px;
+    left: 3px;
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: #ffffff;
+    background: var(--switch-knob-off);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-    transition: transform 0.15s ease;
+    transition: transform 0.15s ease, background 0.15s ease;
   }
   .switch[aria-checked="true"] .switch-knob {
-    transform: translateX(16px);
+    background: var(--accent-fg);
+    transform: translateX(14px);
   }
   .models-details summary {
     cursor: pointer;
@@ -462,7 +496,9 @@ export const ACCOUNT_APP_CSS = `  :root {
   .models-details .chips { margin-top: 8px; }
   select {
     appearance: none;
-    border: 1px solid var(--border);
+    max-width: 100%;
+    min-width: 0;
+    border: 1px solid var(--border-control);
     background: var(--bg);
     color: var(--fg);
     border-radius: 8px;
@@ -477,7 +513,7 @@ export const ACCOUNT_APP_CSS = `  :root {
     background-repeat: no-repeat;
   }
   select:hover:not(:disabled) { border-color: var(--accent); }
-  select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   select:disabled { opacity: 0.55; cursor: not-allowed; }
   .terms-row {
     display: flex;
@@ -587,7 +623,21 @@ export const ACCOUNT_APP_CSS = `  :root {
     50% { opacity: 0.4; transform: scale(0.8); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .agy-pulse-dot { animation: none; }
+    .agy-pulse-dot, .spinner { animation: none; }
+    .bar-fill, .switch, .switch-knob, button { transition: none; }
+  }
+  @media (pointer: coarse) {
+    button,
+    input[type="text"],
+    input[type="url"],
+    input[type="password"],
+    select,
+    summary { min-height: 36px; }
+    .lang-btn { min-width: 32px; min-height: 36px; }
+    .agy-dismiss-btn { min-height: 36px; }
+    .switch { width: 44px; height: 28px; min-height: 28px; }
+    .switch-knob { top: 5px; left: 4px; }
+    .switch[aria-checked="true"] .switch-knob { transform: translateX(18px); }
   }
   .agy-restart-title {
     font-size: 13.5px;
@@ -644,6 +694,7 @@ export const ACCOUNT_APP_CSS = `  :root {
   }
   .agy-dismiss-btn {
     padding: 3px 8px;
+    min-height: 24px;
     font-size: 11px;
     background: var(--bg);
     border-color: var(--warn-border);
@@ -739,6 +790,7 @@ export const ACCOUNT_APP_CSS = `  :root {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
   }
   .agy-cli-code {
@@ -750,9 +802,10 @@ export const ACCOUNT_APP_CSS = `  :root {
     border-radius: 6px;
     overflow-x: auto;
     white-space: nowrap;
-    flex: 1;
+    flex: 1 1 180px;
     min-width: 0;
   }
+  .agy-cli-code:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .agy-bridge-ready {
     display: inline-flex;
     align-items: center;

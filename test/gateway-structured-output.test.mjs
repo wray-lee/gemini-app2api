@@ -244,7 +244,7 @@ test('Anthropic output_config effort maps to reasoning controls and format enfor
     assert.equal(normalizeResponsesRequest({ input: 'hi', output_config: oc }).body.thinking_level, 2);
   }
   // effort enum maps through the existing reasoning levels; 'max' clamps to 'xhigh' (level 2).
-  for (const [effort, level, echoed] of [['low', 1, 'low'], ['medium', 2, 'medium'], ['high', 2, 'high'], ['xhigh', 2, 'xhigh'], ['max', 2, 'xhigh']]) {
+  for (const [effort, level, echoed] of [['low', 1, 'low'], ['medium', 4, 'medium'], ['high', 2, 'high'], ['xhigh', 2, 'xhigh'], ['max', 2, 'xhigh']]) {
     const chat = normalizeChatRequest({ messages: [user], output_config: { effort } });
     assert.equal(chat.thinking_level, level);
     assert.equal(chat.reasoning_effort, echoed);

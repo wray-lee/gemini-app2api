@@ -613,11 +613,22 @@ export function resolveMaxImages(maxImages) {
   }
   return maxImages;
 }
+export function formatAttachmentMarker(kind, mimeType, index) {
+  const extension = (typeof mimeType === 'string' && Object.hasOwn(NATIVE_ATTACHMENT_EXTENSIONS, mimeType))
+    ? NATIVE_ATTACHMENT_EXTENSIONS[mimeType]
+    : kind;
+  return `\n[Attached user ${kind} ${index}: ${kind}-${index}.${extension}]\n`;
+}
 export function collectImageInputs(messages, resolvedImages, decodedCache, maxImages = MAX_IMAGES) {
   const limit = resolveMaxImages(maxImages);
   let total = 0;
-  const images = [], transcript = messages.map(message => {
-    if (!Array.isArray(message.content)) return message;
+  const images = [], messageAttachmentRanges = [];
+  const transcript = messages.map(message => {
+    const start = images.length;
+    if (!Array.isArray(message.content)) {
+      messageAttachmentRanges.push({ start, count: 0 });
+      return message;
+    }
     const content = message.content.map(part => {
       if (part.type === 'text') return part.text;
       if (part.type !== 'image_url' && part.type !== 'input_audio' && part.type !== 'video_url' && part.type !== 'file') fail('UNSUPPORTED_CONTENT_TYPE');
@@ -640,10 +651,10 @@ export function collectImageInputs(messages, resolvedImages, decodedCache, maxIm
       const kind = decoded.kind ?? attachmentKindForMime(mimeType) ?? 'image';
       if ((total += (data?.length ?? 0)) > MAX_TOTAL_IMAGE_BYTES) fail('IMAGES_TOO_LARGE', 413);
       images.push(data ? { kind, data, mimeType, ...(width !== undefined ? { width, height } : {}) } : { kind, ...decoded });
-      const extension = (typeof mimeType === 'string' && Object.hasOwn(NATIVE_ATTACHMENT_EXTENSIONS, mimeType)) ? NATIVE_ATTACHMENT_EXTENSIONS[mimeType] : kind;
-      return `\n[Attached user ${kind} ${images.length}: ${kind}-${images.length}.${extension}]\n`;
+      return formatAttachmentMarker(kind, mimeType, images.length);
     }).join('');
+    messageAttachmentRanges.push({ start, count: images.length - start });
     return { ...message, content };
   });
-  return { messages: transcript, images };
+  return { messages: transcript, images, messageAttachmentRanges };
 }

@@ -41,6 +41,28 @@ for (const width of [390, 1440]) test(`commercial console routes, mobile data an
   await page.locator('#snippet-python').focus(); await page.keyboard.press('Enter');
   await expect(page.locator('#snippet-python')).toBeFocused();
   await expect(page.locator('#client-snippet')).toContainText('extra_body');
+  await page.locator('#client-model').selectOption('gemini-auto');
+  await expect(page.locator('#client-snippet-help')).not.toContainText('requested thinking level 2');
+  await expect(page.locator('#client-snippet-help')).toContainText('gemini-auto');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('#nav-more-btn')).toBeVisible();
+  await page.locator('#nav-more-btn').click();
+  await expect(page.locator('#topbar-more-menu [data-more-route="models"]')).toHaveAttribute('aria-current', 'page');
+  await page.locator('#topbar-more-menu [data-more-route="prefix-cache"]').click();
+  await expect(page.locator('[data-page="prefix-cache"]')).toBeVisible();
+  for (const w of [390, 320]) {
+    await page.setViewportSize({ width: w, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const headerH = await page.locator('.topbar').evaluate(n => n.getBoundingClientRect().height);
+    expect(headerH).toBeLessThan(112);
+    await page.locator('#nav-more-btn').click();
+    const menuRect = await page.locator('#topbar-more-menu').evaluate(n => { const r = n.getBoundingClientRect(); return { left: r.left, right: r.right }; });
+    expect(menuRect.left).toBeGreaterThanOrEqual(0);
+    expect(menuRect.right).toBeLessThanOrEqual(w);
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await navigate(page, 'models');
   await page.reload(); await expect(page.locator('#client-snippet')).toBeVisible();
   await expect(page.locator('[data-page]')).toHaveAttribute('aria-busy', 'false');
   await navigate(page, 'requests');

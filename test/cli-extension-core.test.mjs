@@ -173,6 +173,13 @@ test('ask supports positional prompts, stdin piping, -- separator, --system-file
     assert.equal(typeof call.opts.onTextDelta, 'function');
   }
 
+  // -t 4 parses as numeric Medium (4)
+  {
+    const res = await runCli(['ask', '-t', '4', 'Medium check'], { toolHandlers });
+    assert.equal(res.code, 0);
+    assert.equal(seenCalls.at(-1).args.thinking_level, 4);
+  }
+
   // --json disables raw token streaming and emits structured JSON
   {
     const res = await runCli(['ask', '--json', '--', '-v is literal'], { toolHandlers });

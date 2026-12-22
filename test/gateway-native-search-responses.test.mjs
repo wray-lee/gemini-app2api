@@ -63,7 +63,7 @@ test("Responses JSON & SSE preserves validated answer, typed evidence, medium ef
   effortReq.reasoning = { effort: "medium" };
   const effortRes = await f.request("responses", effortReq);
   assert.equal(effortRes.status, 200);
-  assert.equal(effortRes.headers.get("x-requested-thinking-level"), "2");
+  assert.equal(effortRes.headers.get("x-requested-thinking-level"), "4");
   assert.equal(effortRes.headers.get("x-thinking-level"), "2");
   assert.equal(effortRes.headers.get("x-reasoning-effort"), "medium");
   assert.equal(f.seen[0].thinkingLevel, null);
@@ -141,10 +141,10 @@ test("Responses native_search naming Neon, Argon, Helium or Hydrogen returns the
   ];
   const f = await setupNativeSearchGateway(t);
   for (const [requestedModel, effort, reqLevel] of [
-    ["gemini-neon", "medium", 2],
+    ["gemini-neon", "medium", 4],
     ["gemini-argon", "low", 1],
     ["gemini-helium", "none", 0],
-    ["gemini-hydrogen", "medium", 2],
+    ["gemini-hydrogen", "medium", 4],
   ]) {
     for (const reported of [
       { mode: 6, thinking: 1, attribution: "Used auto model selection" },

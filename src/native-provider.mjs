@@ -1,265 +1,58 @@
-/** Product direct provider: one bounded native turn, no retries, execution or
- * unverified output. Full history replay only: continuation is intentionally OFF
- * and continuation:true is rejected until an owner/session-bound design exists.
+/** Product direct provider: bounded native turn (optional single stale-blob
+ * refresh on non-continuation turns; zero retries on continuation turns),
+ * owner/session-bound continuation delta support with Full Replay fallback,
+ * and no tool execution or unverified output.
  * This does not change the legacy provider, shared codecs or research transport.
  */
 import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { parse } from '../native-wire/protobuf.mjs';
-import { decodeClientGenerateResponseFields, decodeContinuationResponse, inspectNativeToolReports, MAX_NATIVE_TOOL_STATUS_REPORTS, NATIVE_PERSISTENT_CLIENT_VERSION } from '../native-wire/robin-current.mjs';
+import { MAX_NATIVE_TOOL_STATUS_REPORTS, NATIVE_PERSISTENT_CLIENT_VERSION } from '../native-wire/robin-current.mjs';
 import { ProtocolError, protocolError, compileToolPolicy, isCompiledToolPolicy, createToolCallSplitter, validateToolCompletion } from './tool-protocol.mjs';
 import { resolvePromptToolLimits } from './prompt-tool-schema.mjs';
 import { MODEL_ALIASES, MODEL_ATTRIBUTION, MODEL_MODES, MODEL_SPECS, NATIVE_MODELS, ATTRIBUTION_TESTS, PROMPT_MAX_BYTES, CANONICAL_BUILT, requiresAttribution, canonicalModel, normalizeChatRequest, normalizeResponsesRequest, buildCanonicalPrompt, writeChatResponse, writeResponsesResponse, temporaryChatForMode } from './openai-contract.mjs';
 import { RESPONSE_TOOL_IDENTITIES } from './responses-tool-namespaces.mjs';
 import { safeNativeEvidence } from './gateway/native-evidence.mjs';
-import { decodePassiveQuota, mergeQuotaObservation } from './gateway/quota.mjs';
+import { mergeQuotaObservation } from './gateway/quota.mjs';
 import { uploadNativeImages, createImageBlobCache, resolveNativeImageAttachments } from './gateway/image-upload.mjs';
 import { downloadRemoteImages } from './gateway/image-download.mjs';
 import { quotaDowngradeCode } from './gateway/quota-failover.mjs';
-import { inspectNativeOutput } from './gateway/output-recovery.mjs';
 import { TOOL_ERRORS, toolRecoveryInstruction } from './gateway/automatic-recovery.mjs';
 import { validateStructuredOutputText } from './gateway/structured-output.mjs';
 import { softErrorReason } from './gateway/soft-error.mjs';
 import { observeNative } from './gateway/native-diagnostic.mjs';
+import { NATIVE_RESPONSE_LIMITS as RESPONSE_LIMITS } from './gateway/native-response-limits.mjs';
+import { decodeContinuationHandle, frameInfo, safeFailure } from './gateway/native-frame.mjs';
+import {
+  ASYNC_DEEP_THINK_PLACEHOLDER_RE,
+  DEFAULT_POST_COMPLETE_GRACE_MS,
+  DEFAULT_CONTINUATION_POST_COMPLETE_GRACE_MS,
+  DEFAULT_MEDIA_CONTINUATION_POST_COMPLETE_GRACE_MS,
+  resolvePostCompleteGraceMs,
+  validateIdleMs,
+  resolveTurnIdleConfig,
+  selectIdleDeadline,
+  createIdleSnapshotClassifier,
+} from './gateway/native-idle.mjs';
+import {
+  commonPrefixBytes,
+  failWithEvidence,
+  createLiveStreamBuffer,
+  createThoughtBuffer,
+} from './gateway/native-stream-buffer.mjs';
 export { MODEL_ALIASES, MODEL_SPECS, NATIVE_MODELS, canonicalModel, normalizeChatRequest, normalizeResponsesRequest, writeChatResponse, writeResponsesResponse };
+export { DEFAULT_POST_COMPLETE_GRACE_MS, DEFAULT_CONTINUATION_POST_COMPLETE_GRACE_MS, DEFAULT_MEDIA_CONTINUATION_POST_COMPLETE_GRACE_MS, resolvePostCompleteGraceMs, selectIdleDeadline };
 
-import { NATIVE_RESPONSE_LIMITS as RESPONSE_LIMITS, MAX_CONTINUATION_BYTES, MAX_CONVERSATION_ID_LENGTH } from './gateway/native-response-limits.mjs';
-const MAX_THOUGHT_STREAM_BYTES = 1024 * 1024;
 const fail = (code, status = 502) => { throw protocolError(code, status); };
-// Diagnosis only: identifies which guard produced a non-monotonic failure. Byte counts
-// and booleans travel with the error; no text and no identifiers.
-const commonPrefixBytes = (prior, next) => {
-  const limit = Math.min(prior.length, next.length);
-  let i = 0;
-  while (i < limit && prior.charCodeAt(i) === next.charCodeAt(i)) i++;
-  return Buffer.byteLength(prior.slice(0, i));
-};
-const failWithEvidence = (code, evidence) => {
-  throw Object.assign(protocolError(code, 502), { nativeEvidence: evidence });
-};
-const utf8 = new TextDecoder('utf-8', { fatal: true });
-
-const ASYNC_DEEP_THINK_PLACEHOLDER_RE = /^\s*I'm on it\.\s*Responses with Deep Think can take some time, so check back in a bit\.\s*https?:\/\/googleusercontent\.com\/agentic_processing_chip\/\d+\s*$/i;
-const CLOSING_FENCE_LINE_RE = /^ {0,3}`{3,}/;
-const PENDING_TOOL_OPEN_RE = /^ {0,3}`{3,}[ \t]*t(?:o(?:o(?:l(?:_(?:c(?:a(?:l(?:l)?)?)?)?)?)?)?)?[ \t]*$/;
-
-/** Pure idle deadline selector for NativeDirectProvider.runTurn().
- * Preserves strict priority: an enabled lower-priority timer never runs while
- * a higher-priority condition matches with its own deadline disabled (null). */
-export const DEFAULT_POST_COMPLETE_GRACE_MS = 2_000;
-export const DEFAULT_MEDIA_CONTINUATION_POST_COMPLETE_GRACE_MS = 6_000;
-
-/** Multimodal turns (with uploaded images/files) take ~1.5-3.5s after modelComplete
- * for Google Robin to persist the media attachment before emitting HTTP/2 END_STREAM.
- * Widen the default 2s grace window to 6s only when continuation capture is armed and
- * no explicit custom/test grace override was supplied, so Turn 1 seeds cleanly without
- * adding latency to text-only turns or short-timer unit tests.
- */
-export function resolvePostCompleteGraceMs({
-  configuredGraceMs = DEFAULT_POST_COMPLETE_GRACE_MS,
-  hasContextOverride = false,
-  hasImages = false,
-  captureContinuation = false,
-} = {}) {
-  if (
-    configuredGraceMs !== null &&
-    hasImages &&
-    captureContinuation &&
-    !hasContextOverride &&
-    configuredGraceMs === DEFAULT_POST_COMPLETE_GRACE_MS
-  ) {
-    return DEFAULT_MEDIA_CONTINUATION_POST_COMPLETE_GRACE_MS;
-  }
-  return configuredGraceMs;
-}
-
-export function selectIdleDeadline(facts, now = Date.now()) {
-  if (!facts?.verified) return { kind: null, ms: null };
-  const elapsed = anchor => (anchor !== null && anchor !== undefined ? Math.max(0, now - anchor) : 0);
-  const completeRemaining = (facts.modelComplete && facts.postCompleteGraceMs !== null)
-    ? Math.max(0, facts.postCompleteGraceMs - elapsed(facts.modelCompleteAt))
-    : null;
-  if (facts.hasLiveToolError || facts.hasClosedToolError) {
-    const toolErrorRemaining = facts.hasLiveToolError
-      ? (facts.postToolIdleMs === null ? null : Math.max(0, (facts.liveToolErrorDeadline ?? now) - now))
-      : (facts.postToolIdleMs === null ? null : Math.max(0, facts.postToolIdleMs - elapsed(facts.lastTextProgressAt)));
-    if (toolErrorRemaining !== null && (completeRemaining === null || toolErrorRemaining <= completeRemaining)) {
-      return { kind: 'post_tool_error', ms: toolErrorRemaining };
-    }
-    if (completeRemaining !== null) {
-      return { kind: 'post_tool_error', ms: completeRemaining };
-    }
-    return { kind: null, ms: null };
-  }
-  if (facts.modelComplete && facts.hasText) {
-    return { kind: 'post_complete', ms: completeRemaining };
-  }
-  if (facts.hasLiveCalls && !facts.streamingTool) {
-    return {
-      kind: 'post_tool',
-      ms: facts.postToolIdleMs === null ? null : Math.max(0, facts.postToolIdleMs - elapsed(facts.lastTextProgressAt)),
-    };
-  }
-  if (facts.cleanOutput) {
-    if (facts.awaitingOptionalTool) {
-      const toolBudgetMs = facts.postOutputToolIdleMs === undefined ? facts.postOutputIdleMs : facts.postOutputToolIdleMs;
-      if (toolBudgetMs === null) return { kind: 'post_output', ms: null };
-      const progressAnchor = facts.lastGenerationProgressAt ?? facts.lastTextProgressAt;
-      const idleRemaining = Math.max(0, toolBudgetMs - elapsed(progressAnchor));
-      const maxHoldMs = facts.maxPostOutputThoughtHoldMs;
-      const capRemaining = (maxHoldMs !== null && maxHoldMs !== undefined && facts.lastTextProgressAt !== null && facts.lastTextProgressAt !== undefined)
-        ? Math.max(0, maxHoldMs - elapsed(facts.lastTextProgressAt))
-        : null;
-      return {
-        kind: 'post_output',
-        ms: capRemaining === null ? idleRemaining : Math.min(idleRemaining, capRemaining),
-      };
-    }
-    return {
-      kind: 'post_output',
-      ms: facts.postOutputIdleMs === null ? null : Math.max(0, facts.postOutputIdleMs - elapsed(facts.lastTextProgressAt)),
-    };
-  }
-  return { kind: null, ms: null };
-}
-function one(fields, number) {
-  const found = fields.filter(field => field.number === number);
-  if (found.length > 1) fail('INVALID_NATIVE_RESPONSE');
-  return found[0];
-}
-// Bounded, privacy-safe classification of why a 1014 continuation handle was
-// unusable. Long conversations grow the opaque payload past the 4 KiB cap, which
-// used to look exactly like "the upstream sent no handle at all" (seeds stay 0).
-function decodeContinuationHandle(bytes) {
-  if (!Buffer.isBuffer(bytes) || bytes.length > RESPONSE_LIMITS.frameBytes) return { handle: null, reason: null };
-  let outer;
-  try { outer = parse(bytes); } catch { return { handle: null, reason: null }; }
-  const ext = outer.find(field => field.number === 1014 && field.wire === 2);
-  if (!ext) return { handle: null, reason: null };
-  let decoded;
-  try { decoded = decodeContinuationResponse(ext.payload); } catch { return { handle: null, reason: 'malformed_handle' }; }
-  if (!decoded || !Buffer.isBuffer(decoded.bytes)) return { handle: null, reason: 'malformed_handle' };
-  if (typeof decoded.conversationId !== 'string' || decoded.conversationId.length === 0 || decoded.conversationId.length > MAX_CONVERSATION_ID_LENGTH) {
-    return { handle: null, reason: 'invalid_conv_id' };
-  }
-  if (decoded.bytes.length === 0) return { handle: null, reason: 'malformed_handle' };
-  if (decoded.bytes.length > MAX_CONTINUATION_BYTES) return { handle: null, reason: 'handle_too_large' };
-  return { handle: { conversationId: decoded.conversationId, bytes: decoded.bytes }, reason: null };
-}
-function extractContinuationHandle(bytes) {
-  return decodeContinuationHandle(bytes).handle;
-}
-function frameInfo(bytes, { includeThoughts = false, preferWrappedThought = false, nativeToolTurn = false, toolStatusRemaining = MAX_NATIVE_TOOL_STATUS_REPORTS } = {}) {
-  if (!Buffer.isBuffer(bytes) || bytes.length > RESPONSE_LIMITS.frameBytes) fail('INVALID_NATIVE_RESPONSE');
-  const wrapper = one(parse(bytes), 1003);
-  if (!wrapper) return null; // Opaque continuation handles deliberately ignored.
-  const client = one(parse(wrapper.payload), 1);
-  if (!client) return null;
-  const fields = parse(client.payload);
-  // Ambiguous evidence must not be resolved by a decoder's first/last field rule.
-  for (const n of [1, 9, 11, 30, 31, 41, 42]) one(fields, n);
-  const attribution = one(fields, 30);
-  if (attribution) {
-    if (attribution.wire !== 2 || attribution.payload.length > 4096) fail('INVALID_NATIVE_RESPONSE');
-    try { utf8.decode(attribution.payload); } catch { fail('INVALID_NATIVE_RESPONSE'); }
-  }
-  const info = decodeClientGenerateResponseFields(fields, { includeModels: false });
-  if (info.hasToolOperations) fail('UNSUPPORTED_NATIVE_TOOL_EVENT');
-  // Search/YouTube inspect typed reports in their buffered wrapper. Ordinary turns
-  // still request disableNativeTools (field 15=1) and isPersonalContextDisabled
-  // (field 39=1), but tolerate typed `google` grounding reports with no observed
-  // mutation or field-7 tool operations while rejecting all other native tools.
-  let toolStatusCount = 0;
-  let implicitGoogleReports = 0;
-  if (!nativeToolTurn && fields.some(f => f.number === 6 || f.number === 8)) {
-    let reports;
-    try { reports = inspectNativeToolReports(fields, 'google', toolStatusRemaining); }
-    catch { fail('UNSUPPORTED_NATIVE_TOOL_REPORT'); }
-    if (reports.unexpected > 0) fail('UNSUPPORTED_NATIVE_TOOL_REPORT');
-    toolStatusCount = reports.count;
-    implicitGoogleReports = reports.events.length;
-  }
-  info.toolStatusCount = toolStatusCount;
-  info.implicitGoogleReports = implicitGoogleReports;
-  for (const n of [9, 11]) {
-    const flag = one(fields, n);
-    if (flag && (flag.wire !== 0 || flag.payload.length !== 1 || flag.payload[0] > 1)) fail('INVALID_NATIVE_RESPONSE');
-  }
-  info.text = null;
-  info.responseId = null;
-  const model = one(fields, 1);
-  let modelFields = null;
-  if (model) {
-    if (model.wire !== 2) fail('INVALID_NATIVE_RESPONSE');
-    modelFields = parse(model.payload);
-    const responseId = one(modelFields, 1);
-    if (responseId) {
-      if (responseId.wire !== 2 || responseId.payload.length > 4096) fail('INVALID_NATIVE_RESPONSE');
-      info.responseId = utf8.decode(responseId.payload);
-    }
-    const display = one(modelFields, 2);
-    if (display) {
-      if (display.wire !== 2) fail('INVALID_NATIVE_RESPONSE');
-      const text = one(parse(display.payload), 1);
-      if (text) {
-        if (text.wire !== 2) fail('INVALID_NATIVE_RESPONSE');
-        info.text = utf8.decode(text.payload);
-      }
-    }
-    info.models = [{ responseId: info.responseId, text: info.text }];
-  }
-  let thoughtText = null;
-  let thoughtWrapped = false;
-  info.outputShape = inspectNativeOutput(
-    fields,
-    modelFields,
-    includeThoughts
-      ? {
-          includeThoughts: true,
-          preferWrappedThought,
-          onThoughtText: (value, meta) => {
-            thoughtText = value;
-            if (meta?.wrapped) thoughtWrapped = true;
-          },
-        }
-      : undefined,
-  );
-  if (thoughtText !== null) {
-    info.thoughtText = thoughtText;
-    if (thoughtWrapped) info.thoughtWrapped = true;
-  }
-  info.quotaObservation = decodePassiveQuota(client.payload, undefined, fields);
-  return info;
-}
-const TRANSPORT_ERRORS = new Set(['NATIVE_CONNECTION_FAILED', 'NATIVE_STREAM_FAILED', 'NATIVE_STREAM_RESET', 'NATIVE_STREAM_CLOSED_EARLY', 'NATIVE_HTTP_REJECTED', 'NATIVE_INVALID_STATUS', 'NATIVE_RECEIVE_LIMIT', 'NATIVE_FRAME_REJECTED', 'NATIVE_READER_BUSY']);
-function safeFailure(error) {
-  if (error instanceof ProtocolError) return error;
-  if (error?.code === 'NATIVE_QUOTA_EXHAUSTED') return protocolError('NATIVE_QUOTA_EXHAUSTED', 429);
-  if (error?.code === 'NATIVE_PERMISSION_OR_AUTH') return protocolError('NATIVE_PERMISSION_OR_AUTH', 403);
-  if (error?.code === 'NATIVE_CREDENTIAL_REQUIRED') return protocolError('NATIVE_CREDENTIAL_REQUIRED', 503);
-  if (error?.code === 'NATIVE_UPSTREAM_UNAVAILABLE') return protocolError('NATIVE_UPSTREAM_UNAVAILABLE', 503);
-  if (error?.code === 'ACCOUNT_LOGIN_REQUIRED') return protocolError('ACCOUNT_LOGIN_REQUIRED', 401);
-  if (error?.code === 'OAUTH_REFRESH_FAILED') return protocolError('OAUTH_REFRESH_FAILED', 502);
-  if (error?.code === 'REQUEST_CANCELLED') return protocolError('NATIVE_TURN_ABORTED', 499);
-  if (error?.code === 'NATIVE_TRANSPORT_ABORTED' || error?.name === 'AbortError') return protocolError('NATIVE_TURN_ABORTED', 499);
-  if (error?.code === 'NATIVE_TRANSPORT_TIMEOUT' || error?.code === 'NATIVE_TURN_TIMEOUT') return protocolError('NATIVE_TURN_TIMEOUT', 504);
-  if (error?.code === 'RESPONSE_TOO_LARGE') return protocolError('RESPONSE_TOO_LARGE', 502);
-  return protocolError(TRANSPORT_ERRORS.has(error?.code) ? error.code : 'NATIVE_TURN_FAILED', 502);
-}
-
-
-const validateIdleMs = (value, name) => {
-  if (value === null || value === undefined) return null;
-  if (!Number.isInteger(value) || value < 1 || value > 600_000) throw new TypeError(`invalid ${name}`);
-  return value;
-};
 const IDLE_TIMEOUT_SENTINEL = Symbol('IDLE_TIMEOUT_SENTINEL');
 export const EXECUTE_NATIVE_TURN = Symbol('executeNativeTurn');
 // Only the internal Search/YouTube transport wrapper owns report classification.
 export const INSPECTED_TOOL_REPORTS = Symbol('inspectedToolReports');
 
 export class NativeDirectProvider {
-  constructor(authManager, { openTurn, uploadImages = uploadNativeImages, downloadImages = downloadRemoteImages, deleteConversation = undefined, nativeToolRunner = undefined, blobCache = createImageBlobCache(), timeoutMs = 600_000, postCompleteGraceMs = DEFAULT_POST_COMPLETE_GRACE_MS, postToolIdleMs = 6_000, postOutputIdleMs = 15_000, postOutputToolIdleMs = undefined, maxPostOutputThoughtHoldMs = undefined, modelAlias = 'gemini-neon', continuation = false, allowTextSnapshotReplacement = false, allowAutoModel = false, persistentChat = false, onConversationObserved = undefined } = {}) {
+  #hasExplicitPostCompleteGraceMs = false;
+
+  constructor(authManager, options = {}) {
+    const { openTurn, uploadImages = uploadNativeImages, downloadImages = downloadRemoteImages, deleteConversation = undefined, nativeToolRunner = undefined, blobCache = createImageBlobCache(), timeoutMs = 600_000, postCompleteGraceMs = DEFAULT_POST_COMPLETE_GRACE_MS, postToolIdleMs = 6_000, postOutputIdleMs = 15_000, postOutputToolIdleMs = undefined, maxPostOutputThoughtHoldMs = undefined, modelAlias = 'gemini-neon', continuation = false, allowTextSnapshotReplacement = false, allowAutoModel = false, persistentChat = false, onConversationObserved = undefined } = options;
     if (!authManager || typeof authManager.getValidAccessToken !== 'function') throw new TypeError('authManager.getValidAccessToken required');
     if (typeof openTurn !== 'function') throw new TypeError('openTurn required');
     if (typeof uploadImages !== 'function') throw new TypeError('uploadImages required');
@@ -285,6 +78,7 @@ export class NativeDirectProvider {
     if (!allowedModels.includes(resolvedAlias)) throw protocolError('UNSUPPORTED_MODEL', 400);
     this.authManager = authManager; this.openTurn = openTurn; this.uploadImages = uploadImages; this.timeoutMs = timeoutMs;
     this.postCompleteGraceMs = resolvedPostCompleteGraceMs;
+    this.#hasExplicitPostCompleteGraceMs = options.postCompleteGraceMs !== undefined;
     this.postToolIdleMs = resolvedPostToolIdleMs;
     this.postOutputIdleMs = resolvedPostOutputIdleMs;
     this.postOutputToolIdleMs = resolvedPostOutputToolIdleMs;
@@ -369,26 +163,13 @@ export class NativeDirectProvider {
   async [EXECUTE_NATIVE_TURN](accountId, body, onDelta = () => {}, context = {}) {
     const timeoutMs = context.timeoutMs ?? this.timeoutMs;
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600000) fail('INVALID_TIMEOUT', 400);
-    const postCompleteGraceMs = context.postCompleteGraceMs === undefined
-      ? this.postCompleteGraceMs
-      : validateIdleMs(context.postCompleteGraceMs, 'postCompleteGraceMs');
-    const postToolIdleMs = context.postToolIdleMs === undefined
-      ? this.postToolIdleMs
-      : validateIdleMs(context.postToolIdleMs, 'postToolIdleMs');
-    const postOutputIdleMs = context.postOutputIdleMs === undefined
-      ? this.postOutputIdleMs
-      : validateIdleMs(context.postOutputIdleMs, 'postOutputIdleMs');
-    const configuredPostOutputToolIdleMs = context.postOutputToolIdleMs !== undefined
-      ? validateIdleMs(context.postOutputToolIdleMs, 'postOutputToolIdleMs')
-      : this.postOutputToolIdleMs;
-    const postOutputToolIdleMs = configuredPostOutputToolIdleMs !== undefined
-      ? configuredPostOutputToolIdleMs
-      : (postOutputIdleMs === null ? null : Math.max(postOutputIdleMs, 45_000));
-    const maxPostOutputThoughtHoldMs = context.maxPostOutputThoughtHoldMs !== undefined
-      ? validateIdleMs(context.maxPostOutputThoughtHoldMs, 'maxPostOutputThoughtHoldMs')
-      : this.maxPostOutputThoughtHoldMs !== undefined
-        ? this.maxPostOutputThoughtHoldMs
-        : (postOutputToolIdleMs === null ? null : Math.min(600_000, postOutputToolIdleMs * 3));
+    const {
+      postCompleteGraceMs,
+      postToolIdleMs,
+      postOutputIdleMs,
+      postOutputToolIdleMs,
+      maxPostOutputThoughtHoldMs,
+    } = resolveTurnIdleConfig(context, this);
     const openTurn = typeof context.openTurn === 'function' ? context.openTurn : this.openTurn;
     const allowTextSnapshotReplacement = typeof context.allowTextSnapshotReplacement === 'boolean'
       ? context.allowTextSnapshotReplacement
@@ -425,7 +206,19 @@ export class NativeDirectProvider {
       observedConversations.add(conversationId);
       this.onConversationObserved?.(accountId, conversationId);
     };
-    if (
+    const hasDeltaWire =
+      continuationRequest &&
+      !recoveryInstruction &&
+      context.deltaWire &&
+      typeof context.deltaWire === 'object' &&
+      Array.isArray(context.deltaWire.messages) &&
+      context.deltaWire.messages.length === 1;
+    if (hasDeltaWire) {
+      const deltaImages = Array.isArray(context.deltaWire.images) ? context.deltaWire.images : [];
+      if (deltaImages.some(image => image?.url)) fail('UNSUPPORTED_CONTINUATION_MEDIA', 400);
+      messages = context.deltaWire.messages;
+      images = deltaImages;
+    } else if (
       continuationRequest &&
       Array.isArray(context.wireMessages) &&
       context.wireMessages.length === 1 &&
@@ -438,10 +231,15 @@ export class NativeDirectProvider {
     }
     const effectivePostCompleteGraceMs = resolvePostCompleteGraceMs({
       configuredGraceMs: postCompleteGraceMs,
+      hasExplicitConfig: this.#hasExplicitPostCompleteGraceMs,
       hasContextOverride: context.postCompleteGraceMs !== undefined,
       hasImages: images.length > 0,
       captureContinuation,
     });
+    const postCompleteAutoWidened = effectivePostCompleteGraceMs !== postCompleteGraceMs;
+    const postToolErrorCompleteCapMs = postCompleteAutoWidened
+      ? postCompleteGraceMs
+      : effectivePostCompleteGraceMs;
     const autoSearch = Boolean(body.native_search) && body.model === 'gemini-auto';
     const isAutoModel = body.model === 'gemini-auto';
     const modeCategory = isAutoModel ? null : MODEL_MODES[body.model];
@@ -463,15 +261,15 @@ export class NativeDirectProvider {
     const abort = () => stop(context.signal?.reason?.code === 'REQUEST_DEADLINE'
       ? protocolError('NATIVE_TURN_TIMEOUT', 504) : protocolError('NATIVE_TURN_ABORTED', 499));
     context.signal?.addEventListener('abort', abort, { once: true });
+    const turnDeadlineAt = Date.now() + timeoutMs;
     timer = setTimeout(() => stop(protocolError('NATIVE_TURN_TIMEOUT', 504)), timeoutMs);
     const bounded = promise => Promise.race([promise, deadline]);
     // Attribution requirements are declared once in openai-contract.
     const requiredAttribution = requiresAttribution(body.model) ? ATTRIBUTION_TESTS[MODEL_ATTRIBUTION[body.model]] : null;
     let rawText = '', frames = 0, received = 0, observedMode = null, observedThinking = null;
     let modelComplete = false, modelCompleteAt = null, lastTextProgressAt = null, lastGenerationProgressAt = null, ended = false, grpc = null, httpStatus = null, downgrade = false, phase = 'auth';
-    let thoughtHighWaterBytes = 0, allowThoughtRebase = false;
     const includeThoughts = context.includeThoughts === true && !body.native_search && !body.native_youtube;
-    let reasoningContent = '', thoughtSnapshot = '', reasoningBytes = 0, sentReasoningLength = 0, thoughtEmissionDisabled = false, thoughtWrapped12_1_1 = false;
+    const thoughtBuffer = createThoughtBuffer({ includeThoughts });
     let observedFallback = null, downgradeReason = null, observedAttribution = null;
     const attributionMatches = value => requiredAttribution === null || requiredAttribution(value);
     const attributionVerified = () => attributionMatches(observedAttribution);
@@ -500,7 +298,7 @@ export class NativeDirectProvider {
       requestedThinkingLevel: body.thinking_level, ignoredTokenParameters: ['max_tokens', 'max_completion_tokens'].filter(key => body[key] !== undefined),
       ...((body.reasoning_effort ?? body.reasoning?.effort) === undefined ? {} : { requestedReasoningEffort: body.reasoning_effort ?? body.reasoning?.effort }) };
     const makeSplitter = () => createToolCallSplitter({ policy, stripGroundingSpans: !body.response_format });
-    let liveSplitter = incremental ? makeSplitter() : null, liveItems = [], liveContent = '', livePreCallContent = '', liveCalls = [], publishedContent = '', publishedCalls = 0, liveSyncedLength = 0, liveToolError = null, liveToolErrorTailStart = 0, liveToolErrorDeadline = null, validatedIdleOutput = null, readExit = 'none', sinkFailed = false;
+    let validatedIdleOutput = null, readExit = 'none', sinkFailed = false;
     const deliver = async event => {
       try { await onDelta(event); }
       catch (error) { sinkFailed = true; throw error; }
@@ -515,132 +313,23 @@ export class NativeDirectProvider {
         }
       }
     };
-    // The sink owns the commit boundary: provider-published text may still be held.
-    // Missing/invalid feedback is conservative for streaming callers.
-    const committedOutput = () => {
-      if (typeof context.getOutputCommitState === 'function') try {
-        const state = context.getOutputCommitState();
-        if (Number.isSafeInteger(state?.publishedBytes) && state.publishedBytes >= 0 &&
-            Number.isSafeInteger(state?.toolCallCount) && state.toolCallCount >= 0) return state;
-      } catch { /* Fall back to the stricter provider-published boundary. */ }
-      return context.outputMode === 'buffered'
-        ? { publishedBytes: 0, toolCallCount: 0, streamCommitted: false }
-        : {
-            publishedBytes: Buffer.byteLength(publishedContent),
-            toolCallCount: publishedCalls,
-            streamCommitted: sentReasoningLength > 0,
-          };
-    };
-    // Gemini App may revise a same-id snapshot mid-stream, including inside tool_call
-    // bodies. With deferToolCalls, calls (and any text after the first call) are held
-    // until the turn is final so callers never receive draft calls that upstream rewrites.
-    const deferCalls = incremental && context.deferToolCalls === true;
-    const visibleText = (hasCalls, preCallContent, content, splitter, final) => {
-      if (!deferCalls || final) return content + splitter.preview();
-      if (hasCalls) return preCallContent;
-      return preCallContent + splitter.preview();
-    };
-    // Same-id revision after output was committed: accept it only if replaying the new
-    // snapshot reproduces everything already delivered (visible text prefix + identical calls).
-    // A recoverable TOOL_ERRORS failure in an unpublished tail is deferred so a subsequent
-    // same-id revision can still repair the draft without leaking old held calls.
-    const tryRebaseLive = nextText => {
-      let splitter = makeSplitter();
-      let items;
-      let rebaseToolError = null;
-      try {
-        items = splitter.push(nextText);
-      } catch (splitError) {
-        if (!TOOL_ERRORS.has(splitError?.code)) return false;
-        const replay = makeSplitter();
-        items = [];
-        for (let pos = 0; pos < nextText.length;) {
-          const nl = nextText.indexOf('\n', pos);
-          const end = nl < 0 ? nextText.length : nl + 1;
-          try {
-            items.push(...replay.push(nextText.slice(pos, end)));
-          } catch (lineErr) {
-            if (!TOOL_ERRORS.has(lineErr?.code)) return false;
-            rebaseToolError = lineErr;
-            break;
-          }
-          pos = end;
-        }
-        if (!rebaseToolError) return false;
-        splitter = replay;
-      }
-      let content = '';
-      let preCallContent = '';
-      const calls = [];
-      for (const item of items) {
-        if (item.type === 'content') {
-          content += item.text;
-          if (calls.length === 0) preCallContent += item.text;
-        } else calls.push(item.call);
-      }
-      if (calls.length < publishedCalls) return false;
-      for (let i = 0; i < publishedCalls; i++) {
-        if (calls[i].function.name !== liveCalls[i].function.name || calls[i].function.arguments !== liveCalls[i].function.arguments) return false;
-      }
-      if (!visibleText(calls.length > 0, preCallContent, content, splitter, false).startsWith(publishedContent)) return false;
-      // Preserve IDs of calls that were already delivered.
-      let callIndex = 0;
-      for (const item of items) {
-        if (item.type === 'call') {
-          if (callIndex < publishedCalls) item.call = liveCalls[callIndex];
-          calls[callIndex] = item.call;
-          callIndex++;
-        }
-      }
-      liveSplitter = splitter;
-      liveItems = items;
-      liveContent = content;
-      livePreCallContent = preCallContent;
-      liveCalls = calls;
-      liveSyncedLength = nextText.length;
-      if (rebaseToolError) {
-        liveToolError = rebaseToolError;
-        liveToolErrorTailStart = Number.isInteger(rebaseToolError.postFenceOffset) ? rebaseToolError.postFenceOffset : nextText.length;
-        liveToolErrorDeadline = postToolIdleMs === null ? null : Date.now() + postToolIdleMs;
-      } else {
-        liveToolError = null;
-        liveToolErrorTailStart = 0;
-        liveToolErrorDeadline = null;
-      }
-      return true;
-    };
-    const publish = async (items, { final = false } = {}) => {
-      for (const item of items) {
-        liveItems.push(item);
-        if (item.type === 'content') {
-          liveContent += item.text;
-          if (liveCalls.length === 0) livePreCallContent += item.text;
-        } else {
-          liveCalls.push(item.call);
-        }
-      }
-      const text = visibleText(liveCalls.length > 0, livePreCallContent, liveContent, liveSplitter, final);
-      if (!text.startsWith(publishedContent)) {
-        const committed = committedOutput();
-        if (snapshotId === null || committed.publishedBytes || committed.toolCallCount || committed.streamCommitted === true) failWithEvidence('NON_MONOTONIC_NATIVE_RESPONSE', {
-          phase: 'output', nonMonotonicSite: 'provider_publish', sameResponseIdentity: snapshotId !== null,
-          snapshotPriorBytes: Buffer.byteLength(publishedContent), snapshotNextBytes: Buffer.byteLength(text),
-          snapshotCommonPrefixBytes: commonPrefixBytes(publishedContent, text), ...committed });
-        await deliver({ reset: true, sameResponseIdentity: true, response: identity });
-        publishedContent = ''; publishedCalls = 0;
-      }
-      if (text.length > publishedContent.length) {
-        const content = text.slice(publishedContent.length);
-        await deliver({ content, response: { ...identity, thinkingLevel: observedThinking } });
-        publishedContent = text;
-      }
-      while ((!deferCalls || final) && publishedCalls < liveCalls.length) {
-        if (body.parallel_tool_calls === false && publishedCalls >= 1) fail('PARALLEL_TOOL_CALLS_DISABLED');
-        const call = liveCalls[publishedCalls];
-        await deliver({ call, response: { ...identity, thinkingLevel: observedThinking } });
-        publishedCalls++;
-      }
-    };
+    const liveStream = createLiveStreamBuffer({
+      incremental,
+      deferToolCalls: context.deferToolCalls === true,
+      parallelToolCalls: body.parallel_tool_calls,
+      postToolIdleMs,
+      outputMode: context.outputMode,
+      getOutputCommitState: typeof context.getOutputCommitState === 'function'
+        ? () => context.getOutputCommitState()
+        : null,
+      makeSplitter,
+      identity,
+      deliver,
+      isSinkFailed: () => sinkFailed,
+      getSnapshotId: () => snapshotId,
+      getObservedThinking: () => observedThinking,
+      hasSentReasoning: () => thoughtBuffer.hasSentReasoning,
+    });
     try {
       if (persistentTurn && continuationRequest) observeConversation(continuationRequest.expectedConvId);
       if (images.some(image => image.url)) {
@@ -694,82 +383,43 @@ export class NativeDirectProvider {
           ...(context.nativeDiagnostic ? { diagnostic: context.nativeDiagnostic } : {}) });
         iterator = turn.events[Symbol.asyncIterator]();
         try {
-      let cachedFallbackText = null, cachedFallbackRevision = -1, cachedFallbackComplete = null, cachedFallbackResult = { kind: 'none' };
-      const probeFullRawText = () => {
-        if (cachedFallbackText === rawText && cachedFallbackRevision === revisionCount && cachedFallbackComplete === modelComplete) return cachedFallbackResult;
-        cachedFallbackText = rawText;
-        cachedFallbackRevision = revisionCount;
-        cachedFallbackComplete = modelComplete;
-        if (!rawText.trim() || ASYNC_DEEP_THINK_PLACEHOLDER_RE.test(rawText)) {
-          return (cachedFallbackResult = { kind: 'none' });
-        }
-        let probeItems;
-        let probeSuppressed = false;
-        try {
-          const probe = makeSplitter();
-          probeItems = [...probe.push(rawText), ...probe.flush({ interrupted: !modelComplete })];
-          probeSuppressed = probe.suppressed;
-        } catch (probeError) {
-          if (probeError?.code === 'TRUNCATED_TOOL_CALL') return (cachedFallbackResult = { kind: 'streaming_tool' });
-          if (TOOL_ERRORS.has(probeError?.code)) return (cachedFallbackResult = { kind: 'closed_tool_error', error: probeError });
-          return (cachedFallbackResult = { kind: 'none' });
-        }
-        if (liveCalls.length > 0) return (cachedFallbackResult = { kind: 'none', suppressed: probeSuppressed });
-        try {
-          const probeCalls = probeItems.filter(it => it.type === 'call').map(it => it.call);
-          let probeContent = probeItems.filter(it => it.type === 'content').map(it => it.text).join('');
-          if (!outputShape.nativeStructuredOutputPresent && softErrorReason(probeContent, body, probeCalls.length)) return (cachedFallbackResult = { kind: 'none', suppressed: probeSuppressed });
-          if (body.parallel_tool_calls === false && probeCalls.length > 1) return (cachedFallbackResult = { kind: 'none', suppressed: probeSuppressed });
-          validateToolCompletion(probeCalls, policy);
-          if (!probeCalls.length && !probeContent.trim()) return (cachedFallbackResult = { kind: 'none', suppressed: probeSuppressed });
-          if (body.response_format && !probeCalls.length) probeContent = validateStructuredOutputText(probeContent, body.response_format);
-          return (cachedFallbackResult = { kind: 'clean_output', hasCalls: probeCalls.length > 0, suppressed: probeSuppressed, content: probeContent, calls: probeCalls, items: probeItems });
-        } catch {
-          return (cachedFallbackResult = { kind: 'none', suppressed: probeSuppressed });
-        }
-      };
-      // O(1) incremental idle classification for streaming turns via liveSplitter.state;
-      // only falls back to full probe when a pending closing fence lacks trailing LF or !incremental.
-      const classifyIdleSnapshot = () => {
-        if (!rawText.trim() || ASYNC_DEEP_THINK_PLACEHOLDER_RE.test(rawText)) return { kind: 'none' };
-        if (!liveSplitter) return probeFullRawText();
-        const state = liveSplitter.state;
-        const lastLf = rawText.lastIndexOf('\n');
-        const trailingLine = lastLf < 0 ? rawText : rawText.slice(lastLf + 1);
-        if (state === 'tool_fence') {
-          if (trailingLine && CLOSING_FENCE_LINE_RE.test(trailingLine)) return probeFullRawText();
-          return { kind: 'streaming_tool' };
-        }
-        if (state === 'text' && trailingLine && PENDING_TOOL_OPEN_RE.test(trailingLine)) {
-          return { kind: 'streaming_tool' };
-        }
-        if (liveCalls.length > 0) return { kind: 'none' };
-        if (policy.choice === 'required' || policy.forced) return { kind: 'none' };
-        const candidateText = liveContent + liveSplitter.preview();
-        if (!candidateText.trim()) return { kind: 'none' };
-        if (!outputShape.nativeStructuredOutputPresent && softErrorReason(candidateText, body, 0)) return { kind: 'none' };
-        return { kind: 'clean_output', hasCalls: false };
-      };
+      const { probeFullRawText, classifyIdleSnapshot } = createIdleSnapshotClassifier({
+        body,
+        policy,
+        outputShape,
+        makeSplitter,
+        getRawText: () => rawText,
+        getRevisionCount: () => revisionCount,
+        getModelComplete: () => modelComplete,
+        getLiveIdleState: text => liveStream.inspectIdleState(text),
+        getLiveCallCount: () => liveStream.calls.length,
+      });
       const nextEventWithIdle = async () => {
         const verified = !downgrade && !outputShape.nativeRefusalPresent && modeMatches(observedMode) && attributionVerified();
-        const snap = (verified && !liveToolError) ? classifyIdleSnapshot() : { kind: 'none' };
-        const hasParsedCalls = liveCalls.length > 0 || snap.hasCalls === true;
+        const snap = (verified && !liveStream.toolError) ? classifyIdleSnapshot() : { kind: 'none' };
+        const hasParsedCalls = liveStream.calls.length > 0 || snap.hasCalls === true;
         const awaitingOptionalTool = policy.enabled && policy.choice === 'auto' && !hasParsedCalls;
+        const requiredToolUnsatisfied = Boolean(policy.enabled && (policy.choice === 'required' || policy.forced) && !hasParsedCalls);
         const { kind: idleKind, ms: idleMs } = selectIdleDeadline({
           verified,
           hasText: rawText.trim().length > 0,
-          hasLiveToolError: Boolean(liveToolError),
+          hasLiveToolError: Boolean(liveStream.toolError),
           hasClosedToolError: snap.kind === 'closed_tool_error',
           modelComplete,
           hasLiveCalls: hasParsedCalls,
           streamingTool: snap.kind === 'streaming_tool',
+          requiredToolUnsatisfied,
           cleanOutput: snap.kind === 'clean_output' && !hasParsedCalls,
           awaitingOptionalTool,
-          liveToolErrorDeadline,
+          liveToolErrorDeadline: liveStream.toolErrorDeadline,
           lastTextProgressAt,
           lastGenerationProgressAt,
           modelCompleteAt,
+          turnDeadlineAt,
+          postCompleteAutoWidened,
+          postCompleteBaseGraceMs: postCompleteGraceMs,
           postCompleteGraceMs: effectivePostCompleteGraceMs,
+          postToolErrorCompleteCapMs,
           postToolIdleMs,
           postOutputIdleMs,
           postOutputToolIdleMs,
@@ -805,9 +455,9 @@ export class NativeDirectProvider {
             grpc = grpc ?? 0;
             break;
           }
-          if (idleKind === 'post_tool_error' && item.verified && (liveToolError || item.probeError)) {
-            if (!liveToolError) liveToolError = item.probeError;
-            note('post_tool_error_idle_finish', { code: liveToolError.code, bytes: Buffer.byteLength(rawText) });
+          if (idleKind === 'post_tool_error' && item.verified && (liveStream.toolError || item.probeError)) {
+            if (!liveStream.toolError) liveStream.toolError = item.probeError;
+            note('post_tool_error_idle_finish', { code: liveStream.toolError.code, bytes: Buffer.byteLength(rawText) });
             try { turn?.cancel(); } catch {}
             readExit = 'deferred_tool_error';
             break;
@@ -815,16 +465,16 @@ export class NativeDirectProvider {
           const finalSnap = item.verified ? classifyIdleSnapshot() : { kind: 'none' };
           note(`${idleKind}_idle_timeout`, {
             frames,
-            calls: liveCalls.length || (finalSnap.calls?.length ?? 0),
+            calls: liveStream.calls.length || (finalSnap.calls?.length ?? 0),
             textBytes: Buffer.byteLength(rawText),
           });
           try { turn?.cancel(); } catch {}
           const idleError = protocolError('NATIVE_TURN_TIMEOUT', 504);
-          if (idleKind === 'post_tool' && item.verified && (liveCalls.length > 0 || finalSnap.hasCalls === true)) {
+          if (idleKind === 'post_tool' && item.verified && (liveStream.calls.length > 0 || finalSnap.hasCalls === true)) {
             idleError.postToolIdleStall = true;
             if (!incremental && finalSnap.kind === 'clean_output') validatedIdleOutput = finalSnap;
           }
-          if (idleKind === 'post_output' && item.verified && finalSnap.kind === 'clean_output' && !finalSnap.hasCalls && liveCalls.length === 0) {
+          if (idleKind === 'post_output' && item.verified && finalSnap.kind === 'clean_output' && !finalSnap.hasCalls && liveStream.calls.length === 0) {
             idleError.postOutputIdleStall = true;
             if (!incremental) validatedIdleOutput = finalSnap;
           }
@@ -882,13 +532,13 @@ export class NativeDirectProvider {
           }
           const info = frameInfo(event.bytes, {
             includeThoughts,
-            preferWrappedThought: thoughtWrapped12_1_1,
+            preferWrappedThought: thoughtBuffer.preferWrappedThought,
             nativeToolTurn: turn[INSPECTED_TOOL_REPORTS] === true,
             toolStatusRemaining: MAX_NATIVE_TOOL_STATUS_REPORTS - toolStatusCount,
           });
           if (info?.toolStatusCount) toolStatusCount += info.toolStatusCount;
           if (info?.implicitGoogleReports) implicitGoogleReports += info.implicitGoogleReports;
-          if (info?.thoughtWrapped) thoughtWrapped12_1_1 = true;
+          thoughtBuffer.markWrapped(info?.thoughtWrapped);
           if (captureContinuation && info?.conversationId) {
             if (continuationRequest) {
               if (info.conversationId !== continuationRequest.expectedConvId) {
@@ -959,35 +609,27 @@ export class NativeDirectProvider {
             if (snapshotId !== null && id !== snapshotId) fail('INVALID_NATIVE_RESPONSE');
             const extendsPrior = info.text.startsWith(rawText);
             if (!extendsPrior) {
-              const committed = committedOutput();
+              const committed = liveStream.committedOutput();
               // Validate identity BEFORE asking the sink to discard any buffered data.
               if (!id || snapshotId !== id) failWithEvidence('NON_MONOTONIC_NATIVE_RESPONSE', {
                 phase: 'decode', nonMonotonicSite: 'snapshot_identity', sameResponseIdentity: false,
                 snapshotPriorBytes: Buffer.byteLength(rawText), snapshotNextBytes: Buffer.byteLength(info.text),
                 snapshotCommonPrefixBytes: commonPrefixBytes(rawText, info.text), ...committed });
               if (incremental && (committed.publishedBytes || committed.toolCallCount || committed.streamCommitted === true)) {
-                if (!tryRebaseLive(info.text)) failWithEvidence('NON_MONOTONIC_NATIVE_RESPONSE', {
+                if (!liveStream.tryRebaseLive(info.text)) failWithEvidence('NON_MONOTONIC_NATIVE_RESPONSE', {
                   phase: 'decode', nonMonotonicSite: 'snapshot_stream', sameResponseIdentity: true,
                   snapshotPriorBytes: Buffer.byteLength(rawText), snapshotNextBytes: Buffer.byteLength(info.text),
                   snapshotCommonPrefixBytes: commonPrefixBytes(rawText, info.text), ...committed });
                 note('snapshot_rebase', { priorBytes: Buffer.byteLength(rawText), nextBytes: Buffer.byteLength(info.text) });
                 rebased = true;
               } else if (incremental) {
-                if (liveSyncedLength > 0) await deliver({ reset: true, sameResponseIdentity: true, response: identity });
-                liveSplitter = makeSplitter(); liveItems = []; liveContent = ''; livePreCallContent = ''; liveCalls = []; publishedContent = ''; publishedCalls = 0; liveSyncedLength = 0; liveToolError = null; liveToolErrorTailStart = 0; liveToolErrorDeadline = null;
+                await liveStream.reset();
               }
             }
             if (id) snapshotId = id;
             if (!extendsPrior) {
               revisionCount++;
-              thoughtHighWaterBytes = 0;
-              allowThoughtRebase = false;
-              if (sentReasoningLength === 0) {
-                reasoningContent = '';
-                thoughtSnapshot = '';
-                reasoningBytes = 0;
-                thoughtEmissionDisabled = false;
-              }
+              thoughtBuffer.onSnapshotReset();
             }
             if (info.text !== rawText) {
               const progressAt = Date.now();
@@ -995,7 +637,7 @@ export class NativeDirectProvider {
               modelCompleteAt = modelComplete ? progressAt : null;
               lastTextProgressAt = progressAt;
               lastGenerationProgressAt = progressAt;
-              allowThoughtRebase = true;
+              thoughtBuffer.armRebase();
               textProgressed = true;
             }
             rawText = info.text;
@@ -1008,116 +650,47 @@ export class NativeDirectProvider {
             modelComplete ||= info.completed;
             if (!wasComplete && modelComplete) modelCompleteAt = Date.now();
           }
-          const hadAllowThoughtRebase = allowThoughtRebase;
-          const frameThoughtBytes = info.outputShape?.nativeThoughtBytes ?? 0;
-          if (textProgressed) {
-            // Keep allowThoughtRebase armed if this text-progress frame also carried the tail
-            // of pre-text thoughts; if a smaller post-text block already started here, rebase now.
-            if (frameThoughtBytes > thoughtHighWaterBytes) thoughtHighWaterBytes = frameThoughtBytes;
-            else if (frameThoughtBytes > 0 && frameThoughtBytes < thoughtHighWaterBytes) {
-              thoughtHighWaterBytes = frameThoughtBytes;
-              allowThoughtRebase = false;
-            }
-          } else if (frameThoughtBytes > 0) {
-            if (frameThoughtBytes > thoughtHighWaterBytes) {
-              thoughtHighWaterBytes = frameThoughtBytes;
-              allowThoughtRebase = false;
-              if (lastTextProgressAt !== null) lastGenerationProgressAt = Date.now();
-            } else if (frameThoughtBytes < thoughtHighWaterBytes && allowThoughtRebase) {
-              // Post-text new thought block restarted at a smaller byte count: rebase once
-              // without advancing the clock; a subsequent strictly larger frame must prove progress.
-              thoughtHighWaterBytes = frameThoughtBytes;
-              allowThoughtRebase = false;
-            }
-          }
-          if (includeThoughts && !thoughtEmissionDisabled && typeof info.thoughtText === 'string' && info.thoughtText.length > 0 && info.thoughtText !== thoughtSnapshot) {
-            const nextThought = info.thoughtText;
-            if (sentReasoningLength === 0 && lastTextProgressAt === null) {
-              // Nothing has been emitted yet and no visible text has progressed:
-              // replace the uncommitted thought buffer cleanly so pre-verification rewrites
-              // or retractions never leak discarded draft thoughts or silence verified ones.
-              const nextBytes = Buffer.byteLength(nextThought, 'utf8');
-              if (nextBytes <= MAX_THOUGHT_STREAM_BYTES) {
-                reasoningContent = nextThought;
-                reasoningBytes = nextBytes;
-                thoughtSnapshot = nextThought;
-              } else {
-                reasoningContent = '';
-                thoughtSnapshot = '';
-                reasoningBytes = 0;
-                thoughtEmissionDisabled = true;
-              }
-            } else {
-              let thoughtDelta = '';
-              if (nextThought.startsWith(thoughtSnapshot)) {
-                thoughtDelta = nextThought.slice(thoughtSnapshot.length);
-              } else if (thoughtSnapshot.startsWith(nextThought)) {
-                // Shorter echo of already-seen thought snapshot: ignore without retracting.
-                thoughtDelta = '';
-              } else if (hadAllowThoughtRebase && lastTextProgressAt !== null) {
-                thoughtDelta = (reasoningContent ? '\n\n' : '') + nextThought;
-              } else {
-                thoughtEmissionDisabled = true;
-              }
-              if (thoughtDelta) {
-                const deltaBytes = Buffer.byteLength(thoughtDelta, 'utf8');
-                if (reasoningBytes + deltaBytes <= MAX_THOUGHT_STREAM_BYTES) {
-                  reasoningContent += thoughtDelta;
-                  reasoningBytes += deltaBytes;
-                  thoughtSnapshot = nextThought;
-                } else {
-                  thoughtEmissionDisabled = true;
-                }
-              }
-            }
+          if (thoughtBuffer.observeFrame({
+            frameThoughtBytes: info.outputShape?.nativeThoughtBytes ?? 0,
+            thoughtText: info.thoughtText,
+            textProgressed,
+            hasTextProgress: lastTextProgressAt !== null,
+          })) {
+            lastGenerationProgressAt = Date.now();
           }
           const thoughtVerified =
             includeThoughts &&
             incremental &&
             !downgrade &&
             !outputShape.nativeRefusalPresent &&
-            !liveToolError &&
+            !liveStream.toolError &&
             continuationVerified &&
             (isAutoModel
               ? (observedMode !== null && observedMode > 0)
               : (modeMatches(observedMode) && attributionVerified()));
-          if (thoughtVerified && reasoningContent.length > sentReasoningLength) {
-            const delta = reasoningContent.slice(sentReasoningLength);
-            sentReasoningLength = reasoningContent.length;
-            await deliver({ reasoning_content: delta, response: { ...identity, thinkingLevel: observedThinking } });
+          if (thoughtVerified) {
+            const delta = thoughtBuffer.consumePendingDelta();
+            if (delta !== null) {
+              await deliver({ reasoning_content: delta, response: { ...identity, thinkingLevel: observedThinking } });
+            }
           }
           if (!firstVerifiedTextMarked && !downgrade && !outputShape.nativeRefusalPresent && modeMatches(observedMode) && attributionVerified() && rawText.trim().length > 0) {
             firstVerifiedTextMarked = true;
             observeNative(context.timing, 'firstVerifiedText');
           }
-          if (incremental && !liveToolError && modeMatches(observedMode) && attributionVerified() && (rebased || liveSyncedLength < rawText.length)) {
+          if (incremental && !liveStream.toolError && modeMatches(observedMode) && attributionVerified() && (rebased || liveStream.syncedLength < rawText.length)) {
             if (rebased) {
-              await publish([]);
+              await liveStream.publish([]);
             } else {
-              const delta = rawText.slice(liveSyncedLength);
-              liveSyncedLength = rawText.length;
-              try {
-                await publish(liveSplitter.push(delta));
-              } catch (splitError) {
-                // Defer recoverable tool-protocol errors briefly until stream completion so
-                // upstream completion/downgrade/refusal evidence is fully verified and
-                // automatic tool_protocol recovery (or same-ID revision) can run cleanly.
-                if (!sinkFailed && TOOL_ERRORS.has(splitError?.code)) {
-                  liveToolError = splitError;
-                  liveToolErrorTailStart = Number.isInteger(splitError.postFenceOffset) ? splitError.postFenceOffset : rawText.length;
-                  liveToolErrorDeadline = postToolIdleMs === null ? null : Date.now() + postToolIdleMs;
-                } else {
-                  throw splitError;
-                }
-              }
+              await liveStream.pushRawText(rawText, { deferRecoverableErrors: true });
             }
             // Once valid output or tool_call(s) have been parsed and the model begins hallucinating
             // a fake [Caller tool result], stop upstream immediately instead of waiting
             // minutes for the model to finish generating discarded text.
-            if (!liveToolError && liveSplitter.suppressed && (liveCalls.length > 0 || liveContent.trim().length > 0) && !downgrade && !outputShape.nativeRefusalPresent) {
-              note('early_stop_post_tool_hallucination', { calls: liveCalls.length });
+            if (!liveStream.toolError && liveStream.suppressed && (liveStream.calls.length > 0 || liveStream.content.trim().length > 0) && !downgrade && !outputShape.nativeRefusalPresent) {
+              note('early_stop_post_tool_hallucination', { calls: liveStream.calls.length });
               try { turn?.cancel(); } catch {}
-              readExit = liveCalls.length > 0 ? 'suppressed_after_valid_call' : 'suppressed_after_valid_text';
+              readExit = liveStream.calls.length > 0 ? 'suppressed_after_valid_call' : 'suppressed_after_valid_text';
               ended = true;
               modelComplete = true;
               httpStatus = httpStatus ?? 200;
@@ -1128,8 +701,8 @@ export class NativeDirectProvider {
           if (!incremental && !allowTextSnapshotReplacement && rawText.length > 0 && !downgrade && !outputShape.nativeRefusalPresent && modeMatches(observedMode) && attributionVerified()) {
             const snap = probeFullRawText();
             if (snap.kind === 'closed_tool_error' && snap.error?.toolProtocolReason === 'hallucinated_caller_result') {
-              liveToolError = snap.error;
-              note('early_stop_post_tool_error', { code: liveToolError.code, bytes: Buffer.byteLength(rawText) });
+              liveStream.toolError = snap.error;
+              note('early_stop_post_tool_error', { code: liveStream.toolError.code, bytes: Buffer.byteLength(rawText) });
               try { turn?.cancel(); } catch {}
               readExit = 'deferred_tool_error';
               break;
@@ -1145,12 +718,12 @@ export class NativeDirectProvider {
               break;
             }
           }
-          if (incremental && liveToolError && !downgrade && !outputShape.nativeRefusalPresent && modeMatches(observedMode) && attributionVerified()) {
-            const postErrorTail = rawText.slice(liveToolErrorTailStart);
+          if (incremental && liveStream.toolError && !downgrade && !outputShape.nativeRefusalPresent && modeMatches(observedMode) && attributionVerified()) {
+            const postErrorTail = rawText.slice(liveStream.toolErrorTailStart);
             const postErrorTailBytes = Buffer.byteLength(postErrorTail);
-            const graceExpired = liveToolErrorDeadline !== null && Date.now() >= liveToolErrorDeadline;
+            const graceExpired = liveStream.toolErrorDeadline !== null && Date.now() >= liveStream.toolErrorDeadline;
             if (postErrorTail.includes('[Caller tool result]') || postErrorTailBytes > 4096 || graceExpired) {
-              note('early_stop_post_tool_error', { code: liveToolError.code, bytes: postErrorTailBytes });
+              note('early_stop_post_tool_error', { code: liveStream.toolError.code, bytes: postErrorTailBytes });
               try { turn?.cancel(); } catch {}
               readExit = 'deferred_tool_error';
               break;
@@ -1176,15 +749,19 @@ export class NativeDirectProvider {
           break;
         } catch (turnErr) {
           const safeErr = safeFailure(turnErr);
-          const canRetryFreshBlobs =
-            blobAttempt === 0 &&
+          const isStaleBlob =
             usedCachedKeys.length > 0 &&
             frames === 0 &&
             !outputObserved &&
             !controller.signal.aborted &&
             STALE_BLOB_CODES.has(safeErr.code);
-          if (!canRetryFreshBlobs) throw turnErr;
-          for (const key of usedCachedKeys) this.blobCache?.delete(key);
+          if (isStaleBlob) {
+            for (const key of usedCachedKeys) this.blobCache?.delete(key);
+          }
+          // Never resend a continuation handle inside the inner blob-retry loop:
+          // invalidate the stale blob key and rethrow so createContinuationTurn
+          // enforces single-use delta, plugin 412 no-retry, and Full Replay fallback.
+          if (!isStaleBlob || blobAttempt !== 0 || continuationRequest) throw turnErr;
           try { turn?.cancel(); } catch {}
           turn = null; iterator = null; ended = false; grpc = null; httpStatus = null;
           phase = 'upload';
@@ -1201,10 +778,10 @@ export class NativeDirectProvider {
       phase = 'validate';
       if (downgrade) fail('MODEL_DOWNGRADE_REJECTED');
       if (outputShape.nativeRefusalPresent) fail('NATIVE_RESPONSE_REFUSED', 422);
-      if (readExit === 'deferred_tool_error' && liveToolError) {
+      if (readExit === 'deferred_tool_error' && liveStream.toolError) {
         if (!modeMatches(observedMode)) fail('MISSING_NATIVE_MODE_EVIDENCE');
         if (!attributionVerified()) { markDowngradeTrigger('missing_attribution'); fail('MODEL_DOWNGRADE_REJECTED'); }
-        throw liveToolError;
+        throw liveStream.toolError;
       }
       if (!ended) fail('INCOMPLETE_NATIVE_RESPONSE');
       // An ordinary RPC close is not model completion. Async UI placeholders
@@ -1221,15 +798,11 @@ export class NativeDirectProvider {
       let items;
       let outputSuppressed = false;
       if (incremental) {
-        if (liveToolError) throw liveToolError;
-        if (liveSyncedLength < rawText.length) {
-          const delta = rawText.slice(liveSyncedLength);
-          liveSyncedLength = rawText.length;
-          await publish(liveSplitter.push(delta));
-        }
-        await publish(liveSplitter.flush(), { final: true });
-        outputSuppressed = Boolean(liveSplitter.suppressed);
-        items = liveItems;
+        if (liveStream.toolError) throw liveStream.toolError;
+        await liveStream.pushRawText(rawText);
+        await liveStream.flush({ final: true });
+        outputSuppressed = liveStream.suppressed;
+        items = liveStream.items;
       }
       else {
         const splitter = makeSplitter();
@@ -1271,6 +844,7 @@ export class NativeDirectProvider {
             : outputSuppressed
               ? 'output_suppressed'
               : 'incomplete';
+      const reasoningContent = thoughtBuffer.reasoningContent;
       const result = {
         ...identity,
         resolvedModeCategory: observedMode,
@@ -1314,26 +888,26 @@ export class NativeDirectProvider {
       // frame (wrong identity or failed rebase) must never promote old draft calls.
       const snapshotAccepted = !['NON_MONOTONIC_NATIVE_RESPONSE', 'INVALID_NATIVE_RESPONSE'].includes(error?.code);
       const releaseHeld = snapshotAccepted && (error?.postToolIdleStall === true || modelComplete || error?.code === 'NATIVE_TURN_TIMEOUT');
-      if (incremental && !liveToolError && modeVerified && !sinkFailed) {
-        try { await publish(liveSplitter.flush({ interrupted: true }), { final: releaseHeld }); }
+      if (incremental && !liveStream.toolError && modeVerified && !sinkFailed) {
+        try { await liveStream.flush({ interrupted: true, final: releaseHeld }); }
         catch (flushError) {
           if (sinkFailed) error = flushError;
-          else if (releaseHeld && deferCalls) {
-            try { await publish([], { final: true }); } catch (releaseError) { if (sinkFailed) error = releaseError; }
+          else if (releaseHeld && liveStream.deferCalls) {
+            try { await liveStream.publish([], { final: true }); } catch (releaseError) { if (sinkFailed) error = releaseError; }
           }
           /* Otherwise (e.g. TRUNCATED_TOOL_CALL / parse error): retain already-published text without releasing an invalid/incomplete tool body. */
         }
       }
       // Deferred tool-protocol errors (or transport reset/timeout after a bad tail) leave
       // earlier validated calls from the same accepted snapshot eligible for salvage.
-      if (deferCalls && modeVerified && !sinkFailed && snapshotAccepted && publishedCalls < liveCalls.length &&
+      if (liveStream.deferCalls && modeVerified && !sinkFailed && snapshotAccepted && liveStream.publishedCalls < liveStream.calls.length &&
           (TOOL_ERRORS.has(error?.code) || releaseHeld)) {
-        try { await publish([], { final: true }); } catch (releaseError) { if (sinkFailed) error = releaseError; }
+        try { await liveStream.publish([], { final: true }); } catch (releaseError) { if (sinkFailed) error = releaseError; }
       }
-      if (incremental && error?.postToolIdleStall && publishedCalls === 0) delete error.postToolIdleStall;
-      if (incremental && error?.postOutputIdleStall && !publishedContent.trim().length) delete error.postOutputIdleStall;
+      if (incremental && error?.postToolIdleStall && liveStream.publishedCalls === 0) delete error.postToolIdleStall;
+      if (incremental && error?.postOutputIdleStall && !liveStream.publishedContent.trim().length) delete error.postOutputIdleStall;
       let nonIncrementalDelivered = null;
-      if (!incremental && !liveToolError && modeVerified && !sinkFailed &&
+      if (!incremental && !liveStream.toolError && modeVerified && !sinkFailed &&
           (error?.postOutputIdleStall || error?.postToolIdleStall) &&
           validatedIdleOutput && (validatedIdleOutput.content.length || validatedIdleOutput.calls.length)) {
         try {
@@ -1349,7 +923,7 @@ export class NativeDirectProvider {
       note('provider_failure', { code: safe.code, ...(implicitGoogleReports > 0 ? { implicitGoogleReports } : {}) });
       let transport = {};
       try { transport = turn?.getSafeStatus?.() ?? {}; } catch {}
-      const committedOnFailure = committedOutput();
+      const committedOnFailure = liveStream.committedOutput();
       safe.nativeEvidence = safeNativeEvidence({
         // Keep guard-site diagnostics raised deeper in this turn; they are byte counts only.
         ...((committedOnFailure.publishedBytes > 0 || committedOnFailure.toolCallCount > 0 || TOOL_ERRORS.has(safe.code)) ? committedOnFailure : {}),
@@ -1380,7 +954,7 @@ export class NativeDirectProvider {
         ...(emptyResponseReason ? { emptyResponseReason } : {}),
         ...(implicitGoogleReports > 0 ? { implicitGoogleReports } : {}),
       });
-      if (incremental && modeVerified && (publishedContent.length || publishedCalls)) safe.partialResult = { ...identity, content: publishedContent, calls: liveCalls.slice(0, publishedCalls),
+      if (incremental && modeVerified && (liveStream.publishedContent.length || liveStream.publishedCalls)) safe.partialResult = { ...identity, content: liveStream.publishedContent, calls: liveStream.getPublishedCallsSlice(),
         thinkingLevel: observedThinking, resolvedModeCategory: observedMode, ...(observedAttribution !== null ? { attribution: observedAttribution } : {}), nativeEvidence: safe.nativeEvidence };
       else if (nonIncrementalDelivered) safe.partialResult = { ...identity, content: nonIncrementalDelivered.content, calls: nonIncrementalDelivered.calls,
         thinkingLevel: observedThinking, resolvedModeCategory: observedMode, ...(observedAttribution !== null ? { attribution: observedAttribution } : {}), nativeEvidence: safe.nativeEvidence };

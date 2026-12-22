@@ -463,3 +463,110 @@ test('Regression P1 #1, #2 & #4: Plus-tier rejection, CONVERSATIONS_BUSY 409, sy
   assert.equal(timeoutRes.status, 504);
   assert.equal(timeoutRes.json?.error?.code, 'NATIVE_TURN_TIMEOUT');
 });
+
+test('direct-bridge: inline screenshot delta hits continuation (image-1.png) and stale handle replays full history + images', async (t) => {
+  const PNG_DATA = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const authManager = makeMockAuthManager({ signedIn: true, tier: 'pro' });
+  let forceStale = false;
+  let lastConvId = null;
+  let uploads = 0;
+  const openTurn = makeMockOpenTurn((_token, options, callIndex) => {
+    const isDelta = Buffer.isBuffer(options.continuation);
+    if (forceStale && isDelta) {
+      forceStale = false;
+      return {
+        cancel() {},
+        getSafeStatus() { return { httpStatus: 412, grpcStatus: 9, ended: true }; },
+        events: (async function* () { yield { type: 'end', httpStatus: 412, grpcStatus: 9 }; })(),
+      };
+    }
+    const cid = isDelta ? lastConvId : `conv-img-${callIndex}`;
+    if (!isDelta) lastConvId = cid;
+    return successTurn({
+      text: `Bridge img #${callIndex}`,
+      mode: 3,
+      thinking: 2,
+      attribution: 'Used 4 Neon High model',
+      conversationId: cid,
+      includeContinuation: true,
+    });
+  });
+
+  const config = {
+    version: 1,
+    bridgeId: 'bridge-img-delta-0123456789abcdef',
+    port: 0,
+    apiKey: 'gab_test_img_delta_key_0001',
+  };
+  const bridge = createDirectOpenAiBridge({
+    authManager,
+    config,
+    allowRemoteImages: false,
+    uploadImages: async (_tok, imgs) => {
+      uploads++;
+      return imgs.map((img, i) => ({ mimeType: img.mimeType, blobId: `br_blob_${uploads}_${i}` }));
+    },
+    openTurn,
+  });
+  const { port } = await bridge.start();
+  t.after(() => bridge.stop());
+  const authHeader = { Authorization: `Bearer ${config.apiKey}` };
+
+  const r1 = await rawHttpRequest({
+    port,
+    method: 'POST',
+    reqPath: '/v1/chat/completions',
+    headers: authHeader,
+    body: {
+      model: 'gemini-neon',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'First shot' }, { type: 'image_url', image_url: { url: PNG_DATA } }] }],
+    },
+  });
+  assert.equal(r1.status, 200);
+  assert.equal(openTurn.calls[0].options.images.length, 1);
+
+  const r2 = await rawHttpRequest({
+    port,
+    method: 'POST',
+    reqPath: '/v1/chat/completions',
+    headers: authHeader,
+    body: {
+      model: 'gemini-neon',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'First shot' }, { type: 'image_url', image_url: { url: PNG_DATA } }] },
+        { role: 'assistant', content: 'Bridge img #1' },
+        { role: 'user', content: [{ type: 'text', text: 'Second shot' }, { type: 'image_url', image_url: { url: PNG_DATA } }] },
+      ],
+    },
+  });
+  assert.equal(r2.status, 200);
+  const t2Opts = openTurn.calls[1].options;
+  assert.equal(Buffer.isBuffer(t2Opts.continuation), true);
+  assert.equal(t2Opts.images.length, 1);
+  assert.match(t2Opts.messages[0].content, /\[Attached user image 1: image-1\.png\]/);
+  assert.equal(t2Opts.messages[0].content.includes('First shot'), false);
+
+  forceStale = true;
+  const r3 = await rawHttpRequest({
+    port,
+    method: 'POST',
+    reqPath: '/v1/chat/completions',
+    headers: authHeader,
+    body: {
+      model: 'gemini-neon',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'First shot' }, { type: 'image_url', image_url: { url: PNG_DATA } }] },
+        { role: 'assistant', content: 'Bridge img #1' },
+        { role: 'user', content: [{ type: 'text', text: 'Second shot' }, { type: 'image_url', image_url: { url: PNG_DATA } }] },
+        { role: 'assistant', content: 'Bridge img #2' },
+        { role: 'user', content: [{ type: 'text', text: 'Third shot' }, { type: 'image_url', image_url: { url: PNG_DATA } }] },
+      ],
+    },
+  });
+  assert.equal(r3.status, 200);
+  assert.equal(Buffer.isBuffer(openTurn.calls[2].options.continuation), true);
+  assert.equal(openTurn.calls[2].options.images.length, 1);
+  assert.equal(openTurn.calls[3].options.continuation, undefined);
+  assert.equal(openTurn.calls[3].options.images.length, 3, 'stale fallback must replay all 3 images');
+  assert.match(openTurn.calls[3].options.messages[0].content, /First shot/);
+});

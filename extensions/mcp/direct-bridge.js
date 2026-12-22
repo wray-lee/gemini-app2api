@@ -22,6 +22,7 @@ import { createConversationAutoCleanup } from '../../src/gateway/conversation-au
 import { ContinuationCache } from '../../src/gateway/continuation-cache.mjs';
 import {
   GATEWAY_PRE_OUTPUT_CONTINUATION_FALLBACK_CODES,
+  continuationProviderOptions,
   createContinuationTurn,
   parseOptOutBooleanEnv,
 } from '../../src/gateway/continuation-turn.mjs';
@@ -441,7 +442,7 @@ export function createDirectOpenAiBridge({
         delivery: {
           isReplayBlocked: (err) => delivery.attemptDisposition(err).replayBlocked,
           discard: () => delivery.discard(),
-          setCachedPromptChars: (chars) => delivery.setCachedPromptChars(chars),
+          setCachedPromptChars: (chars, images) => delivery.setCachedPromptChars(chars, images),
         },
       });
 
@@ -472,9 +473,7 @@ export function createDirectOpenAiBridge({
                 outputMode: outputStreaming ? 'stream' : 'buffered',
                 getOutputCommitState: delivery.outputCommitState,
                 signal: controller.signal,
-                ...(wireOptions.wireMessages ? { wireMessages: wireOptions.wireMessages } : {}),
-                ...(wireOptions.continuation ? { continuation: wireOptions.continuation } : {}),
-                captureContinuation: wireOptions.captureContinuation,
+                ...continuationProviderOptions(wireOptions),
               });
               if (turnResult?.conversationId) {
                 observedTurnConversations.push({ accountId, conversationId: turnResult.conversationId });

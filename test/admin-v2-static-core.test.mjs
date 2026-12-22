@@ -47,6 +47,11 @@ test('primary button tokens meet WCAG AA 4.5:1 contrast with white text in dark 
         assert.ok(contrast(vars[fg], vars[bg]) >= 4.5, `${theme} --${fg} (${vars[fg]}) on --${bg} (${vars[bg]}) contrast < 4.5`);
       }
     }
+    assert.ok(vars['control-border'] && vars.input, `missing non-text control tokens in ${theme}`);
+    for (const bg of ['canvas', 'surface', 'surface-elevated', 'inset']) {
+      assert.ok(contrast(vars['control-border'], vars[bg]) >= 3.0, `${theme} --control-border (${vars['control-border']}) on --${bg} (${vars[bg]}) contrast < 3.0`);
+      assert.ok(contrast(vars.input, vars[bg]) >= 3.0, `${theme} --input (${vars.input}) on --${bg} (${vars[bg]}) contrast < 3.0`);
+    }
   }
   const primaryRule = css.slice(css.indexOf('button.primary, .button.primary {'), css.indexOf('button.primary:hover'));
   assert.doesNotMatch(primaryRule, /color-mix\([^)]*#fff/i, 'primary button gradient must not lighten --primary below WCAG AA');
@@ -67,6 +72,8 @@ test('all reusable core labels have English, Traditional Chinese (HK), and Simpl
   assert.equal(/[唔咗喺嘅冇嗰啲仲咩駛睇]/.test(converted), false, 'unexpected Cantonese character in zh-CN');
   assert.equal(toZhCN('閘道回報新活動後，紀錄會在這裡顯示。'), '网关回报新活动后，记录会在这里显示。');
   assert.equal(toZhCN('Bearer 金鑰同時驗證 /v1/* 與 /mcp 客戶端請求，可隨時在此複製或撤銷。'), 'Bearer 密钥同时验证 /v1/* 与 /mcp 客户端请求，可随时在此复制或撤销。');
+  assert.equal(toZhCN('嚴格 JSON'), '严格 JSON');
+  assert.equal(toZhCN('剛於帳號前綴重用回呼權杖串流未有'), '刚于帐号前缀复用回调权杖流式暂无');
 });
 
 test('I18N covers cooldown, signed_in and all gateway failover reasons in en and zh-HK', () => {

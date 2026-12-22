@@ -54,8 +54,8 @@ test('Neon=3/Carbon=8/Helium=1 with temporary gemini-argon alias; retired gemini
   assert.equal(normalizeResponsesRequest({ model: HELIUM, input: 'Synthetic', native_search: true, reasoning: { effort: 'low' } }).body.thinking_level, 1);
   assert.equal(normalizeResponsesRequest({ model: 'gemini-argon', input: 'Synthetic', native_search: true }).body.model, 'gemini-auto');
   assert.throws(() => normalizeChatRequest({ ...input, native_search: true, thinking_level: 3 }), { code: 'NATIVE_DEEP_THINK_UNSUPPORTED', status: 422 });
-  assert.throws(() => normalizeChatRequest({ ...input, native_search: true, thinking_level: 4 }), { code: 'UNSUPPORTED_NATIVE_SEARCH_MODE', status: 400 });
-  assert.throws(() => normalizeResponsesRequest({ model: HELIUM, input: 'Synthetic', native_search: true, thinking_level: 4 }), { code: 'UNSUPPORTED_NATIVE_SEARCH_MODE', status: 400 });
+  assert.equal(normalizeChatRequest({ ...input, native_search: true, thinking_level: 4 }).thinking_level, 4);
+  assert.equal(normalizeResponsesRequest({ model: HELIUM, input: 'Synthetic', native_search: true, thinking_level: 4 }).body.thinking_level, 4);
   assert.equal(normalizeChatRequest({ ...input, model: 'gemini-flash-lite', native_search: true }).model, 'gemini-auto');
   assert.equal(normalizeResponsesRequest({ model: 'models/gemini-flash-lite', input: 'Synthetic' }).body.model, 'gemini-auto');
   assert.throws(() => normalizeResponsesRequest({ model: 'gemini-carbon', input: 'Synthetic', native_search: true }), { code: 'UNSUPPORTED_NATIVE_SEARCH_MODE', status: 400 });
@@ -104,9 +104,9 @@ test('all four Helium HTTP formats forward FAST and preserve requested/resolved 
     // resolved-mode verification; X-Native-Mode is only a verified JSON header.
     if (stream) assert.ok([null, '1'].includes(response.headers.get('x-native-mode')));
     else assert.equal(response.headers.get('x-native-mode'), '1');
-    assert.equal(response.headers.get('x-requested-thinking-level'), '2');
-    assert.equal(response.headers.get('x-thinking-level'), '2');
-    assert.equal(f.seen.at(-1).modeCategory, 1); assert.equal(f.seen.at(-1).thinkingLevel, 2);
+    assert.equal(response.headers.get('x-requested-thinking-level'), '4');
+    assert.equal(response.headers.get('x-thinking-level'), '4');
+    assert.equal(f.seen.at(-1).modeCategory, 1); assert.equal(f.seen.at(-1).thinkingLevel, 4);
     // Usage is a labelled estimate: the SSE header labels it; JSON bodies carry estimated:true.
     if (stream) assert.equal(response.headers.get('x-gemini-usage'), 'estimated');
     if (!stream) {

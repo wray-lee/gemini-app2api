@@ -45,6 +45,8 @@ export const THINKING_LABELS = Object.freeze({
   0: "0(off)",
   1: "1(low)",
   2: "2(high)",
+  3: "3(deep_think)",
+  4: "4(medium)",
 });
 
 export const TIER_LABELS = Object.freeze({
