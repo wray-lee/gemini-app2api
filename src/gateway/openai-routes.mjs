@@ -4,6 +4,7 @@ import { fault } from "./state.mjs";
 import { resolveSessionIdentity } from "./request-identity.mjs";
 import {
   errorPayload,
+  errorResponseHeaders,
   json,
   readJson,
   effectiveImageGenMaxRefs,
@@ -86,7 +87,7 @@ export function createOpenAiRouteHandler({
             else {
               output.discard();
               const errStatus = Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : 500;
-              json(output, errorPayload(error), errStatus, errStatus === 413 ? { "X-Should-Retry": "false" } : null);
+              json(output, errorPayload(error), errStatus, errorResponseHeaders(error, errStatus));
             }
           }
           finally { releaseLeaderBody(); }

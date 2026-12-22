@@ -239,7 +239,7 @@ export async function runNativeSearchDiagnostic({
                 otherToolStatusCount += reports.unexpected;
                 if (failFastUnexpectedTool && reports.unexpected > 0) {
                   try { turn.cancel?.(); } catch {}
-                  throw Object.assign(new Error(), { code: "UNSUPPORTED_NATIVE_TOOL_REPORT" });
+                  throw Object.assign(new Error(), { code: "UNSUPPORTED_NATIVE_TOOL_REPORT", nativeToolTurn: true });
                 }
                 for (const event of reports.events) matchedToolEvents.push({ frameIndex: frameCount, ...event });
                 const model = one(fields, 1);
@@ -523,10 +523,15 @@ export async function runNativeToolTurn({ provider, accountId, body, onDelta, co
         : report.errorCode === "ACCOUNT_LOGIN_REQUIRED" ? 401
         : report.errorCode === "NATIVE_PERMISSION_OR_AUTH" ? 403 : 502;
     const error = protocolError(report.errorCode, status);
+    if (report.errorCode === "UNSUPPORTED_NATIVE_TOOL_REPORT" || report.errorCode === "UNSUPPORTED_NATIVE_TOOL_EVENT") {
+      error.nativeToolTurn = true;
+    }
     if (report.nativeEvidence) error.nativeEvidence = report.nativeEvidence;
     throw attachYoutubeCleanupEvidence(error);
   }
-  if (report.otherToolStatusCount) throw attachYoutubeCleanupEvidence(protocolError("UNSUPPORTED_NATIVE_TOOL_REPORT", 502));
+  if (report.otherToolStatusCount) {
+    throw attachYoutubeCleanupEvidence(Object.assign(protocolError("UNSUPPORTED_NATIVE_TOOL_REPORT", 502), { nativeToolTurn: true }));
+  }
   const isAutoSearch = !isYoutube && body.native_search === "auto";
   const hasAmbiguousGoogleTrace =
     report.googleToolStatusCount > 0 ||

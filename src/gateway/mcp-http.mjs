@@ -8,6 +8,10 @@ import {
   effectiveVideoGenMaxRefs,
 } from "./http-utils.mjs";
 import {
+  formatUnsupportedNativeToolGuidance,
+  isUnsupportedNativeToolError,
+} from "./native-tool-guidance.mjs";
+import {
   SUPPORTED_MCP_PROTOCOL_VERSIONS,
   buildMcpToolDefinitions,
   createMcpDispatcher,
@@ -483,16 +487,24 @@ export function createMcpHttpHandler({
             mcpShutdownError = err;
           }
           const committed = err?.generationCommitted === true;
-          if (committed) {
+          const unsupportedNativeTool = isUnsupportedNativeToolError(err);
+          const nonRetryable = committed || err?.retryable === false || unsupportedNativeTool;
+          if (nonRetryable) {
             mcpNonRetryable = true;
           }
           const code = err?.code || "";
-          const msg = err?.publicMessage || err?.message || "Tool execution failed";
-          const text = code && !msg.includes(code) ? `[${code}] ${msg}` : msg;
+          const text = unsupportedNativeTool
+            ? `[${code}] ${formatUnsupportedNativeToolGuidance("mcp", { nativeToolTurn: name !== "ask_gemini" || err?.nativeToolTurn === true })}`
+            : (() => {
+                const msg = err?.publicMessage || err?.message || "Tool execution failed";
+                return code && !msg.includes(code) ? `[${code}] ${msg}` : msg;
+              })();
           return {
             isError: true,
             content: [{ type: "text", text }],
-            ...(committed ? { _meta: { retryable: false, generationCommitted: true } } : {}),
+            ...(nonRetryable
+              ? { _meta: { retryable: false, ...(committed ? { generationCommitted: true } : {}) } }
+              : {}),
           };
         }
       },

@@ -3029,6 +3029,15 @@ dialog details > summary { cursor: pointer; min-height: 36px; display: list-item
 }
 
 @media (max-width: 380px) {
+  .topbar { padding: 6px 8px; gap: 6px 4px; }
+  .topbar > .brand .brand-mark { width: 24px; height: 24px; }
+  .topbar .toolbar { gap: 3px; min-width: 0; }
+  .topbar-github { padding: 4px 5px; gap: 3px; }
+  .topbar-github-star { display: none; }
+  .nav-more > summary { padding: 4px 6px; font-size: 11px; gap: 3px; }
+  .lang-switch { padding: 1px; gap: 1px; }
+  .lang-option { min-width: 21px; padding: 2px 4px; font-size: 11px; }
+  .topbar .icon-button { width: 28px; min-height: 28px; }
   .daily-filters { grid-template-columns: minmax(0,1fr); }
   .metrics { grid-template-columns: minmax(0,1fr); }
   .metric { border-right: 0; border-bottom: 1px solid var(--border); }

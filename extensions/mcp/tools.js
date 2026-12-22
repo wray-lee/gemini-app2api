@@ -20,6 +20,7 @@ import { createImageBlobCache } from '../../src/gateway/image-upload.mjs';
 import { decodeUsageInfo as defaultDecodeUsageInfo } from '../../src/gateway/quota.mjs';
 import { decodeSubscription as defaultDecodeSubscription } from '../../src/gateway/subscription.mjs';
 import { applyAskGeminiThinking } from '../../src/gateway/mcp-core.mjs';
+import { isUnsupportedNativeToolError } from '../../src/gateway/native-tool-guidance.mjs';
 import { createUpdateChecker } from '../../src/gateway/update-check.mjs';
 import {
   ACCOUNT_APP_URI,
@@ -81,6 +82,7 @@ export function createMcpToolHandlers({
   authManager,
   clientLabel = 'mcp-gemini-app',
   loginCommand = 'npx mcp-gemini-app login',
+  errorSurface = 'mcp',
   openTurn = defaultOpenDirectTurn,
   uploadImages,
   downloadGeneratedImage = defaultDownloadGeneratedImage,
@@ -627,8 +629,11 @@ export function createMcpToolHandlers({
       };
     } catch (err) {
       const committed = err?.generationCommitted === true;
-      const nonRetryable = committed || err?.retryable === false;
-      const baseText = formatFriendlyMcpError(err, loginCommand);
+      const nonRetryable = committed || err?.retryable === false || isUnsupportedNativeToolError(err);
+      const baseText = formatFriendlyMcpError(err, loginCommand, {
+        surface: errorSurface,
+        nativeToolTurn: name !== 'ask_gemini',
+      });
       const text = committed
         ? `${baseText} (Generation already committed upstream; do not blindly retry.)`
         : baseText;
@@ -682,6 +687,6 @@ export function createMcpToolHandlers({
     loadLocalOrInlineDocumentPartsAsync,
     createAttachmentByteBudget,
     createImageCache: createValidatedImageCache,
-    formatError: (err) => formatFriendlyMcpError(err, loginCommand),
+    formatError: (err, opts) => formatFriendlyMcpError(err, loginCommand, { surface: errorSurface, ...(opts || {}) }),
   };
 }

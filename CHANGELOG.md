@@ -2,6 +2,29 @@
 
 Release notes for Gemini App2API.
 
+## 1.20.0 — 2026-12-22
+
+### Magpie First-Class Integration, Medium Thinking Level 4, Unified Native-Tool Rejection Guidance (#62), 15s Prefix Cache Grace & Inline Image Delta Turns (#61), Admin V2 UX/Grouping & Configurable Outbound User-Agent, Per-Account `clientInstanceId`, and Modular Architecture Refactor (`pi-gemini-app@0.1.36`, `openclaw-gemini-app@0.1.32`, `opencode-gemini-app@0.1.28`, `mcp-gemini-app@0.2.2`, `gemini-app-cli@0.1.21`, `agy-gemini-app@0.3.2`)
+
+- **Magpie & OpenCode Dual-Compat Integration** (`magpie-plugin.json`, `extensions/opencode/{package.json,server.js,index.js,plugin.js,account-state.js,fetch.js}`, `scripts/{build,check}-opencode-package.mjs`):
+  - Added dual-compatible `./server` entrypoint (`{ id, server, setup }`), clean single-export root (`index.js`), root `magpie-plugin.json` monorepo discovery, and unified `extensions/opencode/package.json` (`"type": "module"`).
+  - Supported Magpie `x-magpie-effort` (`off`/`max` aliases) and enforced immutable per-account `AccountRuntime` ownership with verified token-rotation lineage, revoked-runtime guards, and unified 10-minute single-flight tier TTL across multi-account switches.
+- **Unified Native-Tool Rejection Guidance, Non-Retryable Headers & Sticky Affinity Preservation (Fixes #62 — thanks `@WhiCCX0`)** (`src/gateway/{native-tool-guidance,http-utils,openai-routes,response-delivery,pool,mcp-http,native-frame,native-image-generation,native-media-turn,native-search-diagnostic}.mjs`, `src/admin-v2/state.js`, `extensions/mcp/{direct-bridge,tools,tools-definitions}.js`, `extensions/cli/{cli,cli-args}.js`, `extensions/opencode/fetch-http.js`, `extensions/pi/stream-support.js`):
+  - Added a single shared guidance module (`src/gateway/native-tool-guidance.mjs`) providing actionable, surface-specific next steps (text/SVG/ASCII rephrasing vs exact `/v1/images|music|videos/generations`, `gemini_generate_*` MCP tools, or `gemini-app image|music|video` CLI commands) while scoping dedicated Search/YouTube/media tool rejections separately.
+  - Marked `UNSUPPORTED_NATIVE_TOOL_REPORT` / `UNSUPPORTED_NATIVE_TOOL_EVENT` non-retryable across all surfaces: `422` + `X-Should-Retry: false` on OpenCode/Magpie and Antigravity Direct Bridge, `502` + `X-Should-Retry: false` + terminal JSON/SSE metadata on Gateway, `_meta.retryable: false` on MCP (direct, Gateway-backed, and `/mcp`), and `retryable: false` on CLI `--json`.
+  - Stopped poisoning Gateway `session.lastFailure` on prompt-triggered text-chat native-tool rejections so follow-up turns remain sticky on the same account.
+- **Prefix Cache 15s Post-Complete Grace & Inline Image Delta Turns (Fixes #61 — thanks `@laubonghaudoi`)** (`src/gateway/{continuation-turn,continuation-prompt}.mjs`, `src/native-provider.mjs`):
+  - Widened default continuation post-complete grace to `15s` (including text-only turns) and enabled 1014 prefix cache hits on delta follow-up turns carrying new inline images.
+- **Medium Thinking Effort (Robin Level 4) & Live Thinking Probe** (`src/openai-contract.mjs`, `src/gateway/*`, `extensions/*`, `scripts/probe-thinking-levels.mjs`):
+  - Mapped `medium` reasoning effort to Robin `thinkingLevel: 4` across Gateway, OpenCode/Magpie, Pi, OpenClaw, MCP, and CLI, and added `npm run probe:thinking-levels` for live upstream verification.
+- **Per-Account Runtime `clientInstanceId` (Field 23) Stabilization** (`src/gateway/{native-transport,accounts,media-execution,native-video-*}.mjs`, `src/native-provider.mjs`, `extensions/*`):
+  - Stabilized Field 23 `clientInstanceId` per account runtime session (ephemeral UUID, never persisted) and unified Veo start + poll turns under one shared UUID.
+- **Admin Panel V2 & Antigravity MCP App UX Upgrade + Configurable Outbound User-Agent** (`src/admin-v2/*`, `src/gateway/{outbound-proxy,state,app,admin-routes}.mjs`, `extensions/mcp/account-app*.js`):
+  - Added subscription tier grouping, AND filtering, sorting, media endpoint display in request metadata, and Modern Web Guidance UX/accessibility polish across Admin Panel V2 and Antigravity MCP App.
+  - Added configurable `Outbound User-Agent` setting in Admin Panel (validated printable ASCII, live runtime precedence: Admin setting > `GEMINI_USER_AGENT` > `'node'`).
+- **Modular Source Architecture Refactor (Waves 1–4)** (`src/gateway/*`, `src/admin-v2/*`, `src/native-provider.mjs`, `extensions/*`, `docs/ARCHITECTURE.md`):
+  - Split remaining >1,000-line runtime monoliths (`mcp-core`, `mcp/tools`, `account-app`, `cli`, `gateway/app`, `native-video-generation`, `opencode/fetch+v2`, `mcp/auth`, `pi/stream`, `native-provider`, `admin-v2/app`) into cohesive acyclic modules and synchronized `docs/ARCHITECTURE.md`.
+
 ## 1.19.1 — 2026-12-21
 
 ### Veo Async Polling & Multi-Account Paid Pool Failover, Implicit Read-Only Google Grounding (#60), OAuth Diagnostics & Granted Scopes (#59), Deterministic Quota Row Order, and Multimodal 1014 Continuation Grace (`pi-gemini-app@0.1.35`, `openclaw-gemini-app@0.1.31`, `opencode-gemini-app@0.1.27`, `mcp-gemini-app@0.2.1`, `gemini-app-cli@0.1.20`, `agy-gemini-app@0.3.1`)

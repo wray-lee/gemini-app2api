@@ -115,7 +115,7 @@ src/gateway/app.mjs             (HTTP routes, AdmissionQueue, AccountPool, Conti
   - `src/gateway/native-media-turn.mjs`, `src/gateway/image-upload.mjs`, `src/gateway/image-download.mjs`, `src/gateway/contribution-media-download.mjs`: Media turn diagnostics, upstream image upload/blob cache, and SSRF-safe media downloads.
 - **Native Search, YouTube & Cleanup**:
   - `src/gateway/native-search-diagnostic.mjs`: `runNativeSearchDiagnostic` and `runNativeToolTurn` (executes `native_search` and `native_youtube` tool turns).
-  - `src/gateway/native-search-citations.mjs`, `src/gateway/native-search-metadata.mjs`, `src/gateway/native-diagnostic.mjs`, `src/gateway/native-evidence.mjs`: Citation extraction, metadata, safe diagnostics, and non-PII native evidence.
+  - `src/gateway/native-search-citations.mjs`, `src/gateway/native-search-metadata.mjs`, `src/gateway/native-diagnostic.mjs`, `src/gateway/native-evidence.mjs`, `src/gateway/native-tool-guidance.mjs`: Citation extraction, metadata, safe diagnostics, non-PII native evidence, and shared per-surface follow-up guidance / non-retryable classification for upstream native-tool rejections (`UNSUPPORTED_NATIVE_TOOL_REPORT` / `EVENT`).
   - `src/gateway/native-conversation-cleanup.mjs`: `deleteNativeConversation`, `listNativeConversationsPage` / `listAllNativeConversations` (`ListConversations` RPC), and `clearAllNativeConversations` human-only account wipe helper.
   - `src/gateway/conversation-auto-cleanup.mjs`: `createConversationAutoCleanup` request-triggered auto-delete queue (default ON, zero background timers/daemons; sweeps retired/evicted, uncached, failed, or aborted conversations on incoming requests/turn completions).
 

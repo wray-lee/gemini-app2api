@@ -16,6 +16,7 @@ import {
   resolveVideoGenModelSpec,
 } from '../../src/gateway/native-video-generation.mjs';
 import { parseReadonlyToolsFlag } from './readonly-tools.js';
+import { isUnsupportedNativeToolError } from '../../src/gateway/native-tool-guidance.mjs';
 
 export const DEFAULT_CLI_TIMEOUT_MS = 180_000;
 export const MAX_ATTACH_FILES = 16;
@@ -528,13 +529,15 @@ export function emitCliError(stderr, err, { json = false, formatError } = {}) {
   const message = typeof formatError === 'function' ? formatError(err) : err?.message || String(err);
   const code = typeof err?.code === 'string' && err.code ? err.code : 'CLI_ERROR';
   const committed = err?.generationCommitted === true;
+  const nonRetryable = committed || err?.retryable === false || isUnsupportedNativeToolError(err);
   if (json) {
     stderr.write(
       JSON.stringify({
         ok: false,
         code,
         error: message,
-        ...(committed ? { retryable: false, generationCommitted: true } : {}),
+        ...(nonRetryable ? { retryable: false } : {}),
+        ...(committed ? { generationCommitted: true } : {}),
         ...(err?.turns !== undefined ? { turns: err.turns } : {}),
         ...(Array.isArray(err?.toolCalls) ? { toolCalls: err.toolCalls } : {}),
       }) + '\n',

@@ -34,7 +34,7 @@ export function checkMediaTools(fields, mode, markCommitted, hasImage = false) {
     }
   } catch { /* malformed tool evidence is not a valid asset */ }
   markCommitted();
-  throw fault('UNSUPPORTED_NATIVE_TOOL_REPORT', 502);
+  throw Object.assign(fault('UNSUPPORTED_NATIVE_TOOL_REPORT', 502), { nativeToolTurn: true });
 }
 
 export const DEFAULT_MEDIA_POST_COMPLETE_GRACE_MS = 2_000;

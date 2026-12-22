@@ -21,6 +21,7 @@ export function createAdminRouteHandler({
   getAccountAccessToken,
   auditEvent,
   invalidateProviderSessions,
+  syncOutboundUserAgent,
   effectiveSettings,
   overview,
   execute,
@@ -423,6 +424,7 @@ export function createAdminRouteHandler({
       const body = await readJson(req, 4096);
       if (req.aborted || res.destroyed) return;
       const value = store.updateSettings(body);
+      syncOutboundUserAgent?.(value.outboundUserAgent);
       admission.reconfigure();
       if (value.prefixCacheEnabled !== true) continuationCache.clear();
       // Accepted work keeps its settings snapshot; saving never aborts it.

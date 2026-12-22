@@ -33,7 +33,7 @@ const revealedKeys = new Map();
 const D = { generation: 0, busy: false, returnFocus: null, cleanup: null };
 const OAuth = { attempt: null };
 const TELEMETRY_ERROR_CATEGORIES = ['quota', 'auth', 'precondition', 'transient', 'soft_error', 'protocol', 'other'];
-const editableSettings = ['timeoutMs', 'maxConcurrent', 'maxRequestImages', 'queueWaitMs', 'queueMaxPending', 'downgradeBackoffRetries', 'prefixCacheEnabled', 'autoDeleteConversations', 'continuation', 'allowRemoteImages', 'mcpEnabled', 'nativeYoutubeEnabled', 'sessionTtlMs', 'maxSessions'];
+const editableSettings = ['timeoutMs', 'maxConcurrent', 'maxRequestImages', 'queueWaitMs', 'queueMaxPending', 'downgradeBackoffRetries', 'prefixCacheEnabled', 'autoDeleteConversations', 'continuation', 'allowRemoteImages', 'mcpEnabled', 'nativeYoutubeEnabled', 'sessionTtlMs', 'maxSessions', 'outboundUserAgent'];
 
 // Acyclic callback registry populated by higher-level modules at module load time.
 const hooks = {
@@ -419,6 +419,8 @@ function safeError(error) {
     QUOTA_RATE_LIMITED: L('Google temporarily rate-limited usage lookups. Wait briefly and retry.', 'Google 暫時限制用量查詢頻率，請稍後重試。', 'Google 暂时限制用量查询频率，请稍后重试。'),
     INVALID_PREFIX_CACHE_CLEAR: L('Invalid prefix-cache clear request. Please refresh and try again.', '無效的前綴重用清理請求，請重新整理後重試。', '无效的前缀复用清理请求，请刷新后重试。'),
     ACCOUNT_NOT_FOUND: L('This account was not found. Refresh to view the latest pool.', '找不到此帳戶，請重新整理以檢視最新帳戶池。', '找不到此账户，请刷新以查看最新账户池。'),
+    UNSUPPORTED_NATIVE_TOOL_REPORT: L('Gemini tried to run a built-in tool (such as image, music, video, or code execution), which is disabled in text chat. Specify a text/code format (e.g. SVG or ASCII), or use /v1/images/generations, /v1/music/generations, or /v1/videos/generations.', 'Gemini 嘗試執行內建工具（例如生圖、音樂、影片或程式碼執行），純文字對話已停用此行為。請明確要求文字／程式碼格式（如 SVG 或 ASCII），或改用 /v1/images/generations、/v1/music/generations、/v1/videos/generations。', 'Gemini 尝试运行内置工具（如生图、音乐、视频或代码执行），纯文本对话已禁用此行为。请明确要求文本／代码格式（如 SVG 或 ASCII），或改用 /v1/images/generations、/v1/music/generations、/v1/videos/generations。'),
+    UNSUPPORTED_NATIVE_TOOL_EVENT: L('Gemini tried to run a built-in tool (such as image, music, video, or code execution), which is disabled in text chat. Specify a text/code format (e.g. SVG or ASCII), or use /v1/images/generations, /v1/music/generations, or /v1/videos/generations.', 'Gemini 嘗試執行內建工具（例如生圖、音樂、影片或程式碼執行），純文字對話已停用此行為。請明確要求文字／程式碼格式（如 SVG 或 ASCII），或改用 /v1/images/generations、/v1/music/generations、/v1/videos/generations。', 'Gemini 尝试运行内置工具（如生图、音乐、视频或代码执行），纯文本对话已禁用此行为。请明确要求文本／代码格式（如 SVG 或 ASCII），或改用 /v1/images/generations、/v1/music/generations、/v1/videos/generations。'),
     DEMO_ONLY: L('Demo only: this action did not contact a provider.', '僅為示範，此操作沒有連接供應商。'),
   };
   return `${messages[code] || L('The operation failed. Your current view and input have been retained. Check sanitized server diagnostics.', '操作失敗，已保留目前畫面及輸入。請檢查已清理的伺服器診斷資料。')} (${code}${error?.status ? ` · HTTP ${error.status}` : ''})`;

@@ -142,5 +142,6 @@ export const productTests = Object.freeze([
   'test/cli-package-build.test.mjs',
   'test/conversation-cleanup-core.test.mjs',
   'test/conversation-cleanup-surfaces.test.mjs',
+  'test/native-tool-guidance.test.mjs',
   'test/probe-scripts.test.mjs',
 ]);

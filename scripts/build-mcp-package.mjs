@@ -90,6 +90,7 @@ export const ALLOWED_MCP_RUNTIME_FILES = Object.freeze([
   'src/gateway/mcp-quota-summary.mjs',
   'src/gateway/native-diagnostic.mjs',
   'src/gateway/native-evidence.mjs',
+  'src/gateway/native-tool-guidance.mjs',
   'src/gateway/native-frame.mjs',
   'src/gateway/native-idle.mjs',
   'src/gateway/native-media-turn.mjs',

@@ -798,7 +798,7 @@ export async function generateNativeImageAsset(
   }
 
   if (!latestImages.length) {
-    if (requiresImage) throw ensureCommittedError(fault('UNSUPPORTED_NATIVE_TOOL_REPORT', 502));
+    if (requiresImage) throw ensureCommittedError(Object.assign(fault('UNSUPPORTED_NATIVE_TOOL_REPORT', 502), { nativeToolTurn: true }));
     if (hadMalformedFrame) {
       reject(
         'NATIVE_IMAGE_RESPONSE_INVALID',

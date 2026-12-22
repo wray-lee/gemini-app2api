@@ -110,7 +110,7 @@ test('buildPiPackage and verifyPiPackageStaging produce clean Marketplace packag
   assert.equal(buildRes.name, 'pi-gemini-app');
   assert.equal(buildRes.runtimeFiles, ALLOWED_PI_RUNTIME_FILES.length);
   assert.equal(buildRes.files, ALLOWED_PI_RUNTIME_FILES.length + 4);
-  assert.ok(buildRes.runtimeBytes < 660 * 1024);
+  assert.ok(buildRes.runtimeBytes < 700 * 1024);
 
   // Re-running without --clean must fail closed
   assert.throws(

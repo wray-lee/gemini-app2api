@@ -61,7 +61,11 @@ export function frameInfo(bytes, { includeThoughts = false, preferWrappedThought
     try { utf8.decode(attribution.payload); } catch { fail('INVALID_NATIVE_RESPONSE'); }
   }
   const info = decodeClientGenerateResponseFields(fields, { includeModels: false });
-  if (info.hasToolOperations) fail('UNSUPPORTED_NATIVE_TOOL_EVENT');
+  if (info.hasToolOperations) {
+    const err = protocolError('UNSUPPORTED_NATIVE_TOOL_EVENT', 502);
+    if (nativeToolTurn) err.nativeToolTurn = true;
+    throw err;
+  }
   // Search/YouTube inspect typed reports in their buffered wrapper. Ordinary turns
   // still request disableNativeTools (field 15=1) and isPersonalContextDisabled
   // (field 39=1), but tolerate typed `google` grounding reports with no observed

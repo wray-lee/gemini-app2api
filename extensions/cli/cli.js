@@ -153,6 +153,7 @@ export async function runGeminiCli(
         authManager: auth,
         clientLabel: CLI_AUTH_OWNER,
         loginCommand: 'npx gemini-app-cli login',
+        errorSurface: 'cli',
         enableYoutube: true,
       });
 
@@ -181,7 +182,12 @@ export async function runGeminiCli(
       emitCliError(stderr, err, { json: parsed.json });
       return err.exitCode || 2;
     }
-    emitCliError(stderr, err, { json: parsed.json, formatError: handlers?.formatError });
+    emitCliError(stderr, err, {
+      json: parsed.json,
+      formatError: handlers?.formatError
+        ? (error) => handlers.formatError(error, { nativeToolTurn: command !== 'ask' })
+        : undefined,
+    });
     return 1;
   } finally {
     externalSignal?.removeEventListener('abort', onExternalAbort);

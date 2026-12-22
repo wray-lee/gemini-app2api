@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { isValidOutboundUserAgent } from "./outbound-proxy.mjs";
 
 // Default desktop OAuth 2.0 loopback client configuration for out-of-the-box sign-in.
 // Fill in clientId, clientSecret, and scopes below before publishing.
@@ -80,6 +81,7 @@ export const defaults = Object.freeze({
   downgradeBackoffRetries: 0,
   sessionTtlMs: 3600000,
   maxSessions: 256,
+  outboundUserAgent: "",
 });
 export function parseNativeYoutubeEnv(raw) {
   if (raw === undefined || raw === "") return undefined;
@@ -145,6 +147,7 @@ export function validateSettings(input, { partial = false } = {}) {
         "maxSessions",
         "maxPromptBytes",
         "maxRequestImages",
+        "outboundUserAgent",
       ]
     : Object.keys(defaults);
   if (Object.keys(input).some((k) => !allowed.includes(k)))
@@ -176,6 +179,10 @@ export function validateSettings(input, { partial = false } = {}) {
     } else if (k === "queueWaitMs") {
       if (!Number.isSafeInteger(v) || (v !== 0 && (v < 100 || v > 90000)))
         throw fault("INVALID_SETTINGS");
+    } else if (k === "outboundUserAgent") {
+      if (typeof v !== "string") throw fault("INVALID_SETTINGS");
+      const trimmed = v.trim();
+      if (trimmed && !isValidOutboundUserAgent(trimmed)) throw fault("INVALID_SETTINGS");
     } else if (!Number.isSafeInteger(v) || v < ranges[k][0] || v > ranges[k][1])
       throw fault("INVALID_SETTINGS");
   }
@@ -923,8 +930,12 @@ export class StateStore {
   }
   updateSettings(value) {
     validateSettings(value, { partial: true });
+    const normalized = { ...value };
+    if (Object.hasOwn(normalized, "outboundUserAgent")) {
+      normalized.outboundUserAgent = normalized.outboundUserAgent.trim();
+    }
     const prev = { ...this.data.settings };
-    this.data.settings = { ...this.data.settings, ...value };
+    this.data.settings = { ...this.data.settings, ...normalized };
     try {
       this.save();
     } catch (err) {

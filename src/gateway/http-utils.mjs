@@ -5,6 +5,11 @@ import { QUOTA_DOWNGRADE_REASONS, quotaDowngradeCode, isExplicitQuotaFailure } f
 import { fault } from "./state.mjs";
 import { MAX_IMAGE_GEN_REFERENCE_IMAGES } from "./native-image-generation.mjs";
 import { MAX_VIDEO_GEN_REFERENCE_IMAGES } from "./native-video-generation.mjs";
+import {
+  formatUnsupportedNativeToolGuidance,
+  isNonRetryableGatewayHttpError,
+  isUnsupportedNativeToolCode,
+} from "./native-tool-guidance.mjs";
 
 export function hasDuplicateHostHeader(rawHeaders) {
   if (!Array.isArray(rawHeaders)) return false;
@@ -184,6 +189,7 @@ export function errorPayload(error) {
   const toolProtocolReason = (code === 'MALFORMED_TOOL_CALL' || previousCode === 'MALFORMED_TOOL_CALL') &&
     ['opening_fence', 'closing_fence', 'hallucinated_caller_result'].includes(toolReason) ? toolReason : null;
   const terminal = code === 'GENERATION_FAILED' && error?.terminalNoOutput === true;
+  const unsupportedNativeTool = isUnsupportedNativeToolCode(code);
   const param =
     typeof error?.param === "string" &&
     /^[A-Za-z0-9_.\[\]-]{1,160}$/.test(error.param)
@@ -204,7 +210,7 @@ export function errorPayload(error) {
         : code === 'PROMPT_SIZE_LIMIT' ? 'PROMPT_SIZE_LIMIT: Request exceeds the context window prompt size limit (context_length_exceeded). Compact conversation history or raise maxPromptBytes in gateway settings.'
         : code === 'REQUEST_TOO_LARGE' ? 'REQUEST_TOO_LARGE: Request exceeds the context window payload limit (context_length_exceeded). Compact conversation history or reduce request size.'
         : code === 'MODEL_DOWNGRADE_REJECTED' ? 'MODEL_DOWNGRADE_REJECTED: upstream downgraded the requested model (check account plan eligibility and ensure Gemini Apps Activity / History is enabled on the Google account).'
-        : code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' || code === 'UNSUPPORTED_NATIVE_TOOL_EVENT' ? `${code}: Gemini tried to invoke a built-in native tool (such as image, music, or video generation) that is not available in ordinary text chat turns. Rephrase as a text request, or use a dedicated media generation endpoint.`
+        : unsupportedNativeTool ? `${code}: ${formatUnsupportedNativeToolGuidance('gateway', { nativeToolTurn: error?.nativeToolTurn === true })}`
         : code === 'NATIVE_YOUTUBE_DISABLED' ? 'NATIVE_YOUTUBE_DISABLED: Native YouTube analysis is disabled in gateway settings. Enable nativeYoutubeEnabled in Admin Settings, set GATEWAY_NATIVE_YOUTUBE=1, or run gemini-gateway native-youtube on.'
         : code === 'NATIVE_YOUTUBE_URL_REQUIRED' ? 'NATIVE_YOUTUBE_URL_REQUIRED: native_youtube requests must include a public YouTube video URL (youtube.com/watch?v=..., youtu.be/..., youtube.com/shorts/..., or youtube.com/live/...).'
         : typeof error?.publicMessage === 'string' && error.publicMessage.length > 0 ? `${code}: ${error.publicMessage}`
@@ -219,7 +225,9 @@ export function errorPayload(error) {
       param,
       code,
       ...(terminal ? { terminal: true, retryable: false, client_action: 'stop_turn',
-        upstream_code: error.upstreamCode, upstream_status: error.upstreamStatus } : {}),
+        upstream_code: error.upstreamCode, upstream_status: error.upstreamStatus }
+        : unsupportedNativeTool ? { terminal: true, retryable: false, client_action: 'stop_turn' }
+        : {}),
       ...(previousCode ? { previous_code: previousCode } : {}),
       ...(previousRequestId ? { previous_request_id: previousRequestId } : {}),
       ...(quotaReason ? { quota_fallback: true, quota_reason: quotaReason } : {}),
@@ -399,6 +407,16 @@ export function validateRequestTarget(req, origin, normalizedProbeHosts) {
   return { url, p, isAdminHost, adminAllowedOrigins };
 }
 
+export function errorResponseHeaders(error, status) {
+  if (isNonRetryableGatewayHttpError(error, status)) {
+    return { "X-Should-Retry": "false" };
+  }
+  if (Number.isInteger(error?.retryAfterSeconds) && error.retryAfterSeconds > 0) {
+    return { "Retry-After": String(error.retryAfterSeconds) };
+  }
+  return null;
+}
+
 export function writeErrorResponse(res, error) {
   if (res.destroyed || res.writableEnded) return;
   const status =
@@ -407,11 +425,7 @@ export function writeErrorResponse(res, error) {
     error.status <= 599
       ? error.status
       : 500;
-  const extraHeaders = status === 413 || error?.generationCommitted === true
-    ? { "X-Should-Retry": "false" }
-    : (Number.isInteger(error?.retryAfterSeconds) && error.retryAfterSeconds > 0
-      ? { "Retry-After": String(error.retryAfterSeconds) }
-      : null);
+  const extraHeaders = errorResponseHeaders(error, status);
   if (!res.headersSent) json(res, errorPayload(error), status, extraHeaders);
   else res.end();
 }

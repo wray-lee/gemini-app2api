@@ -16,9 +16,12 @@ import {
 import {
   resolveOutboundProxy,
   resolveOutboundUserAgent,
+  setRuntimeOutboundUserAgent,
+  clearRuntimeOutboundUserAgent,
   createConnectTunnel,
   fetchWithProxy,
 } from "../src/gateway/outbound-proxy.mjs";
+import { validateSettings } from "../src/gateway/state.mjs";
 import { NativeDirectProvider } from "../src/native-provider.mjs";
 import { frameGrpcMessage } from "../native-wire/robin-current.mjs";
 import { lengthDelimited as m, varintField as v } from "../native-wire/protobuf.mjs";
@@ -284,4 +287,22 @@ test("resolveOutboundUserAgent defaults to 'node', validates GEMINI_USER_AGENT, 
   for await (const ev of turn.events) { if (ev.type === "end") break; }
   turn.cancel();
   assert.equal(seenH2Ua, "ops-h2/4.2");
+
+  // Live Gateway runtime User-Agent override takes precedence over GEMINI_USER_AGENT and clears cleanly by owner.
+  const owner = Symbol("test-ua-owner");
+  t.after(() => clearRuntimeOutboundUserAgent(owner));
+  assert.equal(setRuntimeOutboundUserAgent("  admin-custom/5.1  ", owner), "admin-custom/5.1");
+  assert.equal(resolveOutboundUserAgent(), "admin-custom/5.1");
+  assert.equal(resolveOutboundUserAgent({ GEMINI_USER_AGENT: "env-isolated/1.0" }), "env-isolated/1.0");
+  assert.throws(() => setRuntimeOutboundUserAgent("bad\r\nua", owner), TypeError);
+  assert.doesNotThrow(() => validateSettings({ outboundUserAgent: "admin-custom/5.1" }, { partial: true }));
+  assert.doesNotThrow(() => validateSettings({ outboundUserAgent: "" }, { partial: true }));
+  assert.throws(() => validateSettings({ outboundUserAgent: "bad\nua" }, { partial: true }), { code: "INVALID_SETTINGS" });
+  assert.throws(() => validateSettings({ outboundUserAgent: "非ASCII" }, { partial: true }), { code: "INVALID_SETTINGS" });
+  const turnOverride = openDirectTurn("synthetic-token", { messages: [{ role: "user", content: "hi" }], modeCategory: 1, thinkingLevel: 1 }, { connect });
+  for await (const ev of turnOverride.events) { if (ev.type === "end") break; }
+  turnOverride.cancel();
+  assert.equal(seenH2Ua, "admin-custom/5.1");
+  clearRuntimeOutboundUserAgent(owner);
+  assert.equal(resolveOutboundUserAgent(), "ops-h2/4.2");
 });

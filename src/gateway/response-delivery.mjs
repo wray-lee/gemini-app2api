@@ -6,6 +6,10 @@ import { protocolError as fault } from '../tool-protocol.mjs';
 import { responsesCallFields, RESPONSE_TOOL_IDENTITIES } from '../responses-tool-namespaces.mjs';
 import { toResponsesUsage, estimateUsage as estimateTokenUsage } from '../openai-usage.mjs';
 import { canCompleteInterruptedOutput } from './output-recovery.mjs';
+import {
+  formatUnsupportedNativeToolGuidance,
+  isUnsupportedNativeToolCode,
+} from './native-tool-guidance.mjs';
 const MAX = 8 * 1024 * 1024;
 // Hold the very first text fragment instead of flushing it immediately. An
 // interrupted turn that produced only this tiny prefix has not shown the caller
@@ -21,9 +25,10 @@ const RETRYABLE_AFTER_KEEPALIVE_CODES = new Set([
   'NO_AVAILABLE_ACCOUNTS',
 ]);
 const safeCode = error => /^[A-Z0-9_]{1,80}$/.test(error?.code ?? '') ? error.code : 'UPSTREAM_INTERRUPTED';
-export function classifyInterruptEnding({ route, wirePhase, publishedBytes, callCount, content, partialContent, partialCalls, error }) {
+export function classifyInterruptEnding({ route, wirePhase, publishedBytes, callCount, content, partialContent, partialCalls, error, errorSurface = 'gateway' }) {
   const code = safeCode(error);
   const isTerminalNoOutput = error?.terminalNoOutput === true;
+  const isUnsupportedNativeTool = isUnsupportedNativeToolCode(code);
   const keepaliveUncommitted = wirePhase === 'comments_only' && publishedBytes === 0 && !partialCalls.length;
   const keepaliveZeroOutput = keepaliveUncommitted && !partialContent?.length;
   const retryableAfterKeepalive = RETRYABLE_AFTER_KEEPALIVE_CODES.has(code);
@@ -32,10 +37,12 @@ export function classifyInterruptEnding({ route, wirePhase, publishedBytes, call
     type: isTerminalNoOutput ? 'server_error' : error?.status === 429 ? 'rate_limit_error' : error?.status === 401 ? 'authentication_error' : error?.status < 500 ? 'invalid_request_error' : 'server_error',
     message: isTerminalNoOutput
       ? 'Generation ended without output. Gateway recovery is exhausted; this turn has failed.'
-      : code === 'SERVER_SHUTDOWN'
-        ? 'SERVER_SHUTDOWN: gateway is restarting; retry the request'
-        : code,
-    ...(isTerminalNoOutput || (keepaliveZeroOutput && !retryableAfterKeepalive)
+      : isUnsupportedNativeTool
+        ? `${code}: ${formatUnsupportedNativeToolGuidance(errorSurface, { nativeToolTurn: error?.nativeToolTurn === true })}`
+        : code === 'SERVER_SHUTDOWN'
+          ? 'SERVER_SHUTDOWN: gateway is restarting; retry the request'
+          : code,
+    ...(isTerminalNoOutput || isUnsupportedNativeTool || (keepaliveZeroOutput && !retryableAfterKeepalive)
       ? { terminal: true, retryable: false, client_action: 'stop_turn' }
       : keepaliveUncommitted && retryableAfterKeepalive
         ? { retryable: true }
@@ -105,7 +112,7 @@ async function write(res, chunk, signal = null, writeTimeoutMs = 30000, onWrite 
     else if (signal?.aborted) onAbort();
   });
 }
-export function createResponseDelivery(res, { route = 'chat', stream = false, includeUsage = false, model, thinkingLevel, reasoningEffort, ignoredTokenParameters = [], parallelToolCalls = true, responseToolIdentities = undefined, promptChars, imageCount = 0, deferEmptyStart = false, signal = null, writeTimeoutMs = 30000, keepaliveMs = 15000, keepaliveHeadersDelayMs = 45000, onFirstPublishedText = null } = {}) {
+export function createResponseDelivery(res, { route = 'chat', stream = false, includeUsage = false, model, thinkingLevel, reasoningEffort, ignoredTokenParameters = [], parallelToolCalls = true, responseToolIdentities = undefined, promptChars, imageCount = 0, deferEmptyStart = false, signal = null, writeTimeoutMs = 30000, keepaliveMs = 15000, keepaliveHeadersDelayMs = 45000, onFirstPublishedText = null, errorSurface = 'gateway' } = {}) {
   let meta = { id: 'chatcmpl-' + crypto.randomBytes(16).toString('hex'), created: Math.floor(Date.now() / 1000), model,
     ...(responseToolIdentities ? { [RESPONSE_TOOL_IDENTITIES]: responseToolIdentities } : {}),
     requestedThinkingLevel: thinkingLevel,
@@ -438,6 +445,7 @@ export function createResponseDelivery(res, { route = 'chat', stream = false, in
       partialContent: partial.content,
       partialCalls,
       error,
+      errorSurface,
     });
     res.incomplete = true;
     if (!stream) {

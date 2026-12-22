@@ -1,6 +1,10 @@
 import { REASONING_EFFORT_LEVELS, isSynchronousThinkingLevel, toChatAnnotations } from '../../src/openai-contract.mjs';
 import { estimateUsage } from '../../src/openai-usage.mjs';
 import { extractSafeUpstreamMessage } from '../../src/gateway/native-evidence.mjs';
+import {
+  formatUnsupportedNativeToolGuidance,
+  isUnsupportedNativeToolCode,
+} from '../../src/gateway/native-tool-guidance.mjs';
 
 export const NON_RETRYABLE_ERROR_CODES = new Set([
   'NATIVE_PRECONDITION_REQUIRED',
@@ -22,8 +26,10 @@ export function formatOpenCodeErrorMessage(code, error, upstreamMessage = extrac
   if (code === 'MODEL_DOWNGRADE_REJECTED') {
     return `[${code}] Google downgraded the requested model to Auto${upstreamMessage ? ` (upstream: ${upstreamMessage})` : ''}. Ensure Gemini History is enabled at https://myactivity.google.com/product/gemini (Google forces Auto when History is off), check account plan eligibility, or switch to gemini-app/gemini-auto.`;
   }
-  if (code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' || code === 'UNSUPPORTED_NATIVE_TOOL_EVENT') {
-    return `[${code}] Gemini tried to invoke a built-in native tool (such as image, music, or video generation) that is not available in ordinary text chat turns${upstreamMessage ? ` (upstream: ${upstreamMessage})` : ''}. Rephrase as a text request, or use a dedicated media generation tool/endpoint.`;
+  if (isUnsupportedNativeToolCode(code)) {
+    return `[${code}] ${formatUnsupportedNativeToolGuidance('opencode', {
+      nativeToolTurn: error?.nativeToolTurn === true,
+    })}`;
   }
   return upstreamMessage
     ? `${code} (upstream: ${upstreamMessage})`

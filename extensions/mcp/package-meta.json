@@ -1,6 +1,6 @@
 {
   "name": "mcp-gemini-app",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Zero-dependency native Google Gemini HTTP/2 MCP server (ask_gemini, gemini_search, gemini_generate_image, gemini_generate_music, gemini_generate_video, gemini_quota, gemini_account MCP App UI) over stdio using your Google Gemini subscription via OAuth.",
   "license": "MIT",
   "author": "shawtim",

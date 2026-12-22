@@ -2,6 +2,10 @@ import { FREE_TIER_MODELS, MODEL_SPECS } from '../../src/openai-contract.mjs';
 import { sortQuotaUsageRows } from '../../src/gateway/quota.mjs';
 import { isModelExcludedForTier } from '../../src/gateway/subscription.mjs';
 import { extractSafeUpstreamMessage } from '../../src/gateway/native-evidence.mjs';
+import {
+  formatUnsupportedNativeToolGuidance,
+  isUnsupportedNativeToolCode,
+} from '../../src/gateway/native-tool-guidance.mjs';
 import { buildMcpToolDefinitions } from '../../src/gateway/mcp-core.mjs';
 import { ACCOUNT_APP_URI } from './account-app.js';
 import {
@@ -224,10 +228,19 @@ export function toDataUrlList(refImages) {
   return refImages.map((img) => `data:${img.mimeType};base64,${img.data.toString('base64')}`);
 }
 
-export function formatFriendlyMcpError(err, loginCommand = 'npx mcp-gemini-app login') {
+export function formatFriendlyMcpError(
+  err,
+  loginCommand = 'npx mcp-gemini-app login',
+  { surface = 'mcp', nativeToolTurn = false } = {},
+) {
   const code = err?.code || '';
   if (code === 'MCP_AUTH_REQUIRED') {
-    return `[MCP_AUTH_REQUIRED] ${err.message}`;
+    return `[${code}] ${err.message}`;
+  }
+  if (isUnsupportedNativeToolCode(code)) {
+    return `[${code}] ${formatUnsupportedNativeToolGuidance(surface, {
+      nativeToolTurn: nativeToolTurn || err?.nativeToolTurn === true,
+    })}`;
   }
   if (err?.fromGateway === true) {
     const msg = err?.publicMessage || err?.message || 'Gateway request failed.';
@@ -247,9 +260,6 @@ export function formatFriendlyMcpError(err, loginCommand = 'npx mcp-gemini-app l
   }
   if (code === 'MODEL_DOWNGRADE_REJECTED') {
     return `Google downgraded the requested model to Auto (${code}). Ensure Gemini History is enabled at https://myactivity.google.com/product/gemini (Google forces Auto when History is off), check account plan eligibility, or use \`gemini-auto\`.`;
-  }
-  if (code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' || code === 'UNSUPPORTED_NATIVE_TOOL_EVENT') {
-    return `Gemini tried to invoke a built-in native tool (such as image, music, or video generation) that is not available in ordinary text chat turns (${code}). Rephrase as a text request, or call the dedicated media generation tool.`;
   }
   const upstreamMessage = extractSafeUpstreamMessage(err, { singleLine: true });
   if (code === 'NATIVE_PRECONDITION_REQUIRED') {

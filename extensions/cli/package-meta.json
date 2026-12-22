@@ -1,6 +1,6 @@
 {
   "name": "gemini-app-cli",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "description": "Zero-dependency non-interactive Google Gemini CLI (ask, search, image, music, video, quota, models) with JSON Schema structured outputs and an opt-in sandboxed read-only workspace harness (read, grep, find, ls) over native HTTP/2.",
   "license": "MIT",
   "author": "shawtim",
