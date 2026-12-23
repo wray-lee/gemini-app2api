@@ -246,12 +246,14 @@ export function formatFriendlyMcpError(
     const msg = err?.publicMessage || err?.message || 'Gateway request failed.';
     return code && !msg.includes(code) ? `[${code}] ${msg}` : msg;
   }
+  if (code === 'QUOTA_AUTH_REJECTED') {
+    return `Google rejected the quota lookup (${code}). Google Workspace or managed accounts may not expose consumer quota windows, so chat may still work; if sign-in expired or chat also fails, run \`${loginCommand}\` to sign in again.`;
+  }
   if (
     code === 'NATIVE_PERMISSION_OR_AUTH' ||
     code === 'NATIVE_AUTH_REJECTED' ||
     code === 'NATIVE_PERMISSION_REJECTED' ||
-    code === 'OAUTH_REFRESH_FAILED' ||
-    code === 'QUOTA_AUTH_REJECTED'
+    code === 'OAUTH_REFRESH_FAILED'
   ) {
     return `Google authentication failed (${code}). Run \`${loginCommand}\` to sign in again.`;
   }

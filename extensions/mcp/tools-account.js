@@ -67,12 +67,20 @@ export function createAccountToolHandlers({
       const usageInfo = decodeUsageInfo(usageResult.value.payload);
       return { usageInfo, subscriptionInfo: subOutcome.subscriptionInfo, subAuthRejected: subOutcome.subAuthRejected };
     };
+    const isRetryableQuotaAuthError = (err) => {
+      if (err?.code !== 'QUOTA_AUTH_REJECTED') return false;
+      const ev = err?.quotaEvidence;
+      if (ev && (ev.httpStatus !== null || ev.grpcStatus !== null)) {
+        return ev.httpStatus === 401 || ev.grpcStatus === 16;
+      }
+      return err?.status !== 403;
+    };
     let quota;
     let refreshedOnce = false;
     try {
       quota = await fetchOnce(cred.access);
     } catch (err) {
-      if (err?.code === 'QUOTA_AUTH_REJECTED' && !signal?.aborted) {
+      if (isRetryableQuotaAuthError(err) && !signal?.aborted) {
         refreshedOnce = true;
         const refreshed = await authManager.getValidCredential({
           signal,

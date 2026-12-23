@@ -101,7 +101,11 @@ function applyBulkJob(job) {
       for (const list of [S.accounts, S.overview?.accounts]) { const account = list?.find(a => a.id === result.accountId); if (account) account.quota = result.quota; }
       quotaRefreshErrors.delete(result.accountId);
     } else if (result.status === 'failed') {
-      quotaRefreshErrors.set(result.accountId, L('Could not get newer data.', '未能取得較新資料。'));
+      const code = typeof result.reason === 'string' && /^[A-Z0-9_]{1,64}$/.test(result.reason) ? result.reason : '';
+      quotaRefreshErrors.set(result.accountId, {
+        code,
+        message: code ? safeError({ code }) : L('Could not get newer data.', '未能取得較新資料。'),
+      });
     }
     if (['updated', 'missing', 'failed', 'skipped'].includes(result.status)) terminalCount++;
   }
@@ -225,7 +229,7 @@ function bulkResultView(a) {
   const result = S.bulkJob?.results?.find(r => r.accountId === a.id);
   if (!result) return null;
   const status = { queued: L('Waiting', '等候中'), running: L('Checking', '查詢中'), updated: L('Usage updated', '用量已更新'), missing: L('No new usage values supplied', '未提供新用量數值'), failed: L('Lookup failed; saved values kept where available', '查詢失敗；如有已儲存數值會保留'), skipped: L('Skipped', '已略過') }[result.status] || t('unknown');
-  const reason = { ACCOUNT_DISABLED: L('account disabled', '帳戶已停用'), ACCOUNT_LOGIN_REQUIRED: L('sign-in needed', '需要登入'), ACCOUNT_BUSY: L('account busy', '帳戶忙碌中'), QUOTA_REFRESH_THROTTLED: L('checked less than 30 seconds ago', '30 秒內已查詢'), QUOTA_SNAPSHOT_NEWER: L('newer saved usage kept', '保留較新用量') }[result.reason];
+  const reason = { ACCOUNT_DISABLED: L('account disabled', '帳戶已停用'), ACCOUNT_LOGIN_REQUIRED: L('sign-in needed', '需要登入'), ACCOUNT_BUSY: L('account busy', '帳戶忙碌中'), QUOTA_REFRESH_THROTTLED: L('checked less than 30 seconds ago', '30 秒內已查詢'), QUOTA_SNAPSHOT_NEWER: L('newer saved usage kept', '保留較新用量'), QUOTA_AUTH_REJECTED: L('quota lookup rejected (Workspace / managed accounts may not expose quota)', '配額查詢被拒（Workspace／受管帳戶可能不支援）', '配额查询被拒（Workspace／托管账号可能不支持）') }[result.reason];
   return el('p', { class: 'help', 'data-bulk-account-result': a.id }, L('Last Refresh all: ', '上次全部更新：'), status, reason ? ` · ${reason}` : '', result.reason && !reason && /^[A-Z0-9_]{1,64}$/.test(result.reason) ? ` · ${result.reason}` : '');
 }
 function accountRawRowIdentities(a) {
@@ -242,11 +246,15 @@ function accountQuotaView(a) {
   const quotaErr = quotaRefreshErrors.get(a.id);
   const throttled = quotaErr?.code === 'QUOTA_REFRESH_THROTTLED';
   const failed = q.status === 'error' || (Boolean(quotaErr) && !throttled);
+  const effectiveQuotaErrorCode = quotaErr?.code || q.errorCode || '';
+  const quotaLookupRejectedWithoutData = failed && !hasData && effectiveQuotaErrorCode === 'QUOTA_AUTH_REJECTED' && a.status === 'ready' && a.subscription?.status === 'ok';
   const observedAt = r => r.observedAt || r.updatedAt || q.usageUpdatedAt || q.updatedAt;
   const commonObservation = rows.length > 0 && rows.every(r => observedAt(r) === observedAt(rows[0]));
   const feedback = pending
     ? L('Updating usage…', '正在更新用量…')
     : throttled ? quotaErr.message
+    : quotaLookupRejectedWithoutData
+      ? L('Google rejected the quota lookup (GetUsageInfo). Google Workspace or managed accounts may not expose consumer quota windows, so chat may still work; if sign-in expired or chat also fails, reconnect this account. (QUOTA_AUTH_REJECTED)', 'Google 拒絕了配額查詢（GetUsageInfo）。Google Workspace 或受管帳戶可能不支援消費版配額視窗，對話仍可能正常；若登入已過期或對話亦失敗，請重新連接此帳戶。（QUOTA_AUTH_REJECTED）', 'Google 拒绝了配额查询（GetUsageInfo）。Google Workspace 或托管账号可能不支持消费版配额窗口，对话仍可能正常；若登录已过期或对话也失败，请重新连接此账号。（QUOTA_AUTH_REJECTED）')
     : failed ? L('Update failed. ', '更新失敗。') + (hasData ? L('Showing previous values. ', '顯示上次數字。') : L('No usage data yet. ', '尚未取得用量。')) + (quotaErr?.message || q.errorCode || 'QUOTA_ERROR')
     : q.status === 'missing' ? hasData ? L('No new values returned. Showing previous values.', '未取得新數字，顯示上次數字。') : L('No usage data returned.', '未取得用量資料。')
     : hasData ? '' : L('No usage data yet.', '尚未取得用量。');

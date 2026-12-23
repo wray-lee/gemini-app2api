@@ -546,3 +546,114 @@ test('Quota ordering stays deterministic (Current usage -> Weekly limit) across 
   assert.equal(h.docListeners.get('visibilitychange')?.size || 0, 0);
   assert.equal(h.winListeners.get('focus')?.size || 0, 0);
 });
+
+test('MCP App panel formats quota resets in local timezone with live countdown, past-time state, and top Usage & Models card (#64)', async (t) => {
+  const { formatQuotaDisplay } = await import('../extensions/pi/provider.js');
+  const baseNow = Date.parse('2026-12-22T15:45:00.000Z');
+  const reset5h = '2026-12-22T18:00:00.000Z'; // +2h 15m (2026-12-23 02:00 Asia/Hong_Kong)
+  const resetWeekly = '2026-12-26T18:45:00.000Z'; // +4d 3h
+  const resetSoon = '2026-12-22T15:45:30.000Z'; // +30s
+  const resetPast = '2026-12-22T15:44:00.000Z'; // -1m
+
+  // 1. formatQuotaDisplay distinguishes future, <60s resetting soon, past reset time, and legacy text
+  const textOut = formatQuotaDisplay(
+    {
+      usageRows: [
+        { label: 'Current usage', providerPercent: 25, providerTimestamp: reset5h },
+        { label: 'Weekly limit', providerPercent: 10, providerTimestamp: resetWeekly },
+        { label: 'Soon bucket', providerPercent: 95, providerTimestamp: resetSoon },
+        { label: 'Past bucket', providerPercent: 100, providerTimestamp: resetPast },
+        { label: 'Legacy bucket', providerPercent: 5, providerTimestamp: 'tomorrow morning' },
+      ],
+    },
+    { tier: 'pro' },
+    { nowMs: baseNow },
+  );
+  assert.match(textOut, /Current usage: 75% remaining \(25% used\) \(resets in 2h 15m,/);
+  assert.match(textOut, /Weekly limit: 90% remaining \(10% used\) \(resets in 4d 3h,/);
+  assert.match(textOut, /Soon bucket: 5% remaining \(95% used\) \(resetting soon,/);
+  assert.match(textOut, /Past bucket: 0% remaining \(100% used\) \(reset time passed,/);
+  assert.match(textOut, /Legacy bucket: 95% remaining \(5% used\) \(resets: tomorrow morning\)/);
+
+  // 2. MCP App UI renders Usage & Models card first, formats <time> in host timeZone, and ticks locally every 60s
+  const h = createAccountAppDomHarness(t, {
+    initHostContext: { locale: 'en', timeZone: 'Asia/Hong_Kong' },
+    navigatorLanguage: 'en-US',
+    useFakeClock: true,
+    initialNow: baseNow,
+  });
+  let refreshRpcCount = 0;
+  h.setToolHandler((params) => {
+    if (params?.arguments?.action === 'refresh_quota') refreshRpcCount++;
+    return { structuredContent: { signedIn: true } };
+  });
+  await h.flushMicrotasks();
+  h.sendNotification('ui/notifications/tool-result', {
+    structuredContent: {
+      stateSeq: 1,
+      signedIn: true,
+      accountEpoch: 1,
+      accountEmail: 'quota-ui@example.com',
+      tierConfirmed: true,
+      subscriptionTier: 'pro',
+      tierLabel: 'Google AI Pro',
+      termsAccepted: true,
+      eligibleModels: ['gemini-neon', 'gemini-helium', 'gemini-auto'],
+      history: { checked: true, enabled: true },
+      memory: { checked: true, enabled: false },
+      quotaIncluded: true,
+      quotaRows: [
+        { label: 'Current usage', remainingPercent: 80, resetText: reset5h },
+        { label: 'Weekly limit', remainingPercent: 60, resetText: resetWeekly },
+        { label: 'Soon bucket', remainingPercent: 50, resetText: resetSoon },
+        { label: 'Past bucket', remainingPercent: 45, resetText: resetPast },
+        { label: 'Text bucket', remainingPercent: 40, resetText: 'next cycle' },
+      ],
+    },
+  });
+  await h.flushMicrotasks();
+
+  const cards = h.rootEl.querySelectorAll('.card');
+  assert.equal(cards[0]?.getAttribute('data-role'), 'usage-models-card', 'Usage & Models card must render first after Connection Mode bar');
+  assert.equal(cards[1]?.getAttribute('data-role'), 'account-card', 'Account card must follow Usage & Models card');
+
+  const timeNodes = h.rootEl.querySelectorAll('[data-role="quota-reset-time"]');
+  assert.equal(timeNodes.length, 4);
+  assert.equal(timeNodes[0].getAttribute('datetime'), reset5h);
+  assert.equal(timeNodes[0].getAttribute('title'), reset5h);
+  assert.match(timeNodes[0].textContent, /resets in 2h 15m \(/);
+  assert.match(timeNodes[0].textContent, /2:00\s*AM/i, 'must convert 18:00Z to 02:00 AM in Asia/Hong_Kong');
+  assert.doesNotMatch(timeNodes[0].textContent, /18:00:00\.000Z/);
+  assert.match(timeNodes[1].textContent, /resets in 4d 3h \(/);
+  assert.match(timeNodes[2].textContent, /resetting soon \(/);
+  assert.match(timeNodes[3].textContent, /reset time passed \(/);
+
+  const vals = h.rootEl.querySelectorAll('.quota-val').map((n) => n.textContent);
+  assert.match(vals[4], /resets next cycle/);
+  assert.doesNotMatch(vals[4], /Invalid Date/);
+
+  // 3. Advancing 60s updates countdown DOM in-place (in 2h 15m -> in 2h 14m; soon -> passed) with zero upstream RPCs
+  await h.advanceTime(60_000);
+  assert.equal(refreshRpcCount, 0, 'local 60s countdown tick must not call upstream refresh_quota');
+  assert.match(timeNodes[0].textContent, /resets in 2h 14m \(/);
+  assert.match(timeNodes[2].textContent, /reset time passed \(/);
+
+  // 4. Invalid host timeZone falls back gracefully without throwing
+  h.sendNotification('ui/notifications/host-context-changed', { timeZone: 'Invalid/Timezone_XYZ' });
+  await h.flushMicrotasks();
+  assert.match(h.rootEl.querySelectorAll('[data-role="quota-reset-time"]')[0].textContent, /resets in 2h 14m \(/);
+
+  // 5. Switching UI locale to zh-HK localizes countdown & passed labels
+  const zhBtn = h.rootEl.querySelector('[data-role="lang-toggle"][data-lang="zh-HK"]');
+  assert.ok(zhBtn);
+  await zhBtn.trigger('click');
+  await h.flushMicrotasks();
+  const zhTimes = h.rootEl.querySelectorAll('[data-role="quota-reset-time"]');
+  assert.match(zhTimes[0].textContent, /2 小時 14 分鐘後重置/);
+  assert.match(zhTimes[1].textContent, /4 天 2 小時後重置/);
+  assert.match(zhTimes[2].textContent, /重置時間已過/);
+
+  // 6. Teardown clears local countdown tick cleanly
+  h.dispatchMessage({ jsonrpc: '2.0', id: 1001, method: 'ui/resource-teardown' });
+  assert.equal(h.timers.size, 0);
+});

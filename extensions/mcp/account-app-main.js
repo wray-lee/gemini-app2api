@@ -93,11 +93,13 @@ export const ACCOUNT_APP_MAIN_JS = `  function render() {
     }
 
     if (isGatewayMode) {
+      const poolCard = renderGatewayPoolCard();
+      const gwConnected = Boolean(state.gateway && state.gateway.configured && state.gateway.connected);
+      if (gwConnected && poolCard) mainEl.appendChild(poolCard);
       mainEl.appendChild(renderGatewayConfigCard());
       const agyCard = renderAntigravityRoutingCard();
       if (agyCard) mainEl.appendChild(agyCard);
-      const poolCard = renderGatewayPoolCard();
-      if (poolCard) mainEl.appendChild(poolCard);
+      if (!gwConnected && poolCard) mainEl.appendChild(poolCard);
       const featuresCard = renderFeaturesCard();
       if (featuresCard) mainEl.appendChild(featuresCard);
       const workerCard = renderWorkerCard();
@@ -417,7 +419,24 @@ export const ACCOUNT_APP_MAIN_JS = `  function render() {
       );
 
       mainEl.appendChild(
-        el('div', { class: 'card' },
+        el('div', { class: 'card', 'data-role': 'usage-models-card' },
+          el('div', { class: 'section-head' },
+            el('h2', { class: 'section-title' }, t('usageAndModelsSection')),
+            el('button', {
+              type: 'button',
+              class: 'sm',
+              'data-role': 'quota-refresh-btn',
+              disabled: state.busy,
+              onclick: () => callTool('gemini_account_ui_action', { action: 'refresh_quota' }),
+            }, state.busy && state.busyAction === 'refresh_quota' ? t('refreshing') : t('refresh')),
+          ),
+          quotaContent,
+          modelsSection,
+        ),
+      );
+
+      mainEl.appendChild(
+        el('div', { class: 'card', 'data-role': 'account-card' },
           el('div', { class: 'section-head' },
             el('h2', { class: 'section-title' }, t('accountSection')),
             state.readOnlyExternal ? el('span', { class: 'subtitle' }, t('externalAuthBadge')) : null,
@@ -436,23 +455,6 @@ export const ACCOUNT_APP_MAIN_JS = `  function render() {
       if (workerCard) mainEl.appendChild(workerCard);
       const agyCard = renderAntigravityRoutingCard();
       if (agyCard) mainEl.appendChild(agyCard);
-
-      mainEl.appendChild(
-        el('div', { class: 'card' },
-          el('div', { class: 'section-head' },
-            el('h2', { class: 'section-title' }, t('usageAndModelsSection')),
-            el('button', {
-              type: 'button',
-              class: 'sm',
-              'data-role': 'quota-refresh-btn',
-              disabled: state.busy,
-              onclick: () => callTool('gemini_account_ui_action', { action: 'refresh_quota' }),
-            }, state.busy && state.busyAction === 'refresh_quota' ? t('refreshing') : t('refresh')),
-          ),
-          quotaContent,
-          modelsSection,
-        ),
-      );
     }
 
     mainEl.appendChild(runtimeUpdates());
@@ -468,6 +470,7 @@ export const ACCOUNT_APP_MAIN_JS = `  function render() {
       restoreFocusDescriptor(pendingDesc);
     }
     reportSize();
+    scheduleCountdownTick();
   }
 
   // Register host message listener BEFORE sending ui/initialize so no notification is missed.

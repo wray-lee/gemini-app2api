@@ -388,6 +388,46 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-HK': '重置於 {reset}',
     'zh-CN': '重置于 {reset}',
   }),
+  quotaResetsWithCountdown: Object.freeze({
+    en: 'resets {countdown} ({local})',
+    'zh-HK': '{countdown}重置（{local}）',
+    'zh-CN': '{countdown}重置（{local}）',
+  }),
+  quotaResetPassedAt: Object.freeze({
+    en: 'reset time passed ({local})',
+    'zh-HK': '重置時間已過（{local}）',
+    'zh-CN': '重置时间已过（{local}）',
+  }),
+  quotaResetSoonAt: Object.freeze({
+    en: 'resetting soon ({local})',
+    'zh-HK': '即將重置（{local}）',
+    'zh-CN': '即将重置（{local}）',
+  }),
+  quotaInDaysHours: Object.freeze({
+    en: 'in {d}d {h}h',
+    'zh-HK': '{d} 天 {h} 小時後',
+    'zh-CN': '{d} 天 {h} 小时后',
+  }),
+  quotaInDays: Object.freeze({
+    en: 'in {d}d',
+    'zh-HK': '{d} 天後',
+    'zh-CN': '{d} 天后',
+  }),
+  quotaInHoursMins: Object.freeze({
+    en: 'in {h}h {m}m',
+    'zh-HK': '{h} 小時 {m} 分鐘後',
+    'zh-CN': '{h} 小时 {m} 分钟后',
+  }),
+  quotaInHours: Object.freeze({
+    en: 'in {h}h',
+    'zh-HK': '{h} 小時後',
+    'zh-CN': '{h} 小时后',
+  }),
+  quotaInMins: Object.freeze({
+    en: 'in {m}m',
+    'zh-HK': '{m} 分鐘後',
+    'zh-CN': '{m} 分钟后',
+  }),
   quotaAvailable: Object.freeze({
     en: 'Available',
     'zh-HK': '可用',

@@ -195,3 +195,79 @@ test("legacy GxuPool semantics require official provider and bounded source-path
   assert.equal(passiveBudget.providerPercent, 65);
   assert.equal(passiveBudget.percentMeaning, undefined);
 });
+
+test("QUOTA_AUTH_REJECTED explains Workspace / managed limitation with reconnect guidance and skips 403/7 OAuth refresh (#63)", async () => {
+  const { errorPayload } = await import("../src/gateway/http-utils.mjs");
+  const { formatFriendlyMcpError } = await import("../extensions/mcp/tools-definitions.js");
+  const { createAccountToolHandlers } = await import("../extensions/mcp/tools-account.js");
+
+  const gw = errorPayload(Object.assign(new Error("rejected"), { code: "QUOTA_AUTH_REJECTED", status: 502 }));
+  assert.equal(gw.error.code, "QUOTA_AUTH_REJECTED");
+  assert.match(gw.error.message, /Workspace/i);
+  assert.match(gw.error.message, /reconnect/i);
+  assert.doesNotMatch(gw.error.message, /chat is unaffected/i);
+
+  const mcp = formatFriendlyMcpError({ code: "QUOTA_AUTH_REJECTED" }, "npx mcp-gemini-app login");
+  assert.match(mcp, /QUOTA_AUTH_REJECTED/);
+  assert.match(mcp, /Workspace/i);
+  assert.match(mcp, /npx mcp-gemini-app login/);
+  assert.doesNotMatch(mcp, /chat is unaffected/i);
+
+  // Direct MCP quota lookup skips forceRefresh on explicit HTTP 403 / gRPC 7 permission denial,
+  // while retrying once on HTTP 401 / gRPC 16 expired-token rejection.
+  for (const [label, quotaEvidence, expectedRefreshCalls] of [
+    ["HTTP 403 permission denial", { httpStatus: 403, grpcStatus: null }, 0],
+    ["gRPC 7 permission denial", { httpStatus: 200, grpcStatus: 7 }, 0],
+    ["HTTP 401 expired token", { httpStatus: 401, grpcStatus: null }, 1],
+    ["gRPC 16 unauthenticated", { httpStatus: 200, grpcStatus: 16 }, 1],
+  ]) {
+    let forceRefreshCount = 0;
+    let usageCalls = 0;
+    const handlers = createAccountToolHandlers({
+      authManager: {
+        getValidCredential: async ({ forceRefresh } = {}) => {
+          if (forceRefresh) forceRefreshCount++;
+          return { access: forceRefresh ? "tok-refreshed" : "tok-1", accountEpoch: 1 };
+        },
+        getStatus: () => ({ signedIn: true, accountEpoch: 1 }),
+        updateAccountMetadata: () => {},
+      },
+      fetchGoogleUsageInfo: async () => {
+        usageCalls++;
+        if (usageCalls === 1 || expectedRefreshCalls === 0) {
+          throw Object.assign(new Error("QUOTA_AUTH_REJECTED"), {
+            code: "QUOTA_AUTH_REJECTED",
+            status: quotaEvidence.httpStatus === 401 ? 401 : 403,
+            quotaEvidence,
+          });
+        }
+        return { payload: Buffer.alloc(0) };
+      },
+      fetchGoogleSubscription: async () => ({ payload: Buffer.alloc(0) }),
+      decodeUsageInfo: () => ({ usageRows: [] }),
+      decodeSubscription: () => ({ tier: "pro" }),
+      formatFriendlyMcpError,
+      loginCommand: "npx mcp-gemini-app login",
+      ensureDirectRoute: () => {},
+      assertDirectRouteStillActive: () => {},
+      getDirectSettingsContext: () => ({}),
+      getGatewayClientForUi: () => null,
+      settingsStore: { getConnectionMode: () => "direct", getSnapshot: () => ({}) },
+      getAntigravityRoutingStatus: () => ({}),
+      autoCheckUpdates: false,
+      checkUpdates: async () => ({}),
+      getPrivacyStateForUi: () => ({}),
+      getConversationsStateForUi: () => ({}),
+      resolveDirectUsageFetcher: () => null,
+      resolveDirectSubscriptionFetcher: () => null,
+      buildGatewayStatusPayload: () => ({}),
+      defaultTimeoutMs: 5000,
+    });
+    if (expectedRefreshCalls === 0) {
+      await assert.rejects(() => handlers.fetchLiveQuotaSnapshot(), (e) => e?.code === "QUOTA_AUTH_REJECTED", label);
+    } else {
+      await handlers.fetchLiveQuotaSnapshot();
+    }
+    assert.equal(forceRefreshCount, expectedRefreshCalls, `${label}: unexpected forceRefresh count`);
+  }
+});

@@ -659,14 +659,63 @@ export const ACCOUNT_APP_VIEWS_CARDS_JS = `  function renderConnectionModeBar(di
     );
   }
 
+  function formatQuotaCountdown(diffMs) {
+    if (!Number.isFinite(diffMs) || diffMs < 60000) return null;
+    const totalMins = Math.ceil(diffMs / 60000);
+    const d = Math.floor(totalMins / 1440);
+    const h = Math.floor((totalMins % 1440) / 60);
+    const m = totalMins % 60;
+    if (d >= 1) return h > 0 ? t('quotaInDaysHours', { d, h }) : t('quotaInDays', { d });
+    if (h >= 1) return m > 0 ? t('quotaInHoursMins', { h, m }) : t('quotaInHours', { h });
+    return t('quotaInMins', { m });
+  }
+
+  function formatQuotaResetLabel(raw) {
+    const isIso = /^\\d{4}-\\d{2}-\\d{2}T/.test(raw);
+    const ms = isIso ? Date.parse(raw) : Number.NaN;
+    if (!Number.isFinite(ms)) return null;
+    let localText = raw;
+    try {
+      const fmtOpts = { dateStyle: 'medium', timeStyle: 'short' };
+      if (hostTimeZone) fmtOpts.timeZone = hostTimeZone;
+      localText = new Intl.DateTimeFormat(currentLocale(), fmtOpts).format(new Date(ms));
+    } catch {
+      localText = raw;
+    }
+    const diffMs = ms - Date.now();
+    if (diffMs <= 0) {
+      return { text: t('quotaResetPassedAt', { local: localText }), future: false };
+    }
+    const countdown = formatQuotaCountdown(diffMs);
+    const text = countdown
+      ? t('quotaResetsWithCountdown', { countdown, local: localText })
+      : t('quotaResetSoonAt', { local: localText });
+    return { text, future: true };
+  }
+
+  function formatQuotaResetNode(rawReset) {
+    const raw = typeof rawReset === 'string' ? rawReset.trim() : '';
+    if (!raw) return null;
+    const formatted = formatQuotaResetLabel(raw);
+    if (!formatted) {
+      return t('quotaResets', { reset: raw });
+    }
+    return el('time', { datetime: raw, title: raw, 'data-role': 'quota-reset-time' }, formatted.text);
+  }
+
   function renderQuotaRow(row) {
     const hasPct = typeof row.remainingPercent === 'number' && Number.isFinite(row.remainingPercent);
     const pct = hasPct ? Math.max(0, Math.min(100, Math.round(row.remainingPercent))) : null;
     const fillClass = pct === null ? '' : pct <= 15 ? 'err' : pct <= 35 ? 'warn' : '';
-    const rightParts = [];
-    if (pct !== null) rightParts.push(t('quotaPercentLeft', { pct }));
-    else if (row.valueText) rightParts.push(String(row.valueText));
-    if (row.resetText) rightParts.push(t('quotaResets', { reset: String(row.resetText) }));
+    const rightNodes = [];
+    if (pct !== null) rightNodes.push(t('quotaPercentLeft', { pct }));
+    else if (row.valueText) rightNodes.push(String(row.valueText));
+    const resetNode = row.resetText ? formatQuotaResetNode(String(row.resetText)) : null;
+    if (resetNode) {
+      if (rightNodes.length > 0) rightNodes.push(' · ');
+      rightNodes.push(resetNode);
+    }
+    if (rightNodes.length === 0) rightNodes.push(t('quotaAvailable'));
     let track = null;
     if (pct !== null) {
       const fill = el('div', { class: 'bar-fill ' + fillClass });
@@ -676,7 +725,7 @@ export const ACCOUNT_APP_VIEWS_CARDS_JS = `  function renderConnectionModeBar(di
     return el('div', { class: 'quota-row' },
       el('div', { class: 'quota-meta' },
         el('span', { class: 'quota-label' }, String(row.label || t('quotaUsageWindow'))),
-        el('span', { class: 'quota-val' }, rightParts.join(' · ') || t('quotaAvailable')),
+        el('span', { class: 'quota-val' }, ...rightNodes),
       ),
       track,
     );

@@ -15,6 +15,7 @@ export function renderAccountAppRuntimeScript({ serializedI18n, avatarDataUri })
   };
   let hostLocale = 'en';
   let manualLocale = null;
+  let hostTimeZone = null;
 
   function resolveLocale(rawLocale) {
     if (typeof rawLocale !== 'string') return 'en';
@@ -144,6 +145,7 @@ export function renderAccountAppRuntimeScript({ serializedI18n, avatarDataUri })
   const POLL_DELAY_MS = 1500;
   const AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
   const AUTO_REFRESH_RESUME_STALE_MS = 60 * 1000;
+  const COUNTDOWN_TICK_INTERVAL_MS = 60 * 1000;
   const root = document.getElementById('root');
 
   const idPrefix = (() => {
@@ -169,6 +171,7 @@ export function renderAccountAppRuntimeScript({ serializedI18n, avatarDataUri })
   let pollInFlight = false;
   let autoRefreshTimer = null;
   let autoRefreshInFlight = false;
+  let countdownTickTimer = null;
   let lastDirectQuotaSyncedAt = 0;
   let lastGatewayQuotaSyncedAt = 0;
   let copiedResetTimer = null;
@@ -315,6 +318,22 @@ export function renderAccountAppRuntimeScript({ serializedI18n, avatarDataUri })
         }
       }
     }
+    if (Object.prototype.hasOwnProperty.call(ctx, 'timeZone')) {
+      const rawTz = typeof ctx.timeZone === 'string' ? ctx.timeZone.trim() : '';
+      let nextTz = null;
+      if (rawTz) {
+        try {
+          new Intl.DateTimeFormat('en', { timeZone: rawTz });
+          nextTz = rawTz;
+        } catch {
+          nextTz = null;
+        }
+      }
+      if (nextTz !== hostTimeZone) {
+        hostTimeZone = nextTz;
+        render();
+      }
+    }
   }
 
   function postRpc(payload) {
@@ -389,6 +408,40 @@ export function renderAccountAppRuntimeScript({ serializedI18n, avatarDataUri })
       clearTimeout(autoRefreshTimer);
       autoRefreshTimer = null;
     }
+  }
+
+  function clearCountdownTick() {
+    if (countdownTickTimer) {
+      clearTimeout(countdownTickTimer);
+      countdownTickTimer = null;
+    }
+  }
+
+  function refreshQuotaCountdownLabels() {
+    if (disposed || !root || typeof root.querySelectorAll !== 'function') return false;
+    const nodes = root.querySelectorAll('[data-role="quota-reset-time"]');
+    let hasFuture = false;
+    for (const node of nodes) {
+      const raw = typeof node.getAttribute === 'function' ? node.getAttribute('datetime') : '';
+      if (!raw) continue;
+      const formatted = formatQuotaResetLabel(raw);
+      if (!formatted) continue;
+      node.textContent = formatted.text;
+      if (formatted.future) hasFuture = true;
+    }
+    return hasFuture;
+  }
+
+  function scheduleCountdownTick() {
+    clearCountdownTick();
+    if (disposed || !initialized) return;
+    if (typeof document.hidden === 'boolean' && document.hidden) return;
+    if (!refreshQuotaCountdownLabels()) return;
+    countdownTickTimer = setTimeout(() => {
+      countdownTickTimer = null;
+      if (disposed || (typeof document.hidden === 'boolean' && document.hidden)) return;
+      if (refreshQuotaCountdownLabels()) scheduleCountdownTick();
+    }, COUNTDOWN_TICK_INTERVAL_MS);
   }
 
   function quotaRowRank(row) {
@@ -477,7 +530,11 @@ export function renderAccountAppRuntimeScript({ serializedI18n, avatarDataUri })
   }
 
   function onViewResume() {
-    if (typeof document.hidden === 'boolean' && document.hidden) return;
+    if (typeof document.hidden === 'boolean' && document.hidden) {
+      clearCountdownTick();
+      return;
+    }
+    scheduleCountdownTick();
     if (!canAutoRefreshQuota()) return;
     const syncedAt = getActiveQuotaSyncedAt();
     if (syncedAt === 0 || Date.now() - syncedAt >= AUTO_REFRESH_RESUME_STALE_MS) {
@@ -517,6 +574,7 @@ export function renderAccountAppRuntimeScript({ serializedI18n, avatarDataUri })
     disposed = true;
     clearPolling();
     clearAutoRefresh();
+    clearCountdownTick();
     clearCopiedResetTimer();
     if (pkgCopiedResetTimer) {
       clearTimeout(pkgCopiedResetTimer);
