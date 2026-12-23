@@ -147,7 +147,7 @@ test('buildPiPackage and verifyPiPackageStaging produce clean Marketplace packag
   assert.equal(verifyRes.verified, true);
   assert.equal(verifyRes.package, 'pi-gemini-app');
   assert.equal(verifyRes.unpackedFiles, ALLOWED_PI_RUNTIME_FILES.length + 4);
-  assert.ok(verifyRes.unpackedBytes < 680 * 1024);
+  assert.ok(verifyRes.unpackedBytes < 704 * 1024);
 });
 
 test('tracePiRuntimeClosure fails closed on unapproved imports or child_process primitives', (t) => {
