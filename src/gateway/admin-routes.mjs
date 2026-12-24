@@ -2,6 +2,7 @@ import * as protocol from "../native-provider.mjs";
 import { fixedThinkingLevelFor } from "../openai-contract.mjs";
 import { fault } from "./state.mjs";
 import { json, readJson, only } from "./http-utils.mjs";
+import { buildSanitizedDiagnosticsSnapshot } from "./diagnostics-bundle.mjs";
 
 const sensitiveMethods = new Set(["POST", "PATCH", "DELETE", "PUT"]);
 
@@ -433,25 +434,7 @@ export function createAdminRouteHandler({
       return json(res, { ...effectiveSettings(), ...value, port: effectiveSettings().port });
     }
     if (p === "/admin/api/diagnostics" && req.method === "GET") {
-      const o = overview();
-      return json(res, {
-        version: o.version,
-        mode: o.mode,
-        toolProtocol: o.toolProtocol,
-        ready: o.ready,
-        uptimeSeconds: o.uptimeSeconds,
-        metrics: o.metrics,
-        prefixCache: o.prefixCache,
-        modelTelemetry: o.modelTelemetry,
-        counts: {
-          accounts: o.accounts.length,
-          sessions: o.sessions.length,
-          keys: o.keyCount,
-          failovers: o.failovers.length,
-        },
-        settings: o.settings,
-        liveVerification: "not_implied_by_health",
-      });
+      return json(res, buildSanitizedDiagnosticsSnapshot(overview()));
     }
     if (p === "/admin/api/playground" && req.method === "POST") {
       const b = await readJson(req, store.settings().maxBodyBytes, { budget: bodyBudget });

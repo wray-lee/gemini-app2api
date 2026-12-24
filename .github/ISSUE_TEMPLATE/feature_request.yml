@@ -1,0 +1,50 @@
+name: Feature request
+description: Suggest a new capability, client integration, or workflow improvement.
+title: "[enhancement] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write in English or 繁體中文 — either is fine.
+
+        **Never paste credentials.** Omit `.env` contents, OAuth tokens, admin passwords,
+        client API keys, and personal account emails from config examples.
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Target surface
+      description: Which part of gemini-app2api does this apply to?
+      options:
+        - Gateway (/v1/*, /mcp, Admin Panel)
+        - Antigravity Plugin (agy-gemini-app)
+        - MCP Server (mcp-gemini-app)
+        - OpenCode / Magpie (opencode-gemini-app)
+        - Pi / GooeyPi (pi-gemini-app)
+        - OpenClaw (openclaw-gemini-app)
+        - Standalone CLI (gemini-app-cli)
+        - Documentation / Client Recipes
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow is blocked or awkward today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, API contract, or CLI/UI experience you'd like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: Any existing config, proxy, or workaround you've tried (optional; redact secrets).
+    validations:
+      required: false

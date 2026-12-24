@@ -1,10 +1,42 @@
 #!/usr/bin/env node
 /** Release CLI. Foreground lifecycle; never launches or hooks a desktop App. */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { StateStore, parseNativeYoutubeEnv, fault } from "../src/gateway/state.mjs";
 import { loadLocalEnvironment } from "../src/gateway/environment.mjs";
 import { jsonRpcError } from "../src/gateway/mcp-core.mjs";
 import { runCliLogin } from "../src/gateway/cli-login.mjs";
-const [command = "help", ...args] = process.argv.slice(2);
+const [rawCommand, ...args] = process.argv.slice(2);
+const command =
+  rawCommand === undefined
+    ? "start"
+    : rawCommand === "-h" || rawCommand === "--help"
+      ? "help"
+      : rawCommand === "-v" || rawCommand === "--version"
+        ? "version"
+        : rawCommand;
+function isPackageCheckoutCwd() {
+  try {
+    const pkgRoot = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
+    const cwd = fs.realpathSync(process.cwd());
+    return cwd === pkgRoot;
+  } catch {
+    return false;
+  }
+}
+function readGatewayVersion() {
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+    );
+    return typeof parsed?.version === "string" && parsed.version.trim()
+      ? parsed.version.trim()
+      : "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
 async function input() {
   let bytes = 0,
     text = "";
@@ -20,11 +52,20 @@ async function input() {
   }
 }
 try {
-  // Never auto-load untrusted project cwd `.env` when running as an MCP stdio bridge.
-  if (command !== "mcp") loadLocalEnvironment();
-  if (command === "start") {
+  const allowCwdDotenv = isPackageCheckoutCwd();
+  // Never auto-load untrusted project cwd `.env` when running from outside the package checkout
+  // (e.g. `npx -y gemini-app2api` in an arbitrary repo); explicit GATEWAY_ENV_FILE still loads.
+  // `start` delegates single-entry env loading to `startGatewayServer()`.
+  if (command !== "mcp" && command !== "help" && command !== "version" && command !== "start") {
+    loadLocalEnvironment({ allowCwdDotenv });
+  }
+  if (command === "version") {
     if (args.length) throw fault("UNSUPPORTED_ARGUMENT");
-    await import("../src/gateway-server.mjs");
+    console.log(`gemini-app2api ${readGatewayVersion()}`);
+  } else if (command === "start") {
+    if (args.length) throw fault("UNSUPPORTED_ARGUMENT");
+    const { startGatewayServer } = await import("../src/gateway-server.mjs");
+    await startGatewayServer({ allowCwdDotenv });
   } else if (command === "init") {
     if (args.length) throw fault("UNSUPPORTED_ARGUMENT");
     const store = new StateStore();
@@ -289,18 +330,20 @@ try {
   } else if (command === "help")
     console.log(`Gemini App2API · Native Direct Gateway
 
-  gemini-gateway init           Initialize private state; admin password comes from .env / environment
-  gemini-gateway login          Print Google OAuth URL; paste redirect URL (use --url ORIGIN from another host or docker exec inside container)
-  gemini-gateway import-profile Optional: override OAuth client profile JSON on stdin (server stopped)
-  gemini-gateway start          Foreground server; Ctrl-C / SIGTERM for graceful shutdown
-  gemini-gateway status         Readiness only; never invokes a model
-  gemini-gateway mcp            Stdio MCP bridge to the local gateway's POST /mcp endpoint
-  gemini-gateway create-key LABEL  Print a new API key ONCE (server stopped)
-  gemini-gateway native-youtube [on|off|default|status]  Inspect or set Native YouTube toggle (mutations require server stopped)
+  gemini-app2api [start]        Foreground server (default when invoked with no command); Ctrl-C / SIGTERM for graceful shutdown
+  gemini-app2api init           Initialize private state; admin password comes from .env / environment
+  gemini-app2api login          Print Google OAuth URL; paste redirect URL (use --url ORIGIN from another host or docker exec inside container)
+  gemini-app2api import-profile Optional: override OAuth client profile JSON on stdin (server stopped)
+  gemini-app2api status         Readiness only; never invokes a model
+  gemini-app2api mcp            Stdio MCP bridge to the local gateway's POST /mcp endpoint
+  gemini-app2api create-key LABEL  Print a new API key ONCE (server stopped)
+  gemini-app2api native-youtube [on|off|default|status]  Inspect or set Native YouTube toggle (mutations require server stopped)
+  gemini-app2api --version      Print gateway version
+  (All subcommands are also available via the \`gemini-gateway\` alias.)
   Admin password: edit untracked .env GATEWAY_ADMIN_PASSWORD and restart (no state-password reset)
 
 State: GATEWAY_DATA_DIR (default ~/.gemini-app2api), private and independent of legacy config.
-Google login: open /admin or run \`gemini-gateway login\` (supports both localhost loopback and remote callback URL paste). You perform Google/MFA.
+Google login: open /admin or run \`gemini-app2api login\` (supports both localhost loopback and remote callback URL paste). You perform Google/MFA.
 No App, dylib, IPC or tool executor. Tools use an explicitly disclosed prompt protocol.`);
   else throw fault("UNKNOWN_COMMAND");
 } catch (error) {

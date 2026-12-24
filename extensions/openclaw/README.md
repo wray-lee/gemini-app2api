@@ -6,6 +6,9 @@
 
 [![npm](https://img.shields.io/npm/v/openclaw-gemini-app?logo=npm&label=openclaw-gemini-app)](https://www.npmjs.com/package/openclaw-gemini-app)
 [![ClawHub](https://img.shields.io/badge/ClawHub-openclaw--gemini--app-F97316)](https://clawhub.ai/shawtim/plugins/openclaw-gemini-app)
+[![GitHub Stars](https://img.shields.io/github/stars/ShawTim/gemini-app2api?style=social)](https://github.com/ShawTim/gemini-app2api)
+
+> Part of **[gemini-app2api](https://github.com/ShawTim/gemini-app2api)** — need multi-account pooling, automatic failover, or a self-hosted Gateway? Star & see the [main repository](https://github.com/ShawTim/gemini-app2api).
 
 ![openclaw-gemini-app — Native OpenClaw Provider Plugin for Gemini over Direct HTTP/2](https://raw.githubusercontent.com/ShawTim/gemini-app2api/main/docs/assets/openclaw-extension.jpg)
 

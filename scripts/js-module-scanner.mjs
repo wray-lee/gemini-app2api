@@ -826,7 +826,7 @@ export function tokenizeEcmaModule(sourceText, label = '<module>') {
   return tokens;
 }
 
-export function scanEcmaModule(sourceText, label = '<module>') {
+export function scanEcmaModule(sourceText, label = '<module>', { allowChildProcess = false } = {}) {
   const tokens = tokenizeEcmaModule(sourceText, label);
   const staticSpecifiers = [];
   const dynamicSpecifiers = [];
@@ -837,6 +837,9 @@ export function scanEcmaModule(sourceText, label = '<module>') {
       throw new Error(`Forbidden dynamic/process primitive (${tok.value}) in Pi package file: ${label}`);
     }
     if ((tok.type === 'string' || tok.type === 'template_nosub') && FORBIDDEN_STRING_VALUES.has(tok.value)) {
+      if (allowChildProcess && (tok.value === 'node:child_process' || tok.value === 'child_process')) {
+        continue;
+      }
       throw new Error(`Forbidden dynamic/process primitive (${tok.value}) in Pi package file: ${label}`);
     }
   }

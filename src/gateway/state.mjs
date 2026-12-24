@@ -411,7 +411,7 @@ function isLiveLegacyPidOwner(pid, stat, file) {
       return cmdline
         .split("\0")
         .filter(Boolean)
-        .some((arg) => /(?:^|\/)gemini-gateway$|gateway-server\.mjs/.test(arg));
+        .some((arg) => /(?:^|\/)(?:gemini-gateway|gemini-app2api)$|gateway-server\.mjs/.test(arg));
     } catch (error) {
       if (error?.code === "ENOENT" || error?.code === "ESRCH") return false;
       return true;
@@ -450,7 +450,7 @@ function isLiveLegacyPidOwner(pid, stat, file) {
     ) {
       return false;
     }
-    return /(?:^|\/)gemini-gateway\b|gateway-server\.mjs/.test(command);
+    return /(?:^|[\s/])(?:gemini-gateway|gemini-app2api)(?:\s|$)|gateway-server\.mjs/.test(command);
   }
   return true;
 }

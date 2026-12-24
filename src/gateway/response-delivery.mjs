@@ -29,9 +29,10 @@ export function classifyInterruptEnding({ route, wirePhase, publishedBytes, call
   const code = safeCode(error);
   const isTerminalNoOutput = error?.terminalNoOutput === true;
   const isUnsupportedNativeTool = isUnsupportedNativeToolCode(code);
+  const directBridgeHardQuota = errorSurface === 'direct_bridge' && code === 'NATIVE_QUOTA_EXHAUSTED';
   const keepaliveUncommitted = wirePhase === 'comments_only' && publishedBytes === 0 && !partialCalls.length;
   const keepaliveZeroOutput = keepaliveUncommitted && !partialContent?.length;
-  const retryableAfterKeepalive = RETRYABLE_AFTER_KEEPALIVE_CODES.has(code);
+  const retryableAfterKeepalive = !directBridgeHardQuota && RETRYABLE_AFTER_KEEPALIVE_CODES.has(code);
   const detail = {
     code,
     type: isTerminalNoOutput ? 'server_error' : error?.status === 429 ? 'rate_limit_error' : error?.status === 401 ? 'authentication_error' : error?.status < 500 ? 'invalid_request_error' : 'server_error',
@@ -39,9 +40,11 @@ export function classifyInterruptEnding({ route, wirePhase, publishedBytes, call
       ? 'Generation ended without output. Gateway recovery is exhausted; this turn has failed.'
       : isUnsupportedNativeTool
         ? `${code}: ${formatUnsupportedNativeToolGuidance(errorSurface, { nativeToolTurn: error?.nativeToolTurn === true })}`
-        : code === 'SERVER_SHUTDOWN'
-          ? 'SERVER_SHUTDOWN: gateway is restarting; retry the request'
-          : code,
+        : directBridgeHardQuota && typeof error?.publicMessage === 'string' && error.publicMessage
+          ? error.publicMessage
+          : code === 'SERVER_SHUTDOWN'
+            ? 'SERVER_SHUTDOWN: gateway is restarting; retry the request'
+            : code,
     ...(isTerminalNoOutput || isUnsupportedNativeTool || (keepaliveZeroOutput && !retryableAfterKeepalive)
       ? { terminal: true, retryable: false, client_action: 'stop_turn' }
       : keepaliveUncommitted && retryableAfterKeepalive

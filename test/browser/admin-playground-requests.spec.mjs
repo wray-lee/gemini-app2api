@@ -51,6 +51,12 @@ test("request filtering/pagination, safe export, sessions and audit are backend 
   await expect(page.locator("#clear-request-status")).toContainText("Errors (4xx / 5xx)");
   await expect(page.locator("#request-count")).toContainText("0 matching");
   await page.locator("#request-status").selectOption("");
+  await page.locator("#request-endpoint").selectOption("/v1/chat/completions");
+  await expect(page.locator("#clear-request-endpoint")).toContainText("/v1/chat/completions");
+  await page.locator("#request-sort").selectOption("slowest");
+  await expect(page.locator("#clear-request-sort")).toContainText("Slowest first");
+  await expect(page.locator("#request-summary")).toContainText("12 matched");
+  await page.locator("#clear-request-filters").click();
   await page.locator("#request-model").selectOption("gemini-neon");
   const download = page.waitForEvent("download");
   await page.locator("#export-requests").click();
@@ -60,6 +66,20 @@ test("request filtering/pagination, safe export, sessions and audit are backend 
   expect(exported).not.toMatch(
     /private synthetic prompt|Synthetic answer|synthetic-refresh|Bearer/,
   );
+  // Request inspector exposes one-click redacted bug report copy without account/request IDs
+  await page.evaluate(() => {
+    window.__copiedBugReport = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (v) => { window.__copiedBugReport = v; } },
+    });
+  });
+  await page.locator("[data-request-id]").first().click();
+  await page.locator("#copy-request-bug-report").click();
+  const singleReport = await page.evaluate(() => window.__copiedBugReport);
+  expect(singleReport).toContain("### Single Request Diagnostics (Redacted)");
+  expect(singleReport).not.toMatch(/accountId|private synthetic prompt|Bearer/);
+  await page.locator("#dialog-cancel").click();
 });
 
 test("playground requires explicit review and confirmation; navigation makes no inference", async ({

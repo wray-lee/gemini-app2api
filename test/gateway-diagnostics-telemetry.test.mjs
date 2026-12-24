@@ -335,6 +335,45 @@ test("real native transport NATIVE_CREDENTIAL_REQUIRED guard preserves HTTP 503 
     const accountNeon = overview.accounts[0].modelTelemetry["gemini-neon"];
     assert.equal(accountNeon.requests, 5); assert.equal(accountNeon.failures, 5);
     assert.equal(accountNeon.errorCounts.auth, 5); assert.equal(accountNeon.errorCounts.transient, 0); assert.equal(accountNeon.errorCounts.other, 0);
+
+    // Enriched sanitized diagnostics bundle includes runtime, anonymized accountSummary & recentErrors with zero PII/secrets.
+    assert.equal(diagnostics.runtime.nodeVersion, process.version);
+    assert.equal(diagnostics.accountSummary.total, 1);
+    assert.equal(diagnostics.accountSummary.enabled, 1);
+    assert.ok(Array.isArray(diagnostics.recentErrors) && diagnostics.recentErrors.length === 5);
+    assert.equal(diagnostics.recentErrors[0].errorCode, "NATIVE_CREDENTIAL_REQUIRED");
+    assert.equal(diagnostics.recentErrors[0].accountId, undefined);
+    assert.equal(diagnostics.recentErrors[0].id, undefined);
+    const serialized = JSON.stringify(diagnostics);
+    assert.doesNotMatch(serialized, /synthetic-refresh|synthetic-access|acc_1|acct_|@/i);
+
+    // Direct unit check on buildSanitizedDiagnosticsSnapshot positive projection, redaction & prototype safety
+    const { buildSanitizedDiagnosticsSnapshot } = await import("../src/gateway/diagnostics-bundle.mjs");
+    const snap = buildSanitizedDiagnosticsSnapshot({
+      version: "1.20.0",
+      accounts: [{ status: "toString", subscription: { tier: "valueOf" }, enabled: true }],
+      prefixCache: { enabled: true, hits: 2, accounts: [{ accountId: "acct_secret", entries: 2 }] },
+      settings: { host: "10.0.0.42", port: 18989, timeoutMs: 90000, outboundUserAgent: "InternalClient/2.0 (tenant=PRIVATE_CANARY)", effectiveOutboundUserAgent: "InternalClient/2.0 (tenant=PRIVATE_CANARY)" },
+      requests: [
+        { at: 2, path: "/admin/api/playground", model: "gemini-neon", status: 200, durationMs: 50, errorCode: "NATIVE_STREAM_RESET", outputIncomplete: true, nativeEvidence: { phase: "stream", upstreamHttpStatus: 200, observedMode: 6, downgradeReason: 6, upstreamMessage: "raw secret text" } },
+      ],
+    });
+    assert.equal(snap.accountSummary.byStatus.toString, 1);
+    assert.equal(snap.accountSummary.byTier.valueOf, 1);
+    assert.equal(snap.accountSummary.historyOffCount, undefined);
+    assert.equal(snap.prefixCache.accounts, undefined);
+    assert.equal(snap.settings.host, undefined);
+    assert.equal(snap.settings.hostClass, "other");
+    assert.equal(snap.settings.outboundUserAgent, undefined);
+    assert.equal(snap.settings.effectiveOutboundUserAgent, undefined);
+    assert.equal(snap.settings.outboundUserAgentConfigured, true);
+    assert.equal(snap.settings.effectiveOutboundUserAgentIsDefault, false);
+    assert.doesNotMatch(JSON.stringify(snap), /PRIVATE_CANARY|10\.0\.0\.42|acct_secret|raw secret text/);
+    assert.equal(snap.recentErrors[0].path, "[other endpoint]");
+    assert.equal(snap.recentErrors[0].outputIncomplete, true);
+    assert.equal(snap.recentErrors[0].nativeEvidence.upstreamHttpStatus, 200);
+    assert.equal(snap.recentErrors[0].nativeEvidence.observedMode, 6);
+    assert.equal(snap.recentErrors[0].nativeEvidence.upstreamMessage, undefined);
   } finally {
     await f.close();
   }

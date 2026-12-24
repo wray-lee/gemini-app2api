@@ -1,6 +1,6 @@
 ---
 name: gemini-app-cli
-description: Use the non-interactive `gemini-app` CLI (`gemini-app-cli`) to ask Google Gemini (256k context Gemini Neon / Carbon (Pro/Ultra) / Helium / Flash Lite / Auto), run read-only codebase reviews (`--tools readonly`), enforce JSON Schema structured outputs (`--schema`), inspect local images (`-i`), generate or edit images (`image`), generate music tracks (`music`), generate videos (`video`), run Google Search-grounded queries (`search`), or check Gemini quota without running an MCP server.
+description: Use the non-interactive `gemini-app` CLI (`gemini-app-cli`) to ask Google Gemini (256k context Gemini Neon / Carbon (Pro/Ultra) / Helium, or Auto), run read-only codebase reviews (`--tools readonly`), enforce JSON Schema structured outputs (`--schema`), inspect local images (`-i`), generate or edit images (`image`), generate music tracks (`music`), generate videos (`video`), run Google Search-grounded queries (`search`), or check Gemini quota without running an MCP server.
 ---
 
 # gemini-app CLI Skill

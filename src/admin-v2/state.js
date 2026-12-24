@@ -8,14 +8,16 @@ const pref = key => { try { return localStorage.getItem(key); } catch { return n
 const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* Storage is optional. */ } };
 const savedLang = pref('gemini_lang') || '';
 
+const createRequestFilters = (size = 10) => ({ query: '', status: '', model: '', account: '', endpoint: '', prefixCache: '', sort: 'newest', page: 1, size });
+
 const S = {
   lang: savedLang === 'zh-CN' ? 'zh-CN' : /^(zh|zh-HK)$/.test(savedLang) ? 'zh-HK' : 'en',
   theme: pref('gemini_theme') === 'light' ? 'light' : 'dark',
   authenticated: false, authRequired: true, checkingSession: !DEMO, csrf: '', epoch: 0, routeEpoch: 0, overview: null, accounts: null, keys: null,
   demoScenario: 'sample', demoFault: false,
-  settings: null, draft: null, diagnostics: null, lastLoaded: null, error: '', loading: false,
+  settings: null, draft: null, diagnostics: null, diagnosticsAt: null, diagnosticsBusy: false, lastLoaded: null, error: '', loading: false,
   route: 'accounts', auto: pref('gemini_quota_auto') !== 'false', timer: null, nextAuto: 0, bulkJob: null, bulkBusy: false, bulkError: '', bulkPoll: null, accountQuery: '', accountStatus: '', accountAttention: false, sessionQuery: '',
-  filters: { query: '', status: '', model: '', account: '', page: 1, size: 10 },
+  filters: createRequestFilters(),
   clientModel: '', testModel: '', snippet: 'curl', prompt: '', output: '', testBusy: false, testError: '', testResult: null,
   settingsBusy: false, settingsError: '', settingsSaved: false, loginError: '',
   configCopied: false, lastInspectedRequestId: '', accountNotice: '', loginAcceptTerms: false,
@@ -149,6 +151,37 @@ function relativeTime(value) {
   if (diff < 3600) return L(`${Math.floor(diff / 60)}m ago`, `${Math.floor(diff / 60)} 分鐘前`);
   if (diff < 86400) return L(`${Math.floor(diff / 3600)}h ago`, `${Math.floor(diff / 3600)} 小時前`);
   return L(`${Math.floor(diff / 86400)}d ago`, `${Math.floor(diff / 86400)} 天前`);
+}
+function formatResetCountdown(value, nowMs = Date.now()) {
+  if (!value) return '';
+  const ms = typeof value === 'number' ? value : Date.parse(String(value));
+  if (!Number.isFinite(ms)) return '';
+  const diffMs = ms - nowMs;
+  if (diffMs <= 0) return L('reset time passed', '已過重置時間', '已过重置时间');
+  if (diffMs < 60_000) return L('resetting soon', '即將重置', '即将重置');
+  const totalMins = Math.ceil(diffMs / 60_000);
+  const days = Math.floor(totalMins / 1440);
+  const hours = Math.floor((totalMins % 1440) / 60);
+  const minutes = totalMins % 60;
+  const parts = days >= 1
+    ? (hours > 0 ? { days, hours } : { days })
+    : hours >= 1
+      ? (minutes > 0 ? { hours, minutes } : { hours })
+      : { minutes };
+  let span = '';
+  if (typeof Intl?.DurationFormat === 'function') {
+    try {
+      span = new Intl.DurationFormat(S.lang, { style: 'narrow' }).format(parts);
+    } catch {}
+  }
+  if (!span) {
+    span = days >= 1
+      ? (hours > 0 ? L(`${days}d ${hours}h`, `${days} 天 ${hours} 小時`, `${days} 天 ${hours} 小时`) : L(`${days}d`, `${days} 天`, `${days} 天`))
+      : hours >= 1
+        ? (minutes > 0 ? L(`${hours}h ${minutes}m`, `${hours} 小時 ${minutes} 分`, `${hours} 小时 ${minutes} 分`) : L(`${hours}h`, `${hours} 小時`, `${hours} 小时`))
+        : L(`${minutes}m`, `${minutes} 分鐘`, `${minutes} 分钟`);
+  }
+  return L(`in ${span}`, `${span}後`, `${span}后`);
 }
 function formatBytes(bytes) {
   if (!finite(bytes) || bytes < 0) return '—';
@@ -501,6 +534,7 @@ export {
   pref,
   savePref,
   savedLang,
+  createRequestFilters,
   S,
   GITHUB_REPO_URL,
   GEMINI_ACTIVITY_URL,
@@ -535,6 +569,7 @@ export {
   metric,
   latencyChart,
   relativeTime,
+  formatResetCountdown,
   formatBytes,
   readableMilliseconds,
   telemetryErrorLabel,

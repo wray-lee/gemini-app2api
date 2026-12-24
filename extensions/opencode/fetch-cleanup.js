@@ -1,5 +1,5 @@
 import { openDirectTurn as defaultOpenDirectTurn } from '../../src/gateway/native-transport.mjs';
-import { ContinuationCache } from '../../src/gateway/continuation-cache.mjs';
+import { ContinuationCache, resolvePrefixCacheTtlEnv } from '../../src/gateway/continuation-cache.mjs';
 import { parseOptOutBooleanEnv } from '../../src/gateway/continuation-turn.mjs';
 import {
   clearAllNativeConversations as defaultClearAllNativeConversations,
@@ -37,8 +37,10 @@ export function createOpenCodeAutoCleanup({
     isActiveConvId: (accountId, convId) => Boolean(resolveCache()?.hasActiveConversation(accountId, convId)),
   });
 
+  const prefixCacheTtl = resolvePrefixCacheTtlEnv(env);
   const createContinuationCache = (options = {}) => {
     ownedCache = new ContinuationCache({
+      ...prefixCacheTtl,
       ...options,
       onRetire: (ev) => {
         if (ev?.accountId) seenAccountIds.add(ev.accountId);

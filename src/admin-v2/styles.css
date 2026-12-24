@@ -2448,6 +2448,20 @@ td .subline { display: block; color: var(--muted); font-size: 11px; margin-top: 
 .filter-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 18px; border-bottom: 1px solid var(--border); }
 .filter-chips button { font-size: 12px; min-height: 28px; padding: 3px 10px; }
 
+.request-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 9px 18px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface-subtle, var(--surface));
+  border-bottom: 1px solid var(--border);
+}
+.request-summary-bar .summary-warn { color: var(--rose); font-weight: 560; }
+.request-summary-bar .summary-ok { color: var(--teal); font-weight: 560; }
+
 .empty {
   padding: 36px 20px;
   text-align: center;

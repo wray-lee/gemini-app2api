@@ -245,16 +245,28 @@ export function packStagedPackage({
   resolvedOut,
   resolvedPackDir,
   extraArgs = [],
-  env = { PATH: process.env.PATH, HOME: process.env.HOME },
+  env = process.platform === 'win32'
+    ? {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        USERPROFILE: process.env.USERPROFILE,
+        APPDATA: process.env.APPDATA,
+        LOCALAPPDATA: process.env.LOCALAPPDATA,
+        SYSTEMROOT: process.env.SYSTEMROOT,
+        COMSPEC: process.env.COMSPEC,
+      }
+    : { PATH: process.env.PATH, HOME: process.env.HOME },
   maxBuffer,
 }) {
   fs.mkdirSync(resolvedPackDir, { recursive: true, mode: 0o755 });
+  const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const rawPackOut = execFileSync(
-    'npm',
+    npmBin,
     ['pack', ...extraArgs, '--json', '--pack-destination', resolvedPackDir],
     {
       cwd: resolvedOut,
       encoding: 'utf8',
+      ...(process.platform === 'win32' ? { shell: true } : {}),
       ...(env ? { env } : {}),
       ...(maxBuffer ? { maxBuffer } : {}),
     },

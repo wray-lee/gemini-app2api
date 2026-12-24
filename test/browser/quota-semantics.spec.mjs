@@ -32,7 +32,9 @@ for (const width of [390, 1440]) test(`quota semantics preserve provenance, date
     await expect(q.locator('[data-quota-percent]')).toHaveText(['0%', '25%', '37%', 'Not supplied']);
     await expect(q.locator('[data-quota-percent-meaning]')).toHaveText(['Used', 'Used', 'Provider percentage (meaning unspecified)', 'Used']);
     await expect(q.locator('[data-quota-provider-time]').nth(0)).toContainText('Usage window refreshes:');
+    await expect(q.locator('[data-quota-provider-time]').nth(0)).toContainText('reset time passed');
     await expect(q.locator('[data-quota-provider-time]').nth(2)).toContainText('Google quota time:');
+    await expect(q.locator('[data-quota-provider-time]').nth(2)).not.toContainText('reset time passed');
     await expect(q.locator('[data-quota-provider-time]').nth(3)).toHaveText('Usage window refreshes: —');
     await expect(q.locator('[data-quota-observed] time')).toHaveAttribute('datetime', observed);
     await q.locator('[data-quota-details] > summary').click();
@@ -43,7 +45,9 @@ for (const width of [390, 1440]) test(`quota semantics preserve provenance, date
     await page.locator('[data-account-card="acc-0"] [data-action="open-drawer"]').click();
     await expect(q.locator('[data-quota-percent-meaning]').first()).toHaveText('已用');
     await expect(q.locator('[data-quota-provider-time]').first()).toContainText('用量視窗更新時間：');
+    await expect(q.locator('[data-quota-provider-time]').first()).toContainText('已過重置時間');
     await expect(q.locator('[data-quota-provider-time]').nth(2)).toContainText('Google 配額時間：');
+    await expect(q.locator('[data-quota-provider-time]').nth(2)).not.toContainText('已過重置時間');
     await page.keyboard.press('Escape');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(f.store.data.accounts[0].quota).toEqual(original);

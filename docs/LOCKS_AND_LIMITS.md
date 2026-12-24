@@ -26,7 +26,7 @@
 
 ### 明確不採用的人為限制（Non-locks by Design）
 
-為確保專業開發工具（如 Cursor、Cline、Roo Code、PI-Desktop、Codex）在高頻工具呼叫下順暢運作，閘道**不設**以下人為阻擋：
+為確保專業開發工具（如 Cursor、Cline、Kilo Code、PI-Desktop、Codex）在高頻工具呼叫下順暢運作，閘道**不設**以下人為阻擋：
 
 - **無同 Session 執行互斥：** 同一 API key 與 session 下的不同請求可並行執行，只以 `inFlightCount` 計數，舊請求較晚結束時不會覆寫較新請求的路由偏好。
 - **無單一連線續接獨佔：** 具相同 owner、session、端點與請求內容的進行中生成可由多個 HTTP/SSE 訂閱者共用同一份驗證輸出，不會重複發起上游生成。

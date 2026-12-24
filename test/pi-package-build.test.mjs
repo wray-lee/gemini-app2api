@@ -11,7 +11,7 @@ import {
   assertSafeOutDir,
   ALLOWED_PI_RUNTIME_FILES,
 } from '../scripts/build-pi-package.mjs';
-import { verifyPiPackageStaging } from '../scripts/check-pi-package.mjs';
+import { verifyPiPackageStaging, MAX_UNPACKED_BYTES } from '../scripts/check-pi-package.mjs';
 import { scanEcmaModule } from '../scripts/js-module-scanner.mjs';
 
 const scratchBase = () => process.env.PI_SCRATCH_DIR || os.tmpdir();
@@ -147,7 +147,7 @@ test('buildPiPackage and verifyPiPackageStaging produce clean Marketplace packag
   assert.equal(verifyRes.verified, true);
   assert.equal(verifyRes.package, 'pi-gemini-app');
   assert.equal(verifyRes.unpackedFiles, ALLOWED_PI_RUNTIME_FILES.length + 4);
-  assert.ok(verifyRes.unpackedBytes < 704 * 1024);
+  assert.ok(verifyRes.unpackedBytes < MAX_UNPACKED_BYTES);
 });
 
 test('tracePiRuntimeClosure fails closed on unapproved imports or child_process primitives', (t) => {

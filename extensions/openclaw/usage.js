@@ -1,8 +1,8 @@
 import { fetchGoogleUsageInfo as defaultFetchGoogleUsageInfo } from '../../src/gateway/quota-transport.mjs';
 import { fetchGoogleSubscription as defaultFetchGoogleSubscription } from '../../src/gateway/subscription-transport.mjs';
-import { decodeUsageInfo as defaultDecodeUsageInfo } from '../../src/gateway/quota.mjs';
+import { decodeUsageInfo as defaultDecodeUsageInfo, sortQuotaUsageRows } from '../../src/gateway/quota.mjs';
 import { decodeSubscription as defaultDecodeSubscription } from '../../src/gateway/subscription.mjs';
-import { SUBSCRIPTION_LABELS } from '../pi/provider.js';
+import { formatQuotaLookupError, SUBSCRIPTION_LABELS } from '../pi/provider.js';
 import { PROVIDER_ID } from './models.js';
 
 function parseResetMs(value) {
@@ -49,7 +49,7 @@ export function createOpenClawUsageFetcher({
       }
       const tier = subscription?.tier;
       const plan = tier && tier !== 'unknown' ? SUBSCRIPTION_LABELS[tier] || tier : undefined;
-      const windows = (usageInfo?.usageRows || [])
+      const windows = sortQuotaUsageRows(usageInfo?.usageRows || [])
         .filter((row) => row && typeof row.providerPercent === 'number' && Number.isFinite(row.providerPercent))
         .map((row) => {
           const resetAt = parseResetMs(row.providerTimestamp);
@@ -71,7 +71,9 @@ export function createOpenClawUsageFetcher({
         provider: PROVIDER_ID,
         displayName: 'Gemini App',
         windows: [],
-        error: err instanceof Error ? err.message : String(err),
+        error: err?.code === 'QUOTA_AUTH_REJECTED'
+          ? formatQuotaLookupError(err, `openclaw models auth login --provider ${PROVIDER_ID}`)
+          : err instanceof Error ? err.message : String(err),
       };
     }
   };

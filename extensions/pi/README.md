@@ -2,7 +2,7 @@
 
 # `pi-gemini-app` — Gemini App for Pi and GooeyPi
 
-[![npm](https://img.shields.io/npm/v/pi-gemini-app)](https://www.npmjs.com/package/pi-gemini-app) · [Pi Packages](https://pi.dev/packages/pi-gemini-app?name=pi-gemini-app)
+[![npm](https://img.shields.io/npm/v/pi-gemini-app)](https://www.npmjs.com/package/pi-gemini-app) [![GitHub Stars](https://img.shields.io/github/stars/ShawTim/gemini-app2api?style=social)](https://github.com/ShawTim/gemini-app2api) · [Pi Packages](https://pi.dev/packages/pi-gemini-app?name=pi-gemini-app)
 
 ![Pi extension](https://raw.githubusercontent.com/ShawTim/gemini-app2api/main/docs/assets/pi-extension.jpg)
 

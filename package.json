@@ -1,6 +1,6 @@
 {
   "name": "gemini-app2api",
-  "version": "1.20.0",
+  "version": "1.20.1",
   "description": "Zero-dependency native Gemini App HTTP/2 gateway, Antigravity plugin, MCP server, CLI & coding-agent extensions (Pi, OpenClaw, OpenCode) — Gemini 4 Neon/Carbon/Helium, native Search, Nano Banana images, Lyria music, Veo video/GIF & multimodal PDF/media.",
   "private": true,
   "repository": {
@@ -37,6 +37,7 @@
     "src/admin-v2/demo.js",
     "src/admin-v2/account-privacy.js",
     "src/admin-v2/accounts.js",
+    "src/admin-v2/requests.js",
     "src/admin-v2/views.js",
     "src/admin-v2/app.js",
     "src/admin-v2/styles.css",
@@ -76,6 +77,7 @@
     "DISCLAIMER.md"
   ],
   "bin": {
+    "gemini-app2api": "bin/gemini-gateway",
     "gemini-gateway": "bin/gemini-gateway"
   },
   "scripts": {
@@ -108,13 +110,18 @@
     "build:mcp-package": "node scripts/build-mcp-package.mjs",
     "test:mcp-package": "node scripts/check-mcp-package.mjs",
     "publish:mcp": "node scripts/build-mcp-package.mjs --clean --out .mcp-package-build/package && npm publish .mcp-package-build/package --access public",
+    "publish:mcp:registry": "mcp-publisher login github && mcp-publisher publish --skip-existing extensions/mcp/server.json",
     "build:opencode-package": "node scripts/build-opencode-package.mjs",
     "test:opencode-package": "node scripts/check-opencode-package.mjs",
     "publish:opencode": "node scripts/build-opencode-package.mjs --clean --out .opencode-package-build/package && npm publish .opencode-package-build/package --access public",
     "build:cli-package": "node scripts/build-cli-package.mjs",
     "test:cli-package": "node scripts/check-cli-package.mjs",
     "publish:cli": "node scripts/build-cli-package.mjs --clean --out .cli-package-build/package && npm publish .cli-package-build/package --access public",
+    "build:gateway-package": "node scripts/build-gateway-package.mjs",
+    "test:gateway-package": "node scripts/check-gateway-package.mjs",
+    "publish:gateway": "node scripts/build-gateway-package.mjs --clean --out .gateway-package-build/package && npm publish .gateway-package-build/package --access public",
     "publish:extensions": "npm run publish:pi && npm run publish:openclaw && npm run publish:mcp && npm run publish:opencode && npm run publish:cli",
+    "publish:all": "npm run publish:gateway && npm run publish:extensions",
     "test:release": "node scripts/run-parallel.mjs --release",
     "test:python": "node scripts/sdk-smoke.mjs",
     "test:docker": "node scripts/docker-smoke.mjs",

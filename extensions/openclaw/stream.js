@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { openDirectTurn as defaultOpenDirectTurn } from '../../src/gateway/native-transport.mjs';
 import { NativeDirectProvider as DefaultNativeDirectProvider } from '../../src/native-provider.mjs';
-import { ContinuationCache } from '../../src/gateway/continuation-cache.mjs';
+import { ContinuationCache, resolvePrefixCacheTtlEnv } from '../../src/gateway/continuation-cache.mjs';
 import { resolveOptOutBoolean } from '../../src/gateway/continuation-turn.mjs';
 import { deleteNativeConversation as defaultDeleteNativeConversation } from '../../src/gateway/native-conversation-cleanup.mjs';
 import { createConversationAutoCleanup } from '../../src/gateway/conversation-auto-cleanup.mjs';
@@ -77,9 +77,11 @@ export function createOpenClawStreamFnFactory({
         Boolean(sharedContinuationCache?.hasActiveConversation(accountId, convId)),
     });
 
+  const prefixCacheTtl = resolvePrefixCacheTtlEnv(env);
   sharedContinuationCache = prefixCacheEnabled
     ? (providedContinuationCache ||
         new ContinuationCache({
+          ...prefixCacheTtl,
           onRetire: ({ accountId, conversationId }) => {
             if (accountId) seenAccountIds.add(accountId);
             autoCleanup.enqueue(accountId, conversationId);

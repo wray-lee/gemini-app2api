@@ -271,3 +271,23 @@ test("QUOTA_AUTH_REJECTED explains Workspace / managed limitation with reconnect
     assert.equal(forceRefreshCount, expectedRefreshCalls, `${label}: unexpected forceRefresh count`);
   }
 });
+
+test("extractEarliestQuotaReset prefers exhausted >=100% usage rows and falls back to earliest future refill", async () => {
+  const { extractEarliestQuotaReset } = await import("../src/gateway/quota.mjs");
+  const now = Date.parse("2026-12-23T00:00:00.000Z");
+  const res1 = extractEarliestQuotaReset({
+    usageRows: [
+      { label: "Current usage", providerPercent: 40, providerTimestamp: "2026-12-23T01:00:00.000Z" },
+      { label: "Weekly limit", providerPercent: 100, providerTimestamp: "2026-12-25T00:00:00.000Z" },
+    ],
+  }, now);
+  assert.equal(res1?.resetAtIso, "2026-12-25T00:00:00.000Z");
+
+  const res2 = extractEarliestQuotaReset({
+    usageRows: [{ label: "Current usage", providerPercent: 50, providerTimestamp: "2026-12-22T23:00:00.000Z" }],
+    refills: [{ refillAt: "2026-12-23T03:30:00.000Z" }],
+  }, now);
+  assert.equal(res2?.resetAtIso, "2026-12-23T03:30:00.000Z");
+
+  assert.equal(extractEarliestQuotaReset({ usageRows: [], refills: [] }, now), null);
+});

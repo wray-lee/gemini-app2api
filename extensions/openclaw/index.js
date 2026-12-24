@@ -19,7 +19,7 @@ import {
   matchesOpenClawContextOverflow,
   resolveOpenClawPrefixCache,
 } from './stream.js';
-import { formatQuotaDisplay } from '../pi/provider.js';
+import { formatQuotaDisplay, formatQuotaLookupError } from '../pi/provider.js';
 import { fetchGoogleUsageInfo as defaultFetchGoogleUsageInfo } from '../../src/gateway/quota-transport.mjs';
 import { fetchGoogleSubscription as defaultFetchGoogleSubscription } from '../../src/gateway/subscription-transport.mjs';
 import { decodeUsageInfo as defaultDecodeUsageInfo } from '../../src/gateway/quota.mjs';
@@ -32,7 +32,7 @@ import {
 export const PLUGIN_ID = PROVIDER_ID;
 export const PLUGIN_NAME = 'Gemini App';
 export const PLUGIN_DESCRIPTION =
-  'Zero-dependency native Gemini HTTP/2 provider for OpenClaw (Gemini Neon, Carbon, Helium, Flash Lite, Auto) using your Google Gemini subscription via OAuth.';
+  'Zero-dependency native Gemini HTTP/2 provider for OpenClaw (Gemini Neon, Carbon, Helium, Auto) using your Google Gemini subscription via OAuth.';
 
 export const PLUGIN_CONFIG_SCHEMA = Object.freeze({
   type: 'object',
@@ -106,7 +106,7 @@ export function buildGeminiAppOpenClawProvider(deps = {}) {
         wizard: {
           choiceId: 'gemini-app-oauth',
           choiceLabel: 'Gemini App (Google OAuth)',
-          choiceHint: 'Sign in with your Google Gemini subscription (Neon 256k, Carbon 256k on Pro/Ultra, Helium 256k, Flash Lite, Auto)',
+          choiceHint: 'Sign in with your Google Gemini subscription (Neon 256k, Carbon 256k on Pro/Ultra, Helium 256k, Auto)',
           groupId: 'google',
           groupLabel: 'Google',
           methodId: 'oauth',
@@ -236,7 +236,7 @@ export function createGeminiAppOpenClawPlugin(deps = {}) {
               return { text: formatQuotaDisplay(usageInfo, subInfo) };
             } catch (err) {
               return {
-                text: `Failed to fetch Gemini quota: ${err instanceof Error ? err.message : String(err)}`,
+                text: formatQuotaLookupError(err, `openclaw models auth login --provider ${PROVIDER_ID}`),
               };
             }
           },

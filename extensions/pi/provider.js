@@ -7,7 +7,7 @@ import { createGeminiStreamHandler, resolvePiPrefixCache, resolvePiStreamThought
 import { FREE_TIER_MODELS, MODEL_SPECS } from '../../src/openai-contract.mjs';
 import { fetchGoogleUsageInfo as defaultFetchGoogleUsageInfo } from '../../src/gateway/quota-transport.mjs';
 import { fetchGoogleHistory as dfltHistoryRead, fetchGoogleSubscription as defaultFetchGoogleSubscription } from '../../src/gateway/subscription-transport.mjs';
-import { decodeUsageInfo as defaultDecodeUsageInfo, sortQuotaUsageRows } from '../../src/gateway/quota.mjs';
+import { decodeUsageInfo as defaultDecodeUsageInfo, formatQuotaAuthRejectedGuidance, formatQuotaResetDisplay, sortQuotaUsageRows } from '../../src/gateway/quota.mjs';
 import { decodeSubscription as defaultDecodeSubscription, isModelExcludedForTier } from '../../src/gateway/subscription.mjs';
 import {
   clearAllNativeConversations as defaultClearAllNativeConversations,
@@ -89,30 +89,11 @@ const deliverNotice = (ctx, msg, level = 'info', { stderr } = {}) => {
   try { stderr.write(msg + '\n'); return true; } catch { return false; }
 };
 
-function formatQuotaResetDisplay(rawTimestamp, nowMs = Date.now()) {
-  if (typeof rawTimestamp !== 'string' || !rawTimestamp.trim()) return '';
-  const raw = rawTimestamp.trim();
-  const ms = /^\d{4}-\d{2}-\d{2}T/.test(raw) ? Date.parse(raw) : Number.NaN;
-  if (!Number.isFinite(ms)) return ` (resets: ${raw})`;
-  let localText = raw;
-  try {
-    localText = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ms));
-  } catch {
-    localText = raw;
+export function formatQuotaLookupError(err, loginCommand = '/login gemini-app') {
+  if (err?.code === 'QUOTA_AUTH_REJECTED') {
+    return formatQuotaAuthRejectedGuidance(loginCommand);
   }
-  const diffMs = ms - nowMs;
-  if (diffMs <= 0) return ` (reset time passed, ${localText})`;
-  if (diffMs < 60_000) return ` (resetting soon, ${localText})`;
-  const totalMins = Math.ceil(diffMs / 60_000);
-  const d = Math.floor(totalMins / 1440);
-  const h = Math.floor((totalMins % 1440) / 60);
-  const m = totalMins % 60;
-  const countdown = d >= 1
-    ? (h > 0 ? `in ${d}d ${h}h` : `in ${d}d`)
-    : h >= 1
-      ? (m > 0 ? `in ${h}h ${m}m` : `in ${h}h`)
-      : `in ${m}m`;
-  return ` (resets ${countdown}, ${localText})`;
+  return `Failed to fetch Gemini quota: ${err instanceof Error ? err.message : String(err)}`;
 }
 
 export function formatQuotaDisplay(usageInfo, subscriptionInfo, { nowMs = Date.now() } = {}) {
@@ -429,7 +410,7 @@ export function registerGeminiAppExtension(pi, dependencies = {}) {
         const formatted = formatQuotaDisplay(decoded, subscription);
         ctx.ui?.notify?.(formatted, 'info');
       } catch (err) {
-        ctx.ui?.notify?.(`Failed to fetch Gemini quota: ${err.message}`, 'error');
+        ctx.ui?.notify?.(formatQuotaLookupError(err, '/login gemini-app'), 'error');
       }
     },
   });

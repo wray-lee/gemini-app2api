@@ -370,3 +370,241 @@ test('OpenCode JSON and SSE usage stay identical on prefix-cache bypass (gemini-
   assert.equal(usageChunk.usage.prompt_tokens, jsonBody.usage.prompt_tokens, 'SSE bypass prompt_tokens must match JSON bypass prompt_tokens');
   assert.equal(usageChunk.usage.prompt_tokens_details?.cached_tokens ?? 0, 0);
 });
+
+test('OpenCode SSE holds soft-error prefixes before validation, retries once without leaking boilerplate, and preserves streaming & guards (#67)', async () => {
+  const offers = [
+    'I seem to be encountering an error. Can I try something else for you?',
+    "I'm having a hard time fulfilling your request. Can I help you with something else instead?",
+    'I encountered an error doing what you asked. Could you try again?',
+  ];
+  const makeSplitFrames = (text, { mode = 3, attribution = 'neon' } = {}) => {
+    const mid = Math.max(1, Math.floor(text.length / 2));
+    return [
+      { type: 'frame', bytes: makeFrame(text.slice(0, mid), { complete: false, mode, attribution }) },
+      { type: 'frame', bytes: makeFrame(text, { complete: true, mode, attribution }) },
+    ];
+  };
+  const sseText = (wire) => parseSseChunks(wire).map((c) => c.choices?.[0]?.delta?.content || '').join('');
+  const sseToolCalls = (wire) => parseSseChunks(wire).flatMap((c) => c.choices?.[0]?.delta?.tool_calls || []);
+
+  // 1. Each soft-error signature split across snapshots retries once -> delivers clean answer or 1 tool call, zero leaked boilerplate.
+  const toolBlock = '```tool_call\n{"name":"read_file","arguments":{"path":"README.md"}}\n```';
+  const tools = [{ type: 'function', function: { name: 'read_file', description: 'Read file', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } }];
+  for (const offer of offers) {
+    for (const recovery of [{ text: 'ok', expectCall: false }, { text: toolBlock, expectCall: true }]) {
+      let opens = 0;
+      const fetchFn = createOpenCodeFetch({
+        resolveAccessToken: async () => 'tok-soft-retry',
+        getSubscriptionTier: () => 'pro',
+        autoDeleteConversations: false,
+        openTurn: (_tok, opts) => {
+          opens++;
+          const frames = opens === 1
+            ? makeSplitFrames(offer)
+            : [{ type: 'frame', bytes: makeFrame(recovery.text, { complete: true }) }];
+          return {
+            cancel() {},
+            events: (async function* () {
+              if (opts.emitHeaders) yield { type: 'headers' };
+              for (const f of frames) yield f;
+              yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+            })(),
+          };
+        },
+      });
+      const res = await postChat(fetchFn, {
+        model: 'gemini-neon',
+        stream: true,
+        ...(recovery.expectCall ? { tools } : {}),
+        messages: [{ role: 'user', content: 'Continue task' }],
+      });
+      assert.equal(res.status, 200);
+      const wire = await res.text();
+      assert.equal(opens, 2, `Expected 2 opens for offer=${offer.slice(0, 18)}`);
+      assert.equal(wire.includes(offer.slice(0, 18)), false, 'Boilerplate must never leak into SSE');
+      assert.equal(wire.includes('NATIVE_SOFT_ERROR_RESPONSE'), false);
+      if (recovery.expectCall) {
+        assert.equal(sseToolCalls(wire).length, 1);
+      } else {
+        assert.equal(sseText(wire), 'ok');
+      }
+    }
+  }
+
+  // 2. Literal quote exemption, short valid prefix, and diverging prefix preserve exact original text; ordinary/diverging text streams before upstream closes.
+  for (const [prompt, reply] of [
+    [`Return verbatim: ${offers[0]}`, `  ${offers[0]}`],
+    ['Reply with one word', 'I seem'],
+    ['Continue', 'I seem fine today.'],
+  ]) {
+    let opens = 0;
+    const fetchFn = createOpenCodeFetch({
+      resolveAccessToken: async () => 'tok-soft-valid',
+      getSubscriptionTier: () => 'pro',
+      autoDeleteConversations: false,
+      openTurn: () => {
+        opens++;
+        return makeTurnFromFrames(makeSplitFrames(reply));
+      },
+    });
+    const res = await postChat(fetchFn, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: prompt }] });
+    assert.equal(res.status, 200);
+    const wire = await res.text();
+    assert.equal(opens, 1);
+    assert.equal(sseText(wire), reply);
+  }
+
+  // 3. Ordinary text streams immediately BEFORE upstream closes (zero added latency).
+  let releaseStreamEnd;
+  const holdEnd = new Promise((r) => { releaseStreamEnd = r; });
+  const liveFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-live-stream',
+    getSubscriptionTier: () => 'pro',
+    autoDeleteConversations: false,
+    openTurn: (_tok, opts) => ({
+      cancel() {},
+      events: (async function* () {
+        if (opts.emitHeaders) yield { type: 'headers' };
+        yield { type: 'frame', bytes: makeFrame('Streaming chunk 1', { complete: false }) };
+        await holdEnd;
+        yield { type: 'frame', bytes: makeFrame('Streaming chunk 1 + 2', { complete: true }) };
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      })(),
+    }),
+  });
+  const liveRes = await postChat(liveFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'Stream now' }] });
+  const reader = liveRes.body.getReader();
+  const dec = new TextDecoder();
+  let seenBeforeEnd = '';
+  while (!seenBeforeEnd.includes('Streaming chunk 1')) {
+    const { value, done } = await reader.read();
+    assert.equal(done, false, 'Must receive first chunk before upstream closes');
+    seenBeforeEnd += dec.decode(value, { stream: true });
+  }
+  releaseStreamEnd();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    seenBeforeEnd += dec.decode(value, { stream: true });
+  }
+  assert.equal(sseText(seenBeforeEnd), 'Streaming chunk 1 + 2');
+
+  // 4. Previously emitted reasoning prevents replay (opens === 1) while still withholding soft-error boilerplate.
+  let thoughtOpens = 0;
+  const thoughtFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-thought-guard',
+    getSubscriptionTier: () => 'pro',
+    streamThoughts: true,
+    autoDeleteConversations: false,
+    openTurn: () => {
+      thoughtOpens++;
+      return makeTurnFromFrames([
+        { type: 'frame', bytes: makeThoughtFrame({ thought: 'Checking context...', complete: false }) },
+        { type: 'frame', bytes: makeThoughtFrame({ thought: 'Checking context...', text: offers[0], complete: true }) },
+      ]);
+    },
+  });
+  const thoughtRes = await postChat(thoughtFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'Check' }] });
+  const thoughtWire = await thoughtRes.text();
+  assert.equal(thoughtOpens, 1, 'Committed reasoning must prevent replay');
+  assert.equal(thoughtWire.includes('Checking context...'), true);
+  assert.equal(thoughtWire.includes(offers[0]), false, 'Soft-error text must not leak after reasoning');
+  assert.equal(thoughtWire.includes('NATIVE_SOFT_ERROR_RESPONSE'), true);
+
+  // 5. Repeated soft errors cap at 2 opens and surface NATIVE_SOFT_ERROR_RESPONSE with zero leaked boilerplate.
+  let repeatOpens = 0;
+  const repeatFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-soft-repeat',
+    getSubscriptionTier: () => 'pro',
+    autoDeleteConversations: false,
+    openTurn: () => {
+      repeatOpens++;
+      return makeTurnFromFrames(makeSplitFrames(offers[0]));
+    },
+  });
+  const repeatRes = await postChat(repeatFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'Try' }] });
+  const repeatWire = await repeatRes.text();
+  assert.equal(repeatOpens, 2);
+  assert.equal(repeatWire.includes(offers[0]), false);
+  assert.equal(repeatWire.includes('NATIVE_SOFT_ERROR_RESPONSE'), true);
+
+  // 6. Refusal (422), quota (429), and model downgrade keep existing failure semantics and retry limits.
+  for (const [label, frameBytes, expectedCode, expectedOpens] of [
+    ['refusal', m(1003, m(1, Buffer.concat([m(1, Buffer.concat([m(1, Buffer.from('r1')), m(2, m(1, Buffer.from(offers[0])))])), m(13, Buffer.alloc(0)), v(9, 1), m(30, Buffer.from('neon')), v(41, 3)]))), 'NATIVE_RESPONSE_REFUSED', 1],
+    ['downgrade', makeFrame(offers[0], { mode: 6, attribution: 'auto', complete: true }), 'MODEL_DOWNGRADE_REJECTED', 1],
+  ]) {
+    let negOpens = 0;
+    const negFetch = createOpenCodeFetch({
+      resolveAccessToken: async () => `tok-${label}`,
+      getSubscriptionTier: () => 'pro',
+      autoDeleteConversations: false,
+      openTurn: () => {
+        negOpens++;
+        return makeTurnFromFrames([{ type: 'frame', bytes: frameBytes }]);
+      },
+    });
+    const negRes = await postChat(negFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'Test' }] });
+    const negWire = await negRes.text();
+    assert.equal(negOpens, expectedOpens, `Unexpected open count for ${label}`);
+    assert.equal(negWire.includes(expectedCode), true, `Expected ${expectedCode} for ${label}`);
+    assert.equal(negWire.includes(offers[0]), false, `Must not leak text on ${label}`);
+  }
+
+  // 7. Single-line soft-error followed by transport reset/timeout never leaks pending splitter text on interrupted flush.
+  for (const [label, errCode, complete] of [
+    ['reset_after_complete', 'NATIVE_STREAM_RESET', true],
+    ['timeout_before_complete', 'NATIVE_TURN_TIMEOUT', false],
+  ]) {
+    let opens = 0;
+    const errFetch = createOpenCodeFetch({
+      resolveAccessToken: async () => `tok-${label}`,
+      getSubscriptionTier: () => 'pro',
+      autoDeleteConversations: false,
+      openTurn: (_tok, opts) => {
+        opens++;
+        return {
+          cancel() {},
+          events: (async function* () {
+            if (opts.emitHeaders) yield { type: 'headers' };
+            yield { type: 'frame', bytes: makeFrame(offers[0], { complete }) };
+            throw Object.assign(new Error(label), { code: errCode });
+          })(),
+        };
+      },
+    });
+    const res = await postChat(errFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'Test' }] });
+    const wire = await res.text();
+    assert.equal(wire.includes(offers[0]), false, `Must not leak single-line offer on ${label}`);
+    assert.equal(wire.includes(errCode), true, `Original transport error ${errCode} must remain authoritative`);
+    assert.ok(opens >= 1);
+  }
+
+  // 8. Deferred draft tool call retracted on same-ID snapshot revision must not release soft-error hold early.
+  let draftOpens = 0;
+  const draftFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-draft-retract',
+    getSubscriptionTier: () => 'pro',
+    autoDeleteConversations: false,
+    openTurn: (_tok, opts) => {
+      draftOpens++;
+      return {
+        cancel() {},
+        events: (async function* () {
+          if (opts.emitHeaders) yield { type: 'headers' };
+          if (draftOpens === 1) {
+            yield { type: 'frame', bytes: makeFrame(`${offers[0]}\n${toolBlock}`, { complete: false }) };
+            yield { type: 'frame', bytes: makeFrame(offers[0], { complete: true }) };
+          } else {
+            yield { type: 'frame', bytes: makeFrame('ok', { complete: true }) };
+          }
+          yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+        })(),
+      };
+    },
+  });
+  const draftRes = await postChat(draftFetch, { model: 'gemini-neon', stream: true, tools, messages: [{ role: 'user', content: 'Continue' }] });
+  const draftWire = await draftRes.text();
+  assert.equal(draftOpens, 2, 'Retracted draft tool call must not prevent soft-error retry');
+  assert.equal(draftWire.includes(offers[0]), false, 'Retracted draft offer must not leak');
+  assert.equal(sseText(draftWire), 'ok');
+});

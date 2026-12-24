@@ -12,10 +12,13 @@ import {
   MAX_CONTINUATION_ENTRIES,
   PREFIX_CACHE_MAX_ENTRIES_ENV,
   PREFIX_CACHE_MAX_PER_OWNER_ENV,
+  PREFIX_CACHE_IDLE_TTL_MINUTES_ENV,
+  PREFIX_CACHE_MAX_AGE_MINUTES_ENV,
   parsePrefixCacheMaxEntriesEnv,
   parsePrefixCacheMaxPerOwnerEnv,
   resolvePrefixCacheLimits,
   resolvePrefixCacheLimitsEnv,
+  resolvePrefixCacheTtlEnv,
 } from "../src/gateway/continuation-cache.mjs";
 import {
   contFrame,
@@ -406,4 +409,76 @@ test("Admin /admin/api/prefix-cache inspect & manual clear: per-account isolatio
   assert.equal(inFlightRes.status, 200);
   assert.equal(inFlightRes.headers.get("x-gemini-prefix-cache"), "hit");
   assert.equal((await (await f.admin("prefix-cache")).json()).entries, 0);
+});
+
+test("prefix cache #66: TTL env overrides validate bounds/range, track retirement reasons, and extend idle gaps in OpenCode cleanup factory", async () => {
+  assert.deepEqual(resolvePrefixCacheTtlEnv({}), { idleTtlMs: 60 * 60_000, maxAgeMs: 180 * 60_000 });
+  assert.deepEqual(
+    resolvePrefixCacheTtlEnv({ [PREFIX_CACHE_IDLE_TTL_MINUTES_ENV]: " 120 ", [PREFIX_CACHE_MAX_AGE_MINUTES_ENV]: " 360 " }),
+    { idleTtlMs: 120 * 60_000, maxAgeMs: 360 * 60_000 },
+  );
+  assert.deepEqual(
+    resolvePrefixCacheTtlEnv({ [PREFIX_CACHE_IDLE_TTL_MINUTES_ENV]: "1", [PREFIX_CACHE_MAX_AGE_MINUTES_ENV]: "1440" }),
+    { idleTtlMs: 60_000, maxAgeMs: 1440 * 60_000 },
+  );
+  for (const bad of ["0", "-5", "1441", "1.5", "abc"]) {
+    assert.throws(() => resolvePrefixCacheTtlEnv({ [PREFIX_CACHE_IDLE_TTL_MINUTES_ENV]: bad }), { code: "INVALID_PREFIX_CACHE_IDLE_TTL_MINUTES" });
+    assert.throws(() => resolvePrefixCacheTtlEnv({ [PREFIX_CACHE_MAX_AGE_MINUTES_ENV]: bad }), { code: "INVALID_PREFIX_CACHE_MAX_AGE_MINUTES" });
+  }
+  assert.throws(
+    () => resolvePrefixCacheTtlEnv({ [PREFIX_CACHE_IDLE_TTL_MINUTES_ENV]: "240" }),
+    { code: "INVALID_PREFIX_CACHE_TTL_RANGE" },
+  );
+  assert.throws(
+    () => resolvePrefixCacheTtlEnv({ [PREFIX_CACHE_IDLE_TTL_MINUTES_ENV]: "120", [PREFIX_CACHE_MAX_AGE_MINUTES_ENV]: "90" }),
+    { code: "INVALID_PREFIX_CACHE_TTL_RANGE" },
+  );
+
+  // OpenCode cleanup factory 65-minute idle matrix (Issue #66)
+  const { createOpenCodeAutoCleanup } = await import("../extensions/opencode/fetch-cleanup.js");
+  const contBytes = Buffer.from("synthetic-continuation-handle");
+  for (const [label, env, expectedHit, expectedPending, expectedIdleRetire] of [
+    ["defaults (60m/180m)", {}, false, 1, 1],
+    ["auto-delete off only", { GEMINI_AUTO_DELETE_CONVERSATIONS: "0" }, false, 0, 1],
+    ["custom 120m/360m", { [PREFIX_CACHE_IDLE_TTL_MINUTES_ENV]: "120", [PREFIX_CACHE_MAX_AGE_MINUTES_ENV]: "360" }, true, 0, 0],
+  ]) {
+    let clock = 1_000_000;
+    const managed = createOpenCodeAutoCleanup({ env, deleteConversation: async () => ({ ok: true }) });
+    const cache = managed.createContinuationCache({ now: () => clock });
+    const seeded = cache.commitSeed({
+      owner: "opencode", partition: "sess-1", accountId: "acct-1",
+      nextPrefixHash: "hash-1", contBytes, convId: "c_test_65m", enabledEpoch: cache.epoch,
+    });
+    assert.equal(seeded, true, label);
+    clock += 65 * 60_000;
+    const lease = cache.acquireLease({ owner: "opencode", partition: "sess-1", prefixHash: "hash-1", availableAccountIds: new Set(["acct-1"]) });
+    assert.equal(Boolean(lease), expectedHit, `${label}: cursor hit at 65m`);
+    lease?.releaseWithoutCommit();
+    assert.equal(managed.autoCleanup.snapshot().pending, expectedPending, `${label}: pending cleanup`);
+    assert.equal(cache.snapshot({ enabled: true }).retirements.idle, expectedIdleRetire, `${label}: idle retirement counter`);
+  }
+
+  // Distinguish maxAge & maxTurns retirement counters
+  let clock2 = 10_000;
+  const cache2 = new ContinuationCache({ idleTtlMs: 60_000, maxAgeMs: 90_000, maxTurnsPerConversation: 2, now: () => clock2 });
+  cache2.commitSeed({ owner: "o", partition: "p", accountId: "a", nextPrefixHash: "h1", contBytes, convId: "c_turns", enabledEpoch: cache2.epoch });
+  const l1 = cache2.acquireLease({ owner: "o", partition: "p", prefixHash: "h1", availableAccountIds: new Set(["a"]) });
+  assert.equal(l1.commit({ nextPrefixHash: "h2", nextContBytes: contBytes, nextConvId: "c_turns" }), false);
+  assert.equal(cache2.snapshot({ enabled: true }).retirements.maxTurns, 1);
+
+  cache2.commitSeed({ owner: "o", partition: "p", accountId: "a", nextPrefixHash: "h3", contBytes, convId: "c_age", enabledEpoch: cache2.epoch });
+  clock2 += 50_000;
+  const l2 = cache2.acquireLease({ owner: "o", partition: "p", prefixHash: "h3", availableAccountIds: new Set(["a"]) });
+  clock2 += 50_000; // total age 100s > maxAge 90s
+  assert.equal(l2.commit({ nextPrefixHash: "h4", nextContBytes: contBytes, nextConvId: "c_age" }), false);
+  assert.equal(cache2.snapshot({ enabled: true }).retirements.maxAge, 1);
+
+  // Lazy purge when BOTH idle (60m) and maxAge (180m) have elapsed by 240m records the earlier cause (idle)
+  let clock3 = 0;
+  const cache3 = new ContinuationCache({ idleTtlMs: 60 * 60_000, maxAgeMs: 180 * 60_000, now: () => clock3 });
+  cache3.commitSeed({ owner: "o", partition: "p", accountId: "a", nextPrefixHash: "h5", contBytes, convId: "c_lazy", enabledEpoch: cache3.epoch });
+  clock3 += 240 * 60_000;
+  const snap3 = cache3.snapshot({ enabled: true });
+  assert.equal(snap3.retirements.idle, 1);
+  assert.equal(snap3.retirements.maxAge, 0);
 });

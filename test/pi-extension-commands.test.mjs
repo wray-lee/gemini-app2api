@@ -70,6 +70,19 @@ test('/gemini-quota displays detected subscription tier header alongside usage r
   tierVarint = 2; // AI Pro
   await commands.get('gemini-quota').handler('', makeCommandUiContext({ notices: notifications }));
   assert.match(notifications.at(-1).msg, /Gemini Subscription: AI Pro/);
+
+  // QUOTA_AUTH_REJECTED surfaces Google Workspace / managed-account guidance (#63 parity)
+  const { commands: errCommands } = registerTestExtension({
+    fetchGoogleUsageInfo: async () => {
+      throw Object.assign(new Error('HTTP 403'), { code: 'QUOTA_AUTH_REJECTED', status: 403 });
+    },
+  });
+  const errNotices = [];
+  await errCommands.get('gemini-quota').handler('', makeCommandUiContext({ notices: errNotices }));
+  assert.equal(errNotices.at(-1).level, 'error');
+  assert.match(errNotices.at(-1).msg, /QUOTA_AUTH_REJECTED/);
+  assert.match(errNotices.at(-1).msg, /Google Workspace or managed accounts/);
+  assert.match(errNotices.at(-1).msg, /\/login gemini-app/);
 });
 
 test('Pi CLI offline smoke test loads ./extensions/pi and registers gemini-app models without network', (t) => {

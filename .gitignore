@@ -29,6 +29,7 @@ release-source/
 .mcp-package-build/
 .opencode-package-build/
 .cli-package-build/
+.gateway-package-build/
 .venv/
 
 # Generated deliverables and local credential stores are never source commits.
@@ -55,3 +56,7 @@ docs/internal/
 AGENTS.md
 !extensions/antigravity/rules/AGENTS.md
 GEMINI.md
+
+# Official MCP Registry publisher tokens
+.mcpregistry_github_token
+.mcpregistry_registry_token

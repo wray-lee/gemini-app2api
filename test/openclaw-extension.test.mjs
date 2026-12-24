@@ -518,8 +518,8 @@ test('fetchUsageSnapshot maps GetUsageInfo rows and subscription tier to Provide
     fetchGoogleSubscription: async () => ({ payload: Buffer.from('synthetic-sub') }),
     decodeUsageInfo: () => ({
       usageRows: [
-        { label: 'Current usage', providerPercent: 24.6, providerTimestamp: '2026-11-20T12:00:00Z' },
         { label: 'Weekly limit', providerPercent: 52, providerTimestamp: null },
+        { label: 'Current usage', providerPercent: 24.6, providerTimestamp: '2026-11-20T12:00:00Z' },
       ],
     }),
     decodeSubscription: () => ({ tier: 'ultra' }),
@@ -533,7 +533,14 @@ test('fetchUsageSnapshot maps GetUsageInfo rows and subscription tier to Provide
   assert.equal(snap.windows[0].label, 'Current usage');
   assert.equal(snap.windows[0].usedPercent, 25);
   assert.equal(typeof snap.windows[0].resetAt, 'number');
+  assert.equal(snap.windows[1].label, 'Weekly limit');
   assert.equal(snap.windows[1].usedPercent, 52);
+
+  const rejectedProvider = buildGeminiAppOpenClawProvider({
+    fetchGoogleUsageInfo: async () => { throw Object.assign(new Error('HTTP 403'), { code: 'QUOTA_AUTH_REJECTED', status: 403 }); },
+  });
+  const rejectedSnap = await rejectedProvider.fetchUsageSnapshot({ token: 'tok_ok', timeoutMs: 5000 });
+  assert.match(rejectedSnap.error, /QUOTA_AUTH_REJECTED[\s\S]*Google Workspace or managed accounts/);
 
   // Injecting only fetchGoogleUsageInfo must NOT mis-decode GetUsageInfo payload as GetUserStatus tier
   const usageOnlyProvider = buildGeminiAppOpenClawProvider({

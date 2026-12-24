@@ -19,6 +19,19 @@ export const releaseWalkDirs = [
   "test/sdk",
   "examples",
 ];
+export const GATEWAY_ADMIN_ASSETS = Object.freeze([
+  "src/admin-v2/index.html",
+  "src/admin-v2/i18n.js",
+  "src/admin-v2/state.js",
+  "src/admin-v2/demo.js",
+  "src/admin-v2/account-privacy.js",
+  "src/admin-v2/accounts.js",
+  "src/admin-v2/requests.js",
+  "src/admin-v2/views.js",
+  "src/admin-v2/app.js",
+  "src/admin-v2/styles.css",
+  "src/admin-v2/logo.png",
+]);
 const fixed = [
   "package.json",
   "package-lock.json",
@@ -40,6 +53,7 @@ const fixed = [
   ".github/workflows/ci.yml",
   ".github/workflows/docker-publish.yml",
   ".github/ISSUE_TEMPLATE/bug_report.yml",
+  ".github/ISSUE_TEMPLATE/feature_request.yml",
   ".github/ISSUE_TEMPLATE/config.yml",
   "bin/gemini-gateway",
   "src/gateway-server.mjs",
@@ -51,16 +65,7 @@ const fixed = [
   "src/responses-tool-namespaces.mjs",
   "src/image-input.mjs",
   "src/image-url.mjs",
-  "src/admin-v2/index.html",
-  "src/admin-v2/i18n.js",
-  "src/admin-v2/state.js",
-  "src/admin-v2/demo.js",
-  "src/admin-v2/account-privacy.js",
-  "src/admin-v2/accounts.js",
-  "src/admin-v2/views.js",
-  "src/admin-v2/app.js",
-  "src/admin-v2/styles.css",
-  "src/admin-v2/logo.png",
+  ...GATEWAY_ADMIN_ASSETS,
   "native-wire/protobuf.mjs",
   "native-wire/robin-assets.mjs",
   "native-wire/robin-current.mjs",
@@ -115,6 +120,8 @@ const fixed = [
   "scripts/check-opencode-package.mjs",
   "scripts/build-cli-package.mjs",
   "scripts/check-cli-package.mjs",
+  "scripts/build-gateway-package.mjs",
+  "scripts/check-gateway-package.mjs",
   "scripts/docker-smoke.mjs",
   "scripts/sdk-smoke.mjs",
   "scripts/live-acceptance.mjs",
@@ -426,7 +433,7 @@ export function checkDockerRuntime({
       }
     }
   }
-  for (const name of ["bin/gemini-gateway", "src/gateway-server.mjs", "src/admin-v2/index.html", "src/admin-v2/i18n.js", "src/admin-v2/state.js", "src/admin-v2/demo.js", "src/admin-v2/account-privacy.js", "src/admin-v2/accounts.js", "src/admin-v2/views.js", "src/admin-v2/app.js", "src/admin-v2/styles.css", "src/admin-v2/logo.png"])
+  for (const name of ["bin/gemini-gateway", "src/gateway-server.mjs", ...GATEWAY_ADMIN_ASSETS])
     assert(copied.has(name), "Missing Docker runtime asset: " + name);
   for (const [name, origin] of copied) {
     if (!/\.m?js$/.test(name) && name !== "bin/gemini-gateway") continue;

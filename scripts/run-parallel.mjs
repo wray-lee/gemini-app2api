@@ -72,6 +72,7 @@ if (!modeRelease && !modePrerelease) {
 if (modeRelease) {
   await runStagesParallel([
     { name: 'check-release', cmd: process.execPath, args: ['scripts/check-release.mjs'], printSummaryLine: true },
+    { name: 'check-gateway-package', cmd: process.execPath, args: ['scripts/check-gateway-package.mjs'], printSummaryLine: true },
     { name: 'check-pi-package', cmd: process.execPath, args: ['scripts/check-pi-package.mjs'], printSummaryLine: true },
     { name: 'check-openclaw-package', cmd: process.execPath, args: ['scripts/check-openclaw-package.mjs'], printSummaryLine: true },
     { name: 'check-mcp-package', cmd: process.execPath, args: ['scripts/check-mcp-package.mjs'], printSummaryLine: true },

@@ -138,11 +138,33 @@ test("account confirmation/cancel/removal, unknown quota, settings and sanitized
   await expect(page.locator("#settings-feedback")).toHaveAttribute("role", "alert");
   await page.locator("#discard-settings").click();
   await expect(page.locator("#setting-timeoutMs")).toBeFocused();
+  await page.locator("#setting-outboundUserAgent").fill("InternalClient/2.0 (PRIVATE_CANARY)");
+  await page.locator("#save-settings").click();
+  await expect(page.locator("#settings-feedback")).toBeVisible();
   await page.locator("#advanced > summary").click();
-  await page.locator("#load-diagnostics").click();
+  // Cold one-click Copy redacted bug report (before Load diagnostics): auto-loads, strips UA canary & restores focus
+  await page.evaluate(() => {
+    window.__copiedDiagReport = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        write: async (items) => {
+          const blob = await items[0].getType("text/plain");
+          window.__copiedDiagReport = await blob.text();
+        },
+        writeText: async (v) => { window.__copiedDiagReport = v; },
+      },
+    });
+  });
+  await page.locator("#copy-bug-report").click();
   await expect(page.locator("#diagnostics-output")).toBeVisible();
+  await expect(page.locator("#copy-bug-report")).toBeFocused();
   const output = await page.locator("#diagnostics-output").textContent();
-  expect(output).not.toMatch(/synthetic-refresh|synthetic-access|clientSecret|password|Fixture/);
+  expect(output).not.toMatch(/synthetic-refresh|synthetic-access|clientSecret|password|Fixture|PRIVATE_CANARY/);
+  const bugReport = await page.evaluate(() => window.__copiedDiagReport);
+  expect(bugReport).toContain("### Gateway Diagnostics (Redacted)");
+  expect(bugReport).toContain('"outboundUserAgentConfigured": true');
+  expect(bugReport).not.toMatch(/synthetic-refresh|synthetic-access|clientSecret|password|Fixture|PRIVATE_CANARY/);
   expect(f.seen.length).toBe(0);
 });
 

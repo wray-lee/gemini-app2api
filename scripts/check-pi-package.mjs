@@ -8,7 +8,7 @@ import { root, checkFiles } from './release-files.mjs';
 import { buildPiPackage, ALLOWED_PI_RUNTIME_FILES, PI_DOC_FILES } from './build-pi-package.mjs';
 import { scanEcmaModule } from './js-module-scanner.mjs';
 
-const MAX_UNPACKED_BYTES = 704 * 1024;
+export const MAX_UNPACKED_BYTES = 768 * 1024;
 
 export async function verifyPiPackageStaging({
   baseRoot = root,

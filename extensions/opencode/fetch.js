@@ -411,6 +411,7 @@ export function createOpenCodeFetch({
                   const turnResult = await provider.runTurn(owner, activeCanonical, onDelta, {
                     preNormalized: true,
                     incrementalOutput: Boolean(payload.stream),
+                    holdSoftErrorPrefix: Boolean(payload.stream),
                     includeThoughts: Boolean(streamThoughts),
                     deferToolCalls: true,
                     signal,
@@ -432,6 +433,7 @@ export function createOpenCodeFetch({
             try {
               result = await provider.runTurn('opencode-session', payload, onDelta, {
                 incrementalOutput: Boolean(payload.stream),
+                holdSoftErrorPrefix: Boolean(payload.stream),
                 includeThoughts: Boolean(streamThoughts),
                 deferToolCalls: true,
                 signal,

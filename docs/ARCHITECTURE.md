@@ -128,11 +128,11 @@ src/gateway/app.mjs             (HTTP routes, AdmissionQueue, AccountPool, Conti
 | `src/gateway/response-delivery.mjs`, `request-resumption.mjs`, `request-timings.mjs` | SSE/JSON stream delivery (`createResponseDelivery`, `classifyInterruptEnding`), `RequestResumption`, and per-attempt timing metrics. |
 | `src/gateway/native-frame.mjs`, `native-idle.mjs`, `native-stream-buffer.mjs` | Native frame/continuation-handle decoding, turn idle/post-complete deadline scheduling, and bounded live/thought stream buffers supporting `src/native-provider.mjs`. |
 | `src/gateway/native-response-limits.mjs`, `native-unary.mjs`, `provider-state.mjs` | Native frame/ID bounds, `robinUnary` RPC helper, and account-level model attribution/subscription eligibility (`modelState`, `modelRoutingAllowed`). |
-| `src/gateway/model-telemetry.mjs`, `mcp-core.mjs`, `mcp-tools-schema.mjs`, `mcp-tool-args.mjs`, `mcp-quota-summary.mjs`, `update-check.mjs` | `ModelTelemetry` counters, shared MCP JSON-RPC dispatcher (`createMcpDispatcher`), tool schemas, arg normalizers, pool quota summaries, and non-blocking `notifyUpdate`. |
+| `src/gateway/model-telemetry.mjs`, `diagnostics-bundle.mjs`, `mcp-core.mjs`, `mcp-tools-schema.mjs`, `mcp-tool-args.mjs`, `mcp-quota-summary.mjs`, `update-check.mjs` | `ModelTelemetry` counters, strictly redacted `/admin/api/diagnostics` snapshot builder (`buildSanitizedDiagnosticsSnapshot`), shared MCP JSON-RPC dispatcher (`createMcpDispatcher`), tool schemas, arg normalizers, pool quota summaries, and non-blocking `notifyUpdate`. |
 
 ### Admin Console V2 / 管理後台 V2
 
-- **`src/admin-v2/`** (`index.html`, `i18n.js`, `state.js`, `demo.js`, `account-privacy.js`, `accounts.js`, `views.js`, `app.js`, `styles.css`, `logo.png`): Zero-build static SPA using native browser ES modules served by the gateway at `/admin/` (standalone offline preview via `npm run preview:admin` / `test/browser/server.mjs`). Organizes daily workflows across Accounts, Access/Keys, and Playground/Diagnostics with EN / `zh-HK` / `zh-CN` i18n and dark/light themes.
+- **`src/admin-v2/`** (`index.html`, `i18n.js`, `state.js`, `demo.js`, `account-privacy.js`, `accounts.js`, `requests.js`, `views.js`, `app.js`, `styles.css`, `logo.png`): Zero-build static SPA using native browser ES modules served by the gateway at `/admin/` (standalone offline preview via `npm run preview:admin` / `test/browser/server.mjs`). Organizes daily workflows across Accounts, Access/Keys, Request Explorer & redacted bug-report export (`requests.js`), and Playground/Diagnostics with EN / `zh-HK` / `zh-CN` i18n and dark/light themes.
 
 ---
 
@@ -150,7 +150,7 @@ Standalone zero-dependency stdio MCP server, Gateway Mode client, and Antigravit
 | `tools-attachments.js` | Local image, audio, video, and PDF attachment validation, MIME detection, and payload limits. |
 | `tools-privacy.js`, `tools-conversations.js`, `tools-antigravity.js`, `tools-account-ui.js` | App-only UI actions for Gemini History/Memory CAS toggles, Clear ALL conversations, Antigravity Gateway/Direct Bridge routing, and the MCP App action dispatcher. |
 | `account-app.js`, `account-app-{runtime,state,actions,views-antigravity,views-cards,main}.js`, `account-app-i18n.js`, `account-app-styles.js` | Interactive MCP App (`ui://gemini-app/account.html`) HTML assembler, modular client script fragments, CSS, and trilingual i18n (`en`, `zh-HK`, `zh-CN`). |
-| `direct-bridge.js`, `direct-bridge-config.js` | Loopback OpenAI-compatible HTTP bridge (`mcp-gemini-app proxy`, default `127.0.0.1:49690`) for Direct OAuth Antigravity routing, with `0600` atomic bridge config (`direct-bridge.json`), bearer auth, and `/health` probing. |
+| `direct-bridge.js`, `direct-bridge-config.js`, `direct-bridge-quota.js` | Loopback OpenAI-compatible HTTP bridge (`mcp-gemini-app proxy`, default `127.0.0.1:49690`) for Direct OAuth Antigravity routing, with `0600` atomic bridge config (`direct-bridge.json`), bearer auth, `/health` probing, and RAM-only per-mode quota cooldown/probe controller (`direct-bridge-quota.js`). |
 | `direct-bridge-supervisor.js` | In-process lifecycle supervisor for the Direct OpenAI Bridge: single-flight startup, leader/follower handoff across MCP windows, and clean shutdown without child processes. |
 | `antigravity-routing.js`, `antigravity-routing-io.js`, `antigravity-routing-models.js` | Transactional `~/.gemini/config/config.json` manager (`gateway` & `models` keys only) supporting Gateway and Direct Bridge (`enable --direct`) targets with `O_NOFOLLOW`/symlink guards, cross-process locking, HTTPS/loopback validation, and MDM/env override checks. |
 | `gateway-client.js` | HTTP client for Gateway Connection Mode (`/v1/*` + optional `POST /mcp`). |
@@ -172,7 +172,7 @@ Standalone zero-dependency stdio MCP server, Gateway Mode client, and Antigravit
 
 ### Extension Packaging & Zero-`child_process` Invariant / 套件打包與安全不變量
 
-- **Builders & Checkers**: Each npm-published extension (`cli`, `mcp`, `openclaw`, `opencode`, `pi`) uses `scripts/build-<name>-package.mjs` and `scripts/check-<name>-package.mjs` backed by `scripts/lib/package-builder.mjs`, `scripts/js-module-scanner.mjs`, and `scripts/release-files.mjs`.
+- **Builders & Checkers**: Each npm-published package (`gateway`, `cli`, `mcp`, `openclaw`, `opencode`, `pi`) uses `scripts/build-<name>-package.mjs` and `scripts/check-<name>-package.mjs` backed by `scripts/lib/package-builder.mjs`, `scripts/js-module-scanner.mjs`, and `scripts/release-files.mjs`. All 5 extensions enforce zero `child_process` imports; the Gateway package explicitly allowlists `src/gateway/state.mjs` alone for kernel/PID state-lock checks.
 - **Runtime Closure & Forbidden Modules**: `traceZeroDepRuntimeClosure` and `scanEcmaModule` statically trace every import from the package entrypoint, enforce zero external npm `dependencies`, reject symlinks, strip build markers before `npm pack`, and enforce `DEFAULT_FORBIDDEN_MODULES` — banning `node:child_process`, `child_process`, `node:worker_threads`, `node:vm`, `node:module`, and `node:inspector` in published extension runtime closures.
 
 ### Test Groups / 測試分組
@@ -183,7 +183,7 @@ Standalone zero-dependency stdio MCP server, Gateway Mode client, and Antigravit
 | Offline Product Suite | `npm test` / `npm run test:product` | 87 isolated offline product test files with synthetic upstreams (`scripts/run-offline-product.mjs`). |
 | Admin UI & Browser | `npm run test:admin`, `npm run test:browser` | Admin V2 static checks (`test/admin-v2-static.test.mjs`) & Playwright E2E specs (`test/browser/*.spec.mjs`). |
 | Python SDK Smoke | `npm run test:python` | Python OpenAI SDK compatibility check (`scripts/sdk-smoke.mjs` -> `test/sdk/smoke.py`). |
-| Release Package Checks | `npm run test:release` | Runs `check-release` + all 5 `check-*-package` pack/unpack/smoke checks in parallel (`scripts/run-parallel.mjs --release`). |
+| Release Package Checks | `npm run test:release` | Runs `check-release` + all 6 `check-*-package` (`gateway`, `pi`, `openclaw`, `mcp`, `opencode`, `cli`) pack/unpack/smoke checks in parallel (`scripts/run-parallel.mjs --release`). |
 | Full Pre-Release | `npm run test:prerelease` (`:nodocker`) | Parallel run of runner self-check, `test:current-contract`, `test:product`, `test:browser`, `test:python`, `test:release`, and `docker-build+smoke`. |
 | Live Upstream (Opt-In) | `npm run test:live` | Real upstream account acceptance (`scripts/live-acceptance.mjs`); explicit opt-in only, never in offline CI. |
 

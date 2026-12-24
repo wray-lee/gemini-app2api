@@ -4,7 +4,7 @@ import { createImageBlobCache } from '../../src/gateway/image-upload.mjs';
 import { NativeDirectProvider as DefaultNativeDirectProvider } from '../../src/native-provider.mjs';
 import { TOOL_ERRORS, automaticRecoveryKind as defaultAutomaticRecoveryKind } from '../../src/gateway/automatic-recovery.mjs';
 import { canCompleteInterruptedOutput } from '../../src/gateway/output-recovery.mjs';
-import { ContinuationCache } from '../../src/gateway/continuation-cache.mjs';
+import { ContinuationCache, resolvePrefixCacheTtlEnv } from '../../src/gateway/continuation-cache.mjs';
 import {
   PLUGIN_PRE_OUTPUT_CONTINUATION_FALLBACK_CODES,
   continuationProviderOptions,
@@ -149,10 +149,12 @@ export function createGeminiStreamHandler({
         Boolean(getActiveContinuationCache()?.hasActiveConversation(accountId, convId)),
     });
 
+  const prefixCacheTtl = resolvePrefixCacheTtlEnv(env);
   const getContinuationCache = () => {
     if (providedContinuationCache) return providedContinuationCache;
     if (!ownedContinuationCache) {
       ownedContinuationCache = new ContinuationCache({
+        ...prefixCacheTtl,
         onRetire: ({ accountId, conversationId }) => {
           if (accountId) seenAccountIds.add(accountId);
           autoCleanup.enqueue(accountId, conversationId);

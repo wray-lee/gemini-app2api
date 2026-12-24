@@ -1,0 +1,24 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ShawTim/mcp-gemini-app",
+  "title": "Gemini App MCP (Gemini 4, Nano Banana, Lyria 3.5, Veo & Search)",
+  "description": "Zero-dep Google Gemini HTTP/2 MCP: Gemini 4, Nano Banana, Lyria 3.5, Veo, Search & quota UI.",
+  "version": "0.2.5",
+  "websiteUrl": "https://github.com/ShawTim/gemini-app2api",
+  "repository": {
+    "url": "https://github.com/ShawTim/gemini-app2api",
+    "source": "github",
+    "subfolder": "extensions/mcp"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "mcp-gemini-app",
+      "version": "0.2.5",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

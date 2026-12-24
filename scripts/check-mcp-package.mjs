@@ -27,7 +27,19 @@ export async function verifyMcpPackageStaging({ baseRoot } = {}) {
 
     const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
     assert.equal(pkg.name, 'mcp-gemini-app');
+    assert.equal(pkg.mcpName, 'io.github.ShawTim/mcp-gemini-app');
     assert.equal(pkg.type, 'module');
+
+    // Enforce single-source-of-truth invariants against Official MCP Registry manifest.
+    const repoRoot = baseRoot || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const serverManifestPath = path.join(repoRoot, 'extensions', 'mcp', 'server.json');
+    const serverManifest = JSON.parse(fs.readFileSync(serverManifestPath, 'utf8'));
+    assert.equal(serverManifest.name, pkg.mcpName, 'server.json name must match package.json mcpName');
+    assert.equal(serverManifest.version, pkg.version, 'server.json version must match package.json version');
+    assert.equal(serverManifest.packages?.[0]?.identifier, pkg.name, 'server.json packages[0].identifier must match package.json name');
+    assert.equal(serverManifest.packages?.[0]?.version, pkg.version, 'server.json packages[0].version must match package.json version');
+    assert.equal(typeof serverManifest.description, 'string');
+    assert.ok(serverManifest.description.length > 0 && serverManifest.description.length <= 100, `server.json description must be 1..100 chars (got ${serverManifest.description.length})`);
     assert.deepEqual(pkg.dependencies, {});
     assert.equal(pkg.bin?.['mcp-gemini-app'], './extensions/mcp/cli.js');
     assert.equal(fs.existsSync(path.join(pkgDir, MCP_BUILD_MARKER)), false, 'build marker must not leak into tarball');

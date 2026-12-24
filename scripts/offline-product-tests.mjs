@@ -126,6 +126,7 @@ export const productTests = Object.freeze([
   'test/mcp-antigravity-routing.test.mjs',
   'test/mcp-direct-bridge-config.test.mjs',
   'test/mcp-direct-bridge-http.test.mjs',
+  'test/mcp-direct-bridge-quota.test.mjs',
   'test/mcp-direct-bridge-supervisor.test.mjs',
   'test/mcp-package-build.test.mjs',
   'test/opencode-extension-auth.test.mjs',

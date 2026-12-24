@@ -317,6 +317,8 @@ export class NativeDirectProvider {
     const liveStream = createLiveStreamBuffer({
       incremental,
       deferToolCalls: context.deferToolCalls === true,
+      holdSoftErrorPrefix: incremental && context.holdSoftErrorPrefix === true,
+      isSoftErrorText: (text, callCount) => !outputShape.nativeStructuredOutputPresent && Boolean(softErrorReason(text, body, callCount)),
       parallelToolCalls: body.parallel_tool_calls,
       postToolIdleMs,
       outputMode: context.outputMode,
@@ -576,6 +578,11 @@ export class NativeDirectProvider {
             if (info.outputShape.nativeCompletenessState !== undefined) outputShape.nativeCompletenessState = info.outputShape.nativeCompletenessState;
           }
           if (!info) continue;
+          if (info.quotaObservation) {
+            quotaFrames++;
+            if (quotaFrames > 16) quotaObservation = null;
+            else if (info.quotaObservation.source === 'official') quotaObservation = mergeQuotaObservation(quotaObservation, info.quotaObservation);
+          }
           observedFallback = info.fallback ?? observedFallback;
           downgradeReason = info.downgradeReason ?? downgradeReason;
           const frameMode = info.resolvedModeCategory;
@@ -735,11 +742,6 @@ export class NativeDirectProvider {
               break;
             }
           }
-          if (info.quotaObservation) {
-            quotaFrames++;
-            if (quotaFrames > 16) quotaObservation = null;
-            else if (info.quotaObservation.source === 'official') quotaObservation = mergeQuotaObservation(quotaObservation, info.quotaObservation);
-          }
         } else if (event.type === 'end') {
           phase = 'end'; readExit = 'wire_end'; ended = true; grpc = event.grpcStatus; httpStatus = event.httpStatus;
           if (event.httpStatus === 429 || grpc === 8) fail('NATIVE_RATE_LIMITED', 429);
@@ -881,6 +883,9 @@ export class NativeDirectProvider {
         ...(implicitGoogleReports > 0 ? { implicitGoogleReports } : {}),
         nativeResponseRevisions: revisionCount, nativeResponseIdentityVerified: snapshotId !== null });
       phase = 'output';
+      if (incremental) {
+        await liveStream.publish([], { final: true, releaseSoftErrorHold: true });
+      }
       if (!incremental && includeThoughts && reasoningContent && context.incrementalOutput === true) {
         await deliver({ reasoning_content: reasoningContent, response: { ...identity, thinkingLevel: observedThinking } });
       }
@@ -893,13 +898,15 @@ export class NativeDirectProvider {
       // Only an accepted snapshot may authorize releasing held tool calls; a rejected
       // frame (wrong identity or failed rebase) must never promote old draft calls.
       const snapshotAccepted = !['NON_MONOTONIC_NATIVE_RESPONSE', 'INVALID_NATIVE_RESPONSE'].includes(error?.code);
+      const isSoftError = error?.code === 'NATIVE_SOFT_ERROR_RESPONSE';
       const releaseHeld = snapshotAccepted && (error?.postToolIdleStall === true || modelComplete || error?.code === 'NATIVE_TURN_TIMEOUT');
-      if (incremental && !liveStream.toolError && modeVerified && !sinkFailed) {
-        try { await liveStream.flush({ interrupted: true, final: releaseHeld }); }
+      const releaseSoftErrorMode = releaseHeld && !isSoftError ? 'if_not_soft_error' : false;
+      if (incremental && !isSoftError && !liveStream.toolError && modeVerified && !sinkFailed) {
+        try { await liveStream.flush({ interrupted: true, final: releaseHeld, releaseSoftErrorHold: releaseSoftErrorMode }); }
         catch (flushError) {
           if (sinkFailed) error = flushError;
           else if (releaseHeld && liveStream.deferCalls) {
-            try { await liveStream.publish([], { final: true }); } catch (releaseError) { if (sinkFailed) error = releaseError; }
+            try { await liveStream.publish([], { final: true, releaseSoftErrorHold: releaseSoftErrorMode }); } catch (releaseError) { if (sinkFailed) error = releaseError; }
           }
           /* Otherwise (e.g. TRUNCATED_TOOL_CALL / parse error): retain already-published text without releasing an invalid/incomplete tool body. */
         }
@@ -964,6 +971,9 @@ export class NativeDirectProvider {
         thinkingLevel: observedThinking, resolvedModeCategory: observedMode, ...(observedAttribution !== null ? { attribution: observedAttribution } : {}), nativeEvidence: safe.nativeEvidence };
       else if (nonIncrementalDelivered) safe.partialResult = { ...identity, content: nonIncrementalDelivered.content, calls: nonIncrementalDelivered.calls,
         thinkingLevel: observedThinking, resolvedModeCategory: observedMode, ...(observedAttribution !== null ? { attribution: observedAttribution } : {}), nativeEvidence: safe.nativeEvidence };
+      if (quotaObservation && (safe.code === 'NATIVE_QUOTA_EXHAUSTED' || safe.code === 'NATIVE_QUOTA_INSUFFICIENT')) {
+        safe.quotaObservation = { ...quotaObservation, observedModel: body.model };
+      }
       if (!convIdConflict && observedConversationId) {
         Object.defineProperty(safe, 'conversationId', { value: observedConversationId, enumerable: false, configurable: true });
       }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { softErrorReason } from '../src/gateway/soft-error.mjs';
+import { softErrorReason, couldBeSoftErrorPrefix } from '../src/gateway/soft-error.mjs';
 import { automaticRecoveryKind } from '../src/gateway/automatic-recovery.mjs';
 import { safeNativeEvidence } from '../src/gateway/native-evidence.mjs';
 import { NativeDirectProvider } from '../src/native-provider.mjs';
@@ -35,6 +35,20 @@ test('only the observed complete whole-answer failure signature is matched', () 
   ]) assert.equal(softErrorReason(text, request), null, text);
   assert.equal(softErrorReason(phrase, request, 1), null);
   assert.equal(softErrorReason(hydrogenPhrase, request, 1), null);
+  // Shared prefix matcher: exact prefix equivalence with folded signatures + 1024-char bound.
+  for (const matched of [phrase, secondPhrase, hydrogenPhrase]) {
+    assert.equal(couldBeSoftErrorPrefix(''), true);
+    assert.equal(couldBeSoftErrorPrefix(' \n\t '), true);
+    assert.equal(couldBeSoftErrorPrefix(matched.slice(0, 1)), true);
+    assert.equal(couldBeSoftErrorPrefix(matched.slice(0, 15)), true);
+    assert.equal(couldBeSoftErrorPrefix(matched), true);
+    assert.equal(couldBeSoftErrorPrefix(`  ${matched}\n`), true);
+    assert.equal(couldBeSoftErrorPrefix(`${matched} Extra text.`), false);
+  }
+  assert.equal(couldBeSoftErrorPrefix("I' "), false);
+  assert.equal(couldBeSoftErrorPrefix('I seem fine'), false);
+  assert.equal(couldBeSoftErrorPrefix('Hello'), false);
+  assert.equal(couldBeSoftErrorPrefix(' '.repeat(1025)), false);
 });
 
 test('literal user/system instructions and a latest caller result are conservatively exempt', async () => {

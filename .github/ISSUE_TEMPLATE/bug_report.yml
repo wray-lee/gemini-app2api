@@ -46,9 +46,14 @@ body:
         - POST /v1/chat/completions (SSE)
         - POST /v1/responses (JSON)
         - POST /v1/responses (SSE)
+        - POST /v1/images|music|videos/generations
+        - POST /mcp (Streamable HTTP)
         - GET /v1/models
         - Admin console
-        - CLI (bin/gemini-gateway)
+        - Antigravity / mcp-gemini-app
+        - OpenCode / Magpie (opencode-gemini-app)
+        - Pi / OpenClaw (pi-gemini-app / openclaw-gemini-app)
+        - CLI (gemini-app-cli / bin/gemini-gateway)
         - Docker / Compose
         - Not sure
     validations:
@@ -57,7 +62,7 @@ body:
     id: model
     attributes:
       label: Model alias
-      placeholder: gemini-argon
+      placeholder: gemini-neon (or gemini-helium / gemini-carbon / gemini-auto)
   - type: input
     id: node
     attributes:
@@ -76,9 +81,9 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Redacted output
-      description: Relevant server log lines or response bodies, with credentials and account identifiers removed.
-      render: text
+      label: Redacted diagnostics / output
+      description: |
+        Paste the output of **Admin Console → Settings → Advanced → Copy Redacted Bug Report** (recommended), or relevant redacted log lines / response bodies with credentials and account identifiers removed.
   - type: checkboxes
     id: safe
     attributes:

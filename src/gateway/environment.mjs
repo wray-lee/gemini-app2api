@@ -5,7 +5,11 @@ import { fault } from "./state.mjs";
 export function loadLocalEnvironment({
   file = process.env.GATEWAY_ENV_FILE || path.resolve(".env"),
   required = !!process.env.GATEWAY_ENV_FILE,
+  allowCwdDotenv = true,
 } = {}) {
+  if (!allowCwdDotenv && !process.env.GATEWAY_ENV_FILE && !required) {
+    return { loaded: false };
+  }
   const absolute = path.resolve(file);
   if (!fs.existsSync(absolute)) {
     if (required) throw fault("ENV_FILE_NOT_FOUND", 503);

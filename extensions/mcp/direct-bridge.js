@@ -19,7 +19,16 @@ import { runNativeToolTurn } from '../../src/gateway/native-search-diagnostic.mj
 import { createImageBlobCache } from '../../src/gateway/image-upload.mjs';
 import { deleteNativeConversation as defaultDeleteNativeConversation } from '../../src/gateway/native-conversation-cleanup.mjs';
 import { createConversationAutoCleanup } from '../../src/gateway/conversation-auto-cleanup.mjs';
-import { ContinuationCache } from '../../src/gateway/continuation-cache.mjs';
+import {
+  ContinuationCache,
+  resolvePrefixCacheTtlEnv,
+} from '../../src/gateway/continuation-cache.mjs';
+import { decodeUsageInfo as defaultDecodeUsageInfo } from '../../src/gateway/quota.mjs';
+import { fetchGoogleUsageInfo as defaultFetchGoogleUsageInfo } from '../../src/gateway/quota-transport.mjs';
+import {
+  createDirectBridgeQuotaController,
+  formatDirectBridgeQuotaMessage,
+} from './direct-bridge-quota.js';
 import {
   GATEWAY_PRE_OUTPUT_CONTINUATION_FALLBACK_CODES,
   continuationProviderOptions,
@@ -100,9 +109,11 @@ function sendOpenAiError(res, status, code, message, type, param = null, extraHe
   sendJson(res, status, { error: { message, type, param, code } }, extraHeaders);
 }
 
-function toOpenAiError(err) {
+function toOpenAiError(err, nowMs = Date.now()) {
   const code = typeof err?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(err.code) ? err.code : 'INTERNAL_ERROR';
   const unsupportedNativeTool = isUnsupportedNativeToolCode(code);
+  const hardQuotaExhausted = code === 'NATIVE_QUOTA_EXHAUSTED';
+  const transientQuota = code === 'NATIVE_QUOTA_INSUFFICIENT';
   const status = unsupportedNativeTool
     ? 422
     : AUTH_STATUS_401_CODES.has(code)
@@ -123,14 +134,25 @@ function toOpenAiError(err) {
   const param = typeof err?.param === 'string' ? err.param : null;
   const message = unsupportedNativeTool
     ? `[${code}] ${formatUnsupportedNativeToolGuidance('direct_bridge', { nativeToolTurn: err?.nativeToolTurn === true })}`
-    : typeof err?.publicMessage === 'string' && err.publicMessage
-      ? err.publicMessage
-      : status < 500 && typeof err?.message === 'string' && err.message
-        ? err.message
-        : code;
-  const headers = unsupportedNativeTool || status === 413 || err?.generationCommitted === true
-    ? { 'X-Should-Retry': 'false' }
-    : null;
+    : hardQuotaExhausted || transientQuota
+      ? formatDirectBridgeQuotaMessage(code, {
+          model: err?.quotaModel,
+          resetAtIso: err?.quotaResetAt,
+          nowMs,
+        })
+      : typeof err?.publicMessage === 'string' && err.publicMessage
+        ? err.publicMessage
+        : status < 500 && typeof err?.message === 'string' && err.message
+          ? err.message
+          : code;
+  const headerMap = {};
+  if (unsupportedNativeTool || status === 413 || err?.generationCommitted === true || hardQuotaExhausted) {
+    headerMap['X-Should-Retry'] = 'false';
+  }
+  if (Number.isFinite(err?.retryAfterSeconds) && err.retryAfterSeconds > 0) {
+    headerMap['Retry-After'] = String(Math.max(1, Math.ceil(err.retryAfterSeconds)));
+  }
+  const headers = Object.keys(headerMap).length ? headerMap : null;
   return {
     status,
     headers,
@@ -288,6 +310,14 @@ export function createDirectOpenAiBridge({
   openTurn = defaultOpenDirectTurn,
   uploadImages,
   deleteConversation,
+  fetchGoogleUsageInfo,
+  decodeUsageInfo = defaultDecodeUsageInfo,
+  now = Date.now,
+  defaultQuotaCooldownMs = 60_000,
+  maxQuotaCooldownMs = 15 * 60_000,
+  quotaUsageProbeIntervalMs = 60_000,
+  authRejectedCooldownMs = 10 * 60_000,
+  keepaliveHeadersDelayMs = 45_000,
   isBusy = null,
   onTurnStart = null,
   onTurnEnd = null,
@@ -302,6 +332,24 @@ export function createDirectOpenAiBridge({
   const activeTurnConvIds = new Set();
   const imageBlobCache = createImageBlobCache();
 
+  const effectiveFetchUsage =
+    fetchGoogleUsageInfo !== undefined
+      ? fetchGoogleUsageInfo
+      : openTurn === defaultOpenDirectTurn
+        ? defaultFetchGoogleUsageInfo
+        : null;
+
+  const quotaController = createDirectBridgeQuotaController({
+    fetchGoogleUsageInfo: effectiveFetchUsage,
+    decodeUsageInfo,
+    now,
+    defaultQuotaCooldownMs,
+    maxQuotaCooldownMs,
+    quotaUsageProbeIntervalMs,
+    authRejectedCooldownMs,
+  });
+
+  const prefixCacheTtl = resolvePrefixCacheTtlEnv(env);
   const autoDeleteConversations = parseOptOutBooleanEnv(env?.GEMINI_AUTO_DELETE_CONVERSATIONS);
   const effectiveDeleteConversation =
     deleteConversation ??
@@ -328,8 +376,7 @@ export function createDirectOpenAiBridge({
       continuationCache.hasActiveConversation(accId, convId) || activeTurnConvIds.has(`${accId}:${convId}`),
   });
   continuationCache = new ContinuationCache({
-    idleTtlMs: 60 * 60 * 1000,
-    maxAgeMs: 3 * 60 * 60 * 1000,
+    ...prefixCacheTtl,
     onRetire: ({ accountId, conversationId }) => {
       if (accountId && conversationId) conversationAutoCleanup.enqueue(accountId, conversationId);
     },
@@ -391,6 +438,9 @@ export function createDirectOpenAiBridge({
 
     let delivery = null;
     let continuationTurn = null;
+    let currentAccountId = null;
+    let currentAccessToken = null;
+    let currentModel = null;
     const observedTurnConversations = [];
 
     try {
@@ -423,7 +473,9 @@ export function createDirectOpenAiBridge({
       let cred = await authManager.getValidCredential({ signal: controller.signal });
       if (Number.isSafeInteger(cred.accountEpoch)) {
         if (lastAccountEpoch !== null && lastAccountEpoch !== cred.accountEpoch) {
-          continuationCache.evictByAccount(`epoch:${lastAccountEpoch}`);
+          const oldAccountId = `epoch:${lastAccountEpoch}`;
+          continuationCache.evictByAccount(oldAccountId);
+          quotaController.evictAccount(oldAccountId);
         }
         lastAccountEpoch = cred.accountEpoch;
       }
@@ -432,6 +484,11 @@ export function createDirectOpenAiBridge({
       applyEffectiveModelForCred(canonical, requestedModel, cred);
 
       const accountId = accountIdForCred(cred);
+      currentAccountId = accountId;
+      currentAccessToken = cred.access;
+      currentModel = canonical.model;
+
+      quotaController.assertAvailable(accountId, canonical.model);
       const outputStreaming = body.stream === true;
       const partition =
         (typeof req.headers['x-session-id'] === 'string' && req.headers['x-session-id']) ||
@@ -453,7 +510,7 @@ export function createDirectOpenAiBridge({
         deferEmptyStart: !canonical.native_search && !canonical.native_youtube,
         signal: controller.signal,
         writeTimeoutMs: Math.min(requestTimeoutMs, 30_000),
-        keepaliveHeadersDelayMs: route === 'chat' ? 45_000 : 0,
+        keepaliveHeadersDelayMs: route === 'chat' ? keepaliveHeadersDelayMs : 0,
         errorSurface: 'direct_bridge',
       });
 
@@ -474,6 +531,7 @@ export function createDirectOpenAiBridge({
       });
 
       const runAttemptWithAccess = async (accessToken) => {
+        quotaController.assertAvailable(accountId, canonical.model);
         const provider = new NativeDirectProvider(
           { getValidAccessToken: async () => accessToken },
           {
@@ -532,6 +590,8 @@ export function createDirectOpenAiBridge({
             ...(cred.accountEpoch !== undefined ? { expectedAccountEpoch: cred.accountEpoch } : {}),
           });
           applyEffectiveModelForCred(canonical, requestedModel, cred);
+          currentAccessToken = cred.access;
+          currentModel = canonical.model;
           result = await runAttemptWithAccess(cred.access);
         } else {
           throw err;
@@ -553,6 +613,41 @@ export function createDirectOpenAiBridge({
       if (err?.code === 'SERVER_SHUTDOWN' && !res.headersSent) {
         res.setHeader('Retry-After', '2');
       }
+      // Record hard-quota cooldown & format friendly error BEFORE delivery.interrupt()
+      // so zero-output SSE keepalive (`comments_only`) turns also install cooldown and
+      // emit a terminal non-retryable SSE error instead of encouraging retry storms.
+      const zeroModelOutput = !delivery || (!delivery.started && !delivery.hasContent);
+      if (
+        err?.code === 'NATIVE_QUOTA_EXHAUSTED' &&
+        !err.fromLocalCooldown &&
+        zeroModelOutput &&
+        !controller.signal.aborted &&
+        currentAccountId &&
+        currentModel
+      ) {
+        const outcome = await quotaController.observeExhaustion({
+          accountId: currentAccountId,
+          accessToken: currentAccessToken,
+          model: currentModel,
+          quotaObservation: err.quotaObservation ?? null,
+          signal: controller.signal,
+        });
+        err.quotaModel = currentModel;
+        err.quotaResetAt = outcome.resetAtIso;
+        err.retryAfterSeconds = outcome.retryAfterSeconds;
+        err.publicMessage = formatDirectBridgeQuotaMessage('NATIVE_QUOTA_EXHAUSTED', {
+          model: currentModel,
+          resetAtIso: outcome.resetAtIso,
+          nowMs: now(),
+        });
+      } else if (err?.code === 'NATIVE_QUOTA_INSUFFICIENT' && zeroModelOutput && !controller.signal.aborted) {
+        err.quotaModel = currentModel;
+        err.retryAfterSeconds = 5;
+        err.publicMessage = formatDirectBridgeQuotaMessage('NATIVE_QUOTA_INSUFFICIENT', {
+          model: currentModel,
+          nowMs: now(),
+        });
+      }
       if (delivery) {
         try {
           if (await delivery.interrupt(err)) return;
@@ -564,7 +659,7 @@ export function createDirectOpenAiBridge({
         if (!res.writableEnded && !res.destroyed) res.end();
         return;
       }
-      const mapped = toOpenAiError(err);
+      const mapped = toOpenAiError(err, now());
       sendJson(res, mapped.status, mapped.body, mapped.headers);
     } finally {
       activeTurns--;
@@ -750,6 +845,7 @@ export function createDirectOpenAiBridge({
     actualPort = null;
     await Promise.allSettled([...inFlightTasks]);
     continuationCache.clear();
+    quotaController.close();
     await conversationAutoCleanup.flush({
       getAccessToken: getAutoCleanupAccessToken,
       timeoutMs: 1500,

@@ -570,3 +570,104 @@ test('direct-bridge: inline screenshot delta hits continuation (image-1.png) and
   assert.equal(openTurn.calls[3].options.images.length, 3, 'stale fallback must replay all 3 images');
   assert.match(openTurn.calls[3].options.messages[0].content, /First shot/);
 });
+
+test('direct-bridge #65: local per-mode cooldown on NATIVE_QUOTA_EXHAUSTED stops retry storms, emits Retry-After + X-Should-Retry: false + reset time, and stays isolated across modes/accounts', async (t) => {
+  let clock = Date.parse('2026-12-23T00:00:00.000Z');
+  const resetIso = '2026-12-23T02:00:00.000Z';
+  const authManager = makeMockAuthManager({ signedIn: true, tier: 'pro' });
+  const config = { version: 1, bridgeId: 'bridge-quota-test', port: 0, apiKey: 'gab_test_quota_key' };
+
+  const { protocolError } = await import('../src/tool-protocol.mjs');
+  let usageProbeCalls = 0;
+  let neonMode = 'exhausted'; // 'exhausted' | 'insufficient' | 'ok'
+  const openTurn = makeMockOpenTurn((_token, opts) => {
+    if (opts.modeCategory === 1) return successTurn({ text: 'Helium still works', mode: 1, attribution: 'Used Helium model' });
+    if (neonMode === 'exhausted') {
+      return {
+        events: (async function* () {
+          throw Object.assign(new Error('HTTP 429'), { code: 'NATIVE_QUOTA_EXHAUSTED', status: 429 });
+        })(),
+        getSafeStatus: () => ({ httpStatus: 429, grpcStatus: 8, ended: true, receivedBytes: 0 }),
+        cancel() {},
+      };
+    }
+    if (neonMode === 'insufficient') {
+      return {
+        events: (async function* () {
+          throw protocolError('NATIVE_QUOTA_INSUFFICIENT', 429);
+        })(),
+        getSafeStatus: () => ({ httpStatus: 429, grpcStatus: 8, ended: true, receivedBytes: 0 }),
+        cancel() {},
+      };
+    }
+    return successTurn({ text: 'Neon recovered', mode: 3, attribution: 'Used 4 Neon High model' });
+  });
+
+  const bridge = createDirectOpenAiBridge({
+    authManager,
+    config,
+    version: '1.20.0',
+    openTurn,
+    now: () => clock,
+    defaultQuotaCooldownMs: 60_000,
+    maxQuotaCooldownMs: 15 * 60_000,
+    quotaUsageProbeIntervalMs: 60_000,
+    fetchGoogleUsageInfo: async () => {
+      usageProbeCalls++;
+      return { payload: Buffer.from('synthetic-usage') };
+    },
+    decodeUsageInfo: () => ({
+      usageRows: [{ label: 'Current usage', providerPercent: 100, providerTimestamp: resetIso }],
+    }),
+  });
+  const { port } = await bridge.start();
+  t.after(() => bridge.stop());
+  const headers = { Authorization: `Bearer ${config.apiKey}` };
+  const chatReq = (model) =>
+    rawHttpRequest({ port, method: 'POST', reqPath: '/v1/chat/completions', headers, body: { model, messages: [{ role: 'user', content: 'hi' }] } });
+
+  // 1. First exhausted Neon turn hits upstream once, probes usage once, returns 429 + Retry-After + X-Should-Retry: false + reset time
+  const r1 = await chatReq('gemini-neon');
+  assert.equal(r1.status, 429);
+  assert.equal(r1.headers['x-should-retry'], 'false');
+  assert.equal(r1.headers['retry-after'], '900'); // capped at maxQuotaCooldownMs (15m)
+  assert.equal(r1.json?.error?.code, 'NATIVE_QUOTA_EXHAUSTED');
+  assert.match(r1.json?.error?.message, /usage limit reached for gemini-neon/i);
+  assert.match(r1.json?.error?.message, /resets in 2h/i);
+  assert.match(r1.json?.error?.message, /gemini-helium/i);
+  assert.equal(openTurn.calls.length, 1);
+  assert.equal(usageProbeCalls, 1);
+
+  // 2. Repeated retries during cooldown are rejected locally with 0 upstream calls and 0 usage probes
+  clock += 30_000;
+  const r2 = await chatReq('gemini-neon');
+  assert.equal(r2.status, 429);
+  assert.equal(r2.headers['x-should-retry'], 'false');
+  assert.equal(r2.headers['retry-after'], '870');
+  assert.equal(openTurn.calls.length, 1);
+  assert.equal(usageProbeCalls, 1);
+
+  // 3. Mode isolation: gemini-helium (mode 1) is unaffected by gemini-neon (mode 3) cooldown
+  const rHelium = await chatReq('gemini-helium');
+  assert.equal(rHelium.status, 200);
+  assert.equal(openTurn.calls.length, 2);
+
+  // 4. Account switch (accountEpoch increment) immediately clears prior epoch cooldown
+  authManager.state.accountEpoch = 2;
+  neonMode = 'ok';
+  const rSwitched = await chatReq('gemini-neon');
+  assert.equal(rSwitched.status, 200);
+  assert.equal(openTurn.calls.length, 3);
+
+  // 5. Transient NATIVE_QUOTA_INSUFFICIENT does NOT set hard cooldown or X-Should-Retry: false
+  neonMode = 'insufficient';
+  const rTrans1 = await chatReq('gemini-neon');
+  assert.equal(rTrans1.status, 429);
+  assert.equal(rTrans1.headers['retry-after'], '5');
+  assert.equal(rTrans1.headers['x-should-retry'], undefined);
+  assert.match(rTrans1.json?.error?.message, /temporarily rate-limited gemini-neon/i);
+  neonMode = 'ok';
+  const rTrans2 = await chatReq('gemini-neon');
+  assert.equal(rTrans2.status, 200);
+  assert.equal(openTurn.calls.length, 5);
+});

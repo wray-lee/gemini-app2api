@@ -107,7 +107,7 @@ function makeDemo() {
       },
     },
   ];
-  const requests = Array.from({ length: 64 }, (_, i) => ({ id: `req_demo_${String(6400 - i).padStart(5, '0')}`, at: ago(i * 22 + 12), path: i % 4 ? '/v1/chat/completions' : '/v1/responses', model: ['gemini-helium', 'gemini-neon', 'gemini-auto'][i % 3], accountId: i % 5 === 0 ? 'acct_reserve' : i % 2 ? 'acct_primary' : 'acct_secondary', status: i % 17 === 5 ? 429 : i % 23 === 12 ? 502 : 200, durationMs: 360 + ((i * 237 + 103) % 1850) + (i % 9 === 0 ? 900 : 0), errorCode: i % 17 === 5 ? 'RATE_LIMITED' : i % 23 === 12 ? 'UPSTREAM_UNAVAILABLE' : null, toolCalls: i % 6 === 0 ? 1 : 0, continued: false }));
+  const requests = Array.from({ length: 64 }, (_, i) => ({ id: `req_demo_${String(6400 - i).padStart(5, '0')}`, at: ago(i * 22 + 12), path: i % 11 === 0 ? '/v1/images/generations' : i % 13 === 0 ? '/mcp' : i % 4 ? '/v1/chat/completions' : '/v1/responses', model: ['gemini-helium', 'gemini-neon', 'gemini-auto'][i % 3], accountId: i % 5 === 0 ? 'acct_reserve' : i % 2 ? 'acct_primary' : 'acct_secondary', status: i % 17 === 5 ? 429 : i % 23 === 12 ? 502 : 200, durationMs: 360 + ((i * 237 + 103) % 1850) + (i % 9 === 0 ? 900 : 0), errorCode: i % 17 === 5 ? 'RATE_LIMITED' : i % 23 === 12 ? 'UPSTREAM_UNAVAILABLE' : null, toolCalls: i % 6 === 0 ? 1 : 0, continued: i % 3 === 1, prefixCacheStatus: i % 3 === 1 ? 'hit' : i % 7 === 0 ? 'bypass' : i % 5 === 0 ? 'seed' : 'miss', ...(i % 7 === 0 ? { prefixCacheBypassReason: 'media' } : {}) }));
   const sessions = Array.from({ length: 8 }, (_, i) => ({ id: `sess_demo_${String(i + 1).padStart(3, '0')}`, accountId: i % 2 ? 'acct_secondary' : 'acct_primary', turns: [12, 6, 3, 8, 2, 17, 4, 1][i], lastUsedAt: ago(i * 58 + 12), inFlight: i < 3 ? 1 : 0 }));
   const settings = { host: '127.0.0.1', port: 18989, timeoutMs: 120000, maxConcurrent: 6, maxRequestImages: 24, queueWaitMs: 0, queueMaxPending: 16, downgradeBackoffRetries: 0, prefixCacheEnabled: true, autoDeleteConversations: true, maxBodyBytes: 4194304, continuation: false, allowRemoteImages: false, mcpEnabled: true, nativeYoutubeEnabled: false, sessionTtlMs: 1800000, maxSessions: 256, outboundUserAgent: '', effectiveOutboundUserAgent: 'node' };
   return syncDemoState({
@@ -152,7 +152,7 @@ function setDemoScenario(value) {
   if (value === 'quota') fixture.accounts.forEach((a, i) => { a.quota = demoUsage(i); });
   syncDemoState(fixture);
   Object.keys(demo).forEach(key => delete demo[key]); Object.assign(demo, fixture);
-  S.keys = null; S.settings = null; S.draft = null; S.diagnostics = null; S.prefixCache = null; S.prefixCacheBusy = false; S.prefixCacheError = ''; S.settingsError = ''; S.settingsSaved = false; S.output = ''; S.testError = ''; hooks.refresh();
+  S.keys = null; S.settings = null; S.draft = null; S.diagnostics = null; S.diagnosticsAt = null; S.diagnosticsOpen = false; S.diagnosticsBusy = false; S.prefixCache = null; S.prefixCacheBusy = false; S.prefixCacheError = ''; S.settingsError = ''; S.settingsSaved = false; S.output = ''; S.testError = ''; hooks.refresh();
 }
 async function demoApi(path, method, data) {
   await new Promise(resolve => setTimeout(resolve, 180));
@@ -177,7 +177,29 @@ async function demoApi(path, method, data) {
     if (path === '/keys') return { keys: demo.keys.filter(k => !k.revokedAt).map(({ secret: _secret, ...rest }) => clone(rest)) };
     if (path === '/prefix-cache') return clone(demo.prefixCache);
     if (path === '/settings') return clone(demo.settings);
-    if (path === '/diagnostics') { syncDemoState(); return { demo: true, version: demo.version, mode: demo.mode, toolProtocol: demo.toolProtocol, ready: demo.ready, metrics: clone(demo.metrics), modelTelemetry: clone(demo.modelTelemetry), accountCounts: { total: demo.accounts.length, ready: demo.accounts.filter(accountRoutingEligible).length }, settings: clone(demo.settings) }; }
+    if (path === '/diagnostics') {
+      syncDemoState();
+      const byTier = {};
+      for (const a of demo.accounts) { const tier = a.subscription?.tier || 'unknown'; byTier[tier] = (byTier[tier] || 0) + 1; }
+      const { accounts: _pcAccounts, ...pcSummary } = demo.prefixCache || {};
+      const { host: _host, outboundUserAgent, effectiveOutboundUserAgent, ...restSettings } = demo.settings || {};
+      const safeSettings = {
+        ...clone(restSettings),
+        hostClass: 'loopback',
+        outboundUserAgentConfigured: Boolean(typeof outboundUserAgent === 'string' && outboundUserAgent.trim()),
+        effectiveOutboundUserAgentIsDefault: !effectiveOutboundUserAgent || effectiveOutboundUserAgent === 'node',
+      };
+      return {
+        demo: true, version: demo.version, mode: demo.mode, toolProtocol: demo.toolProtocol, ready: demo.ready, uptimeSeconds: demo.uptimeSeconds,
+        runtime: { nodeVersion: 'demo', platform: 'browser', arch: 'synthetic' },
+        metrics: clone(demo.metrics), prefixCache: clone(pcSummary), modelTelemetry: clone(demo.modelTelemetry),
+        accountCounts: { total: demo.accounts.length, ready: demo.accounts.filter(accountRoutingEligible).length },
+        accountSummary: { total: demo.accounts.length, enabled: demo.accounts.filter(a => a.enabled).length, disabled: demo.accounts.filter(a => !a.enabled).length, routable: demo.accounts.filter(accountRoutingEligible).length, byTier },
+        recentErrors: demo.requests.filter(r => r.status >= 400).slice(0, 5).map(({ id: _id, accountId: _acc, ...rest }) => clone(rest)),
+        recentFailovers: demo.failovers.map(f => ({ at: f.at, reason: f.reason })),
+        settings: safeSettings,
+      };
+    }
   }
   const audit = (action, target) => demo.audit.unshift({ id: `audit_demo_${demo.audit.length + 1}`, at: new Date().toISOString(), action, target });
   if (path === '/logout') return {};

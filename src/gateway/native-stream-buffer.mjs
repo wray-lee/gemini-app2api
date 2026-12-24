@@ -3,6 +3,7 @@
  */
 import { protocolError } from '../tool-protocol.mjs';
 import { TOOL_ERRORS } from './automatic-recovery.mjs';
+import { couldBeSoftErrorPrefix } from './soft-error.mjs';
 
 export const MAX_THOUGHT_STREAM_BYTES = 1024 * 1024;
 export const CLOSING_FENCE_LINE_RE = /^ {0,3}`{3,}/;
@@ -24,6 +25,8 @@ export const failWithEvidence = (code, evidence) => {
 export function createLiveStreamBuffer({
   incremental,
   deferToolCalls = false,
+  holdSoftErrorPrefix = false,
+  isSoftErrorText = null,
   parallelToolCalls,
   postToolIdleMs,
   outputMode,
@@ -149,7 +152,7 @@ export function createLiveStreamBuffer({
     return true;
   };
 
-  const publish = async (items, { final = false } = {}) => {
+  const publish = async (items, { final = false, releaseSoftErrorHold = false } = {}) => {
     for (const item of items) {
       liveItems.push(item);
       if (item.type === 'content') {
@@ -170,7 +173,17 @@ export function createLiveStreamBuffer({
       await deliver({ reset: true, sameResponseIdentity: true, response: identity });
       publishedContent = ''; publishedCalls = 0;
     }
-    if (text.length > publishedContent.length) {
+    const callsCommittedOrFinal = publishedCalls > 0 || (liveCalls.length > 0 && (!deferCalls || final));
+    const holdForSoftErrorCheck =
+      holdSoftErrorPrefix &&
+      publishedContent.length === 0 &&
+      !callsCommittedOrFinal &&
+      (releaseSoftErrorHold === false
+        ? couldBeSoftErrorPrefix(text)
+        : releaseSoftErrorHold === 'if_not_soft_error'
+          ? Boolean(isSoftErrorText?.(text, liveCalls.length))
+          : false);
+    if (!holdForSoftErrorCheck && text.length > publishedContent.length) {
       const content = text.slice(publishedContent.length);
       await deliver({ content, response: { ...identity, thinkingLevel: getObservedThinking() } });
       publishedContent = text;
@@ -220,8 +233,8 @@ export function createLiveStreamBuffer({
     }
   };
 
-  const flush = async ({ interrupted = false, final = true } = {}) => {
-    await publish(liveSplitter.flush(interrupted ? { interrupted: true } : undefined), { final });
+  const flush = async ({ interrupted = false, final = true, releaseSoftErrorHold = false } = {}) => {
+    await publish(liveSplitter.flush(interrupted ? { interrupted: true } : undefined), { final, releaseSoftErrorHold });
   };
 
   const inspectIdleState = rawText => {
