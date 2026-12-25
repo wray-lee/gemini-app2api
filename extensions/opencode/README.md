@@ -74,12 +74,12 @@ The package exposes a dual-compatible `./server` entrypoint (supporting OpenCode
    - **OpenCode V1**: choose either **Browser — automatic localhost callback** or **Remote / Headless — paste redirect URL**.
 3. Switch models with `/models` and choose:
 
-| Model ID | Context Window | Notes |
-|---|---:|---|
-| `gemini-app/gemini-neon` | `256,000` | High-capability Gemini 4 Neon (`PRO`, Google AI Pro / Ultra; hidden on Free and Plus; thinking + tools + images) |
-| `gemini-app/gemini-carbon` | `256,000` | Gemini 4 Carbon (eligible Google AI Pro / Ultra accounts; hidden on Free and Plus) |
-| `gemini-app/gemini-helium` | `256,000` | Fast Gemini 4 Helium (`FAST`, ~2× faster and lower quota usage) |
-| `gemini-app/gemini-auto` | `128,000` | Dynamic routing (default for Free-tier Google accounts; legacy `gemini-helium-low` and `gemini-flash-lite` alias here) |
+| Model ID | Context Window | Advisory `limit.output` | Notes |
+|---|---:|---:|---|
+| `gemini-app/gemini-neon` | `256,000` | `16,384` | High-capability Gemini 4 Neon (`PRO`, Google AI Pro / Ultra; hidden on Free and Plus; thinking + tools + images) |
+| `gemini-app/gemini-carbon` | `256,000` | `16,384` | Gemini 4 Carbon (eligible Google AI Pro / Ultra accounts; hidden on Free and Plus) |
+| `gemini-app/gemini-helium` | `256,000` | `16,384` | Fast Gemini 4 Helium (`FAST`, ~2× faster and lower quota usage) |
+| `gemini-app/gemini-auto` | `128,000` | `8,192` | Dynamic routing (default for Free-tier Google accounts; legacy `gemini-helium-low` and `gemini-flash-lite` alias here) |
 
 ## Privacy & Gemini History
 
@@ -94,6 +94,7 @@ The package exposes a dual-compatible `./server` entrypoint (supporting OpenCode
 
 - **Dual OpenCode V2 + V1 & Magpie Host Support**: Ships native V2 (`./server` via `ctx.integration` / `ctx.provider` / `ctx.model` + authenticated in-process loopback bridge) and native V1 (`.` via `auth.loader` custom `fetch`) from one package, exposing `provider.api` / `baseURL`, reasoning effort `variants` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, honoring `x-magpie-effort` including `off` and `max` across V1 and V2), `auth.usage()` quota cards (`GetUsageInfo`), `magpie` package metadata (`maxConcurrency: 2`), and an inlined provider icon.
 - **Direct Native HTTP/2**: Speaks Google Gemini's native HTTP/2 protocol directly with full live SSE streaming (`15s` keepalives + upstream stall watchdogs). Request and V2 bridge timeout defaults to `300,000 ms` (5 min) and can be tuned within `10,000–600,000 ms` via `GEMINI_OPENCODE_TIMEOUT_MS` (V1 and V2), host V1 plugin options `{ timeoutMs }`, or `provider["gemini-app"].options.timeoutMs` (`provider.options` > plugin options > env; invalid or out-of-range values fall back to lower precedence / `300,000 ms`).
+- **Advisory Output-Token Hint & Opt-In Catalog Override (`limit.output`)**: No native output-token budget control is supported in the currently implemented consumer Gemini App HTTP/2 (`ProcessQuery`) wire contract; the default advertised `limit.output` values (`16,384` for Neon/Carbon/Helium, `8,192` for Auto) are conservative advisory client hints rather than measured upstream truncation limits, and replies are never locally clipped. Requests supplying `max_tokens` or `max_completion_tokens` return `X-Gemini-Token-Limit: not-enforced` and `X-Gemini-Ignored-Parameters` on both JSON and SSE responses (matching the Gateway). Clients such as Magpie or Pi that reserve output space from catalog metadata can override the advertised `limit.output` (`1–131072`) via `GEMINI_OPENCODE_OUTPUT_LIMIT=<tokens>` (all models; V1 and V2) or `GEMINI_OPENCODE_MODEL_OUTPUT_LIMITS='{"gemini-neon":65536,"gemini-carbon":65536}'` (JSON or `gemini-neon=65536,...` CSV; V1 and V2), and in OpenCode V1 additionally via host plugin options `{ outputLimit, modelOutputLimits }` or `opencode.json(c)` `provider["gemini-app"].options.{outputLimit,modelOutputLimits}` / `provider["gemini-app"].models["<id>"].limit.output` (`models.<id>.limit.output` > `provider.options` > V1 plugin options > env > default).
 - **Zero Runtime Dependencies**: Pure ESM compatible with both Bun (OpenCode runtime) and Node.js `>=22`.
 - **Full Tool Calling & Multimodal Attachments**: Up to 256 caller tools, strict schema validation, hallucinated tool-result suppression, and 5-modality user attachments—images (`image_url`), audio (`input_audio` with base64 data and format), short videos (`video_url`), and PDFs (`file.file_data`), plus inline `audio_url` and inline audio/video/PDF wrapped in `image_url` or `file.file_data`—with parallel HTTP/2 uploads and per-session in-memory Blob-ID caching. Estimated image tokens count images only.
 - **Built-in Proxy Support**: Honors standard `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, and `NO_PROXY` environment variables.

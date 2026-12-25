@@ -35,6 +35,7 @@ import {
 import {
   DEFAULT_SSE_HIGH_WATER_BYTES,
   DEFAULT_SSE_MAX_BUFFERED_BYTES,
+  DEFAULT_SSE_PREFIX_BUFFER_BYTES,
   KEEPALIVE_INTERVAL_MS,
   createOpenCodeSseResponse,
 } from './fetch-sse.js';
@@ -43,6 +44,7 @@ export const DEFAULT_OPENCODE_TIMEOUT_MS = 300_000;
 const DEFAULT_TIMEOUT_MS = DEFAULT_OPENCODE_TIMEOUT_MS;
 
 export {
+  DEFAULT_SSE_PREFIX_BUFFER_BYTES,
   resolveOpenCodeAutoDeleteConversations,
   createOpenCodeAutoCleanup,
   clearAllGeminiConversations,
@@ -62,6 +64,7 @@ export function createOpenCodeFetch({
   keepaliveMs = KEEPALIVE_INTERVAL_MS,
   sseHighWaterBytes = DEFAULT_SSE_HIGH_WATER_BYTES,
   sseMaxBufferedBytes = DEFAULT_SSE_MAX_BUFFERED_BYTES,
+  ssePrefixBufferBytes = DEFAULT_SSE_PREFIX_BUFFER_BYTES,
   streamThoughts = false,
   prefixCache = true,
   continuationCache: providedContinuationCache = null,
@@ -75,6 +78,10 @@ export function createOpenCodeFetch({
     throw new TypeError('resolveAccessToken is required');
   }
   const blobCache = providedBlobCache || createImageBlobCache();
+  const effectiveOpenTurn =
+    openTurn === defaultOpenDirectTurn
+      ? (token, turnOpts) => defaultOpenDirectTurn(token, turnOpts, { env })
+      : openTurn;
   const prefixCacheEnabled = Boolean(prefixCache);
   let continuationCache = providedContinuationCache;
   const managedCleanup = providedAutoCleanup
@@ -158,6 +165,7 @@ export function createOpenCodeFetch({
     magpieEffort = '',
     signal,
     onDelta,
+    onAttemptReset,
     getOutputCommitState,
     onModelResolved,
     onContinuationTurn,
@@ -351,7 +359,9 @@ export function createOpenCodeFetch({
               fallbackCodes: PLUGIN_PRE_OUTPUT_CONTINUATION_FALLBACK_CODES,
               delivery: {
                 isReplayBlocked: () => isCommitted(),
-                discard: () => {},
+                discard: () => {
+                  onAttemptReset?.();
+                },
               },
             });
             onContinuationTurn?.(continuationTurn, activeCanonical?.[CANONICAL_PROMPT_CHARS] ?? null);
@@ -364,7 +374,7 @@ export function createOpenCodeFetch({
         const provider = new NativeDirectProvider(
           { getValidAccessToken: async () => currentToken },
           {
-            openTurn,
+            openTurn: effectiveOpenTurn,
             ...(uploadImages ? { uploadImages } : {}),
             blobCache: activeBlobCache,
             ...(resolvedClientInstanceId ? { clientInstanceId: resolvedClientInstanceId } : {}),
@@ -414,6 +424,7 @@ export function createOpenCodeFetch({
                     holdSoftErrorPrefix: Boolean(payload.stream),
                     includeThoughts: Boolean(streamThoughts),
                     deferToolCalls: true,
+                    rejectParallelCallSalvage: true,
                     signal,
                     recoveryCode,
                     recoveryReason,
@@ -436,6 +447,7 @@ export function createOpenCodeFetch({
                 holdSoftErrorPrefix: Boolean(payload.stream),
                 includeThoughts: Boolean(streamThoughts),
                 deferToolCalls: true,
+                rejectParallelCallSalvage: true,
                 signal,
                 recoveryCode,
                 recoveryReason,
@@ -461,6 +473,7 @@ export function createOpenCodeFetch({
           if (!committed && !signal?.aborted) {
             if ((err?.code === 'NATIVE_PERMISSION_OR_AUTH' || err?.code === 'NATIVE_AUTH_REJECTED') && !authRefreshed) {
               authRefreshed = true;
+              onAttemptReset?.();
               continue;
             }
             const kind = automaticRecoveryKind(err, payload.model, { allowAutoModel: isAuto });
@@ -469,6 +482,7 @@ export function createOpenCodeFetch({
               attempts++;
               recoveryCode = err.code;
               recoveryReason = err.toolProtocolReason ?? err.nativeEvidence?.toolProtocolReason ?? null;
+              onAttemptReset?.();
               continue;
             }
           }
@@ -598,6 +612,7 @@ export function createOpenCodeFetch({
       keepaliveMs,
       sseHighWaterBytes,
       sseMaxBufferedBytes,
+      ssePrefixBufferBytes,
       streamThoughts,
       includeUsage,
       promptChars,

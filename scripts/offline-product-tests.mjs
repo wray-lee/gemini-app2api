@@ -1,6 +1,9 @@
 // Reviewed product test entrypoints. Deliberately no wildcard discovery.
 // Additions require reviewing imports/fixtures/side effects before listing here.
 export const productTests = Object.freeze([
+  'test/anthropic-contract.test.mjs',
+  'test/gemini-api-contract.test.mjs',
+  'test/gateway-anthropic-messages.test.mjs',
   'test/gateway-automatic-recovery-core.test.mjs',
   'test/gateway-automatic-recovery-limits.test.mjs',
   'test/gateway-automatic-recovery-streaming.test.mjs',
@@ -18,6 +21,7 @@ export const productTests = Object.freeze([
   'test/gateway-helium-low.test.mjs',
   'test/gateway-foundation-auth.test.mjs',
   'test/gateway-foundation-pool.test.mjs',
+  'test/gateway-gemini-api.test.mjs',
   'test/gateway-historical-tools.test.mjs',
   'test/gateway-http.test.mjs',
   'test/gateway-identity.test.mjs',
@@ -102,6 +106,7 @@ export const productTests = Object.freeze([
   'test/openai-contract.test.mjs',
   'test/admin-v2-static-core.test.mjs',
   'test/admin-v2-static-views.test.mjs',
+  'test/admin-v2-protocol-surface.test.mjs',
   'native-wire/test/native-provider.test.mjs',
   'test/native-provider-implicit-google.test.mjs',
   'native-wire/test/tool-protocol.test.mjs',

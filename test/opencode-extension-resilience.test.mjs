@@ -10,7 +10,10 @@ import {
   parseOpenCodeTimeoutMs,
   resolveOpenCodeTimeoutMs,
 } from '../extensions/opencode/auth.js';
-import { createOpenCodeFetch } from '../extensions/opencode/fetch.js';
+import {
+  DEFAULT_SSE_PREFIX_BUFFER_BYTES,
+  createOpenCodeFetch,
+} from '../extensions/opencode/fetch.js';
 import {
   installIsolatedOpenCodeHome,
   makeFrame,
@@ -18,6 +21,7 @@ import {
   makeOkTurn,
   makeTurnFromFrames,
   makeV2OAuthCred,
+  parseSseChunks,
   postChat,
   setupV2TestBridge,
 } from './helpers/opencode-extension-helpers.mjs';
@@ -284,4 +288,271 @@ test('OpenCode V1 & V2 configurable request/bridge timeout: bounded 10s-600s, de
   } finally {
     await v2BadDep.cleanup();
   }
+});
+
+test('OpenCode SSE vs JSON parity (#68): holds <=2 KiB prefix and pending tool calls across 1a/1b/1c/1d retries and pre-commit errors', async () => {
+  assert.equal(DEFAULT_SSE_PREFIX_BUFFER_BYTES, 2048);
+  const paramSchema = { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false };
+  const tools = [
+    { type: 'function', function: { name: 'read_file', description: 'Read a file', parameters: paramSchema } },
+    { type: 'function', function: { name: 'write_file', description: 'Write a file', parameters: paramSchema } },
+  ];
+  const callBlock = (name, p) => `\`\`\`tool_call\n${JSON.stringify({ name, arguments: { path: p } })}\n\`\`\``;
+  const collectSse = async (res) => {
+    const chunks = parseSseChunks(await res.text());
+    return {
+      text: chunks.map((c) => c.choices?.[0]?.delta?.content || '').join(''),
+      calls: chunks.flatMap((c) => c.choices?.[0]?.delta?.tool_calls || []),
+      finishReason: chunks.map((c) => c.choices?.[0]?.finish_reason).find(Boolean) ?? null,
+      hasIncomplete: chunks.some((c) => c.incomplete === true),
+      hasError: chunks.some((c) => Boolean(c.error)),
+    };
+  };
+
+  const fnOpts = (key, openTurn) => ({ resolveAccessToken: async () => `tok-68-${key}`, autoDeleteConversations: false, openTurn });
+
+  // 1a (short preamble + truncated tool_call), 1b (valid call A + malformed call B), & 1c (tool_choice / parallel_tool_calls: false)
+  for (const [label, extraReq, turn1, turn2, expectText, expectCalls] of [
+    ['1a', {}, 'Checking file:\n```tool_call\n{"name":"read_file","arguments":{"path":"a.js"', `Verified:\n${callBlock('read_file', 'a.js')}`, 'Verified:\n', [['read_file', 'a.js']]],
+    ['1b', {}, `${callBlock('read_file', 'a.js')}\n\`\`\`tool_call\n{"name":"read_file","arguments":{"path":"b\njs"}}\n\`\`\``, `${callBlock('read_file', 'a.js')}\n${callBlock('read_file', 'b.js')}`, '\n', [['read_file', 'a.js'], ['read_file', 'b.js']]],
+    ['1c-required', { tool_choice: 'required' }, 'Checking a.js now.', callBlock('read_file', 'a.js'), '', [['read_file', 'a.js']]],
+    ['1c-named', { tool_choice: { type: 'function', function: { name: 'write_file' } } }, `Read first.\n${callBlock('read_file', 'a.js')}`, callBlock('write_file', 'a.js'), '', [['write_file', 'a.js']]],
+    ['1c-no-parallel', { parallel_tool_calls: false }, `${callBlock('read_file', 'a.js')}\n${callBlock('read_file', 'b.js')}`, callBlock('read_file', 'only.js'), '', [['read_file', 'only.js']]],
+  ]) {
+    for (const stream of [false, true]) {
+      let attempts = 0;
+      const fn = createOpenCodeFetch(fnOpts(label, () => makeOkTurn(++attempts === 1 ? turn1 : turn2)));
+      const res = await postChat(fn, { model: 'gemini-neon', stream, tools, ...extraReq, messages: [{ role: 'user', content: label }] });
+      assert.equal(res.status, 200, `${label} stream=${stream}`);
+      assert.equal(attempts, 2, `${label} stream=${stream} must retry`);
+      if (!stream) {
+        const body = await res.json();
+        assert.equal(body.choices[0].message.content, expectText || null);
+        assert.deepEqual(body.choices[0].message.tool_calls.map((c) => [c.function.name, JSON.parse(c.function.arguments).path]), expectCalls);
+        assert.equal(body.choices[0].finish_reason, 'tool_calls');
+      } else {
+        const sse = await collectSse(res);
+        assert.equal(sse.text, expectText);
+        assert.deepEqual(sse.calls.map((c) => [c.index, c.function.name, JSON.parse(c.function.arguments).path]), expectCalls.map(([n, p], i) => [i, n, p]));
+        assert.equal(sse.finishReason, 'tool_calls');
+        assert.equal(sse.hasIncomplete || sse.hasError, false);
+      }
+    }
+  }
+
+  // Unrecovered & interrupted parallel_tool_calls: false failures return HTTP 502 JSON error (never salvage Call A on retry exhaustion or timeout)
+  for (const stream of [false, true]) {
+    let attempts = 0;
+    const fn = createOpenCodeFetch(fnOpts('par-fail', () => { attempts++; return makeOkTurn(`${callBlock('read_file', 'a.js')}\n${callBlock('read_file', 'b.js')}`); }));
+    const res = await postChat(fn, { model: 'gemini-neon', stream, tools, parallel_tool_calls: false, messages: [{ role: 'user', content: 'two' }] });
+    assert.equal(attempts, 3);
+    assert.equal(res.status, 502);
+    assert.equal((await res.json()).error.code, 'PARALLEL_TOOL_CALLS_DISABLED');
+
+    const stallFn = createOpenCodeFetch({
+      ...fnOpts('par-stall', () => ({
+        cancel() {},
+        events: (async function* () {
+          yield { type: 'frame', bytes: makeFrame(`${callBlock('read_file', 'a.js')}\n${callBlock('read_file', 'b.js')}`, { complete: false }) };
+          await new Promise(() => {});
+        })(),
+      })),
+      timeoutMs: 60,
+    });
+    const stallRes = await postChat(stallFn, { model: 'gemini-neon', stream, tools, parallel_tool_calls: false, messages: [{ role: 'user', content: 'stall two' }] });
+    assert.equal(stallRes.status, stream ? 502 : 504, `interrupted parallel_tool_calls:false stream=${stream} must not salvage Call A`);
+    assert.equal((await stallRes.json()).error.code, stream ? 'PARALLEL_TOOL_CALLS_DISABLED' : 'NATIVE_TURN_TIMEOUT');
+  }
+
+  // 1d: short prefix (<2 KiB) followed by unrecovered upstream HTTP status (503 / 429) returns genuine HTTP error status JSON
+  for (const [httpStatus, grpcStatus, expectedStatus, expectedCode, expectedAttempts] of [
+    [503, 14, 503, 'NATIVE_UPSTREAM_UNAVAILABLE', 2],
+    [429, 8, 429, 'NATIVE_RATE_LIMITED', 1],
+  ]) {
+    for (const stream of [false, true]) {
+      let attempts = 0;
+      const fn = createOpenCodeFetch(fnOpts('1d', () => {
+        attempts++;
+        return makeTurnFromFrames([{ type: 'frame', bytes: makeFrame('Working...', { complete: false }) }], { httpStatus, grpcStatus });
+      }));
+      const res = await postChat(fn, { model: 'gemini-neon', stream, messages: [{ role: 'user', content: 'status routing' }] });
+      assert.equal(attempts, expectedAttempts);
+      assert.equal(res.status, expectedStatus, `${expectedCode} stream=${stream}`);
+      assert.match(res.headers.get('content-type') || '', /application\/json/);
+      assert.equal((await res.json()).error.code, expectedCode);
+    }
+  }
+});
+
+test('OpenCode SSE prefix commit boundary (#68): >2 KiB live streaming disables retry, handles snapshot resets & fallback discard, and coexists with #67', async () => {
+  const sseText = (wire) => parseSseChunks(wire).map((c) => c.choices?.[0]?.delta?.content || '').join('');
+  let releaseUpstream;
+  const holdUpstream = new Promise((r) => { releaseUpstream = r; });
+  let liveAttempts = 0;
+  const livePrefix = 'L'.repeat(2100);
+  const liveFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-68-live',
+    autoDeleteConversations: false,
+    openTurn: () => ({
+      cancel() {},
+      events: (async function* () {
+        liveAttempts++;
+        yield { type: 'frame', bytes: makeFrame(livePrefix, { id: 'resp-live', complete: false }) };
+        await holdUpstream;
+        yield { type: 'frame', bytes: makeFrame(`${livePrefix}\n\`\`\`tool_call\n{"name":"x"`, { id: 'resp-live', complete: true }) };
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      })(),
+    }),
+  });
+  const liveRes = await postChat(liveFetch, {
+    model: 'gemini-neon', stream: true,
+    tools: [{ type: 'function', function: { name: 'x', parameters: { type: 'object', properties: {} } } }],
+    messages: [{ role: 'user', content: 'stream >2k then fail' }],
+  });
+  assert.equal(liveRes.status, 200);
+  const reader = liveRes.body.getReader();
+  const dec = new TextDecoder();
+  let wire = '';
+  while (!wire.includes(livePrefix)) {
+    const { value, done } = await reader.read();
+    assert.equal(done, false, '>2 KiB prefix must flush before upstream finishes');
+    wire += dec.decode(value, { stream: true });
+  }
+  releaseUpstream();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    wire += dec.decode(value, { stream: true });
+  }
+  assert.equal(liveAttempts, 1, 'committed >2 KiB stream must not retry');
+  assert.match(wire, /TRUNCATED_TOOL_CALL[\s\S]*"incomplete":true/);
+
+  // 2. Snapshot reset BEFORE 2 KiB commit discards draft cleanly; snapshot reset AFTER commit fails NON_MONOTONIC_NATIVE_RESPONSE
+  const preResetFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-68-prereset', autoDeleteConversations: false,
+    openTurn: () => makeTurnFromFrames([
+      { type: 'frame', bytes: makeFrame('Draft prefix to discard.', { id: 'snap-pre', complete: false }) },
+      { type: 'frame', bytes: makeFrame('Final revised answer.', { id: 'snap-pre', complete: true }) },
+    ]),
+  });
+  const preResetRes = await postChat(preResetFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'revise' }] });
+  assert.equal(preResetRes.status, 200);
+  assert.equal(sseText(await preResetRes.text()), 'Final revised answer.');
+
+  const postResetFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-68-postreset', ssePrefixBufferBytes: 64, autoDeleteConversations: false,
+    openTurn: () => makeTurnFromFrames([
+      { type: 'frame', bytes: makeFrame('Committed_'.repeat(10), { id: 'snap-post', complete: false }) },
+      { type: 'frame', bytes: makeFrame('Rewritten incompatible snapshot', { id: 'snap-post', complete: true }) },
+    ]),
+  });
+  const postResetRes = await postChat(postResetFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'rewrite' }] });
+  assert.equal(postResetRes.status, 200);
+  assert.match(await postResetRes.text(), /NON_MONOTONIC_NATIVE_RESPONSE/);
+
+  // 3. Continuation delta fallback discards uncommitted <2 KiB delta fragment before Full Replay
+  const contSeedFrame = m(1014, m(1, Buffer.concat([m(1, Buffer.from('c_68_seed')), m(2, Buffer.from('tok_68'))])));
+  let fbCalls = 0;
+  const fbFetch = createOpenCodeFetch({
+    prefixCache: true, autoDeleteConversations: false,
+    resolveAccessToken: async () => ({ accessToken: 'tok-68-fb', subscriptionTier: 'pro', accountEpoch: 0 }),
+    openTurn: (_tok, opts) => ({
+      cancel() {},
+      events: (async function* () {
+        if (++fbCalls > 0 && opts.continuation) {
+          yield { type: 'frame', bytes: contSeedFrame };
+          yield { type: 'frame', bytes: makeFrame('Stale delta fragment ', { complete: false }) };
+          yield { type: 'end', httpStatus: 500, grpcStatus: 13 };
+          return;
+        }
+        yield { type: 'frame', bytes: contSeedFrame };
+        yield { type: 'frame', bytes: makeFrame(fbCalls === 1 ? 'Seeded OK' : 'Fresh replay OK', { complete: true }) };
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      })(),
+    }),
+  });
+  assert.equal((await postChat(fbFetch, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'Seed' }] })).status, 200);
+  const fbRes = await postChat(fbFetch, {
+    model: 'gemini-neon', stream: true,
+    messages: [{ role: 'user', content: 'Seed' }, { role: 'assistant', content: 'Seeded OK' }, { role: 'user', content: 'Next' }],
+  });
+  assert.equal(fbRes.status, 200);
+  assert.equal(fbRes.headers.get('x-gemini-prefix-cache'), 'fallback');
+  assert.equal(sseText(await fbRes.text()), 'Fresh replay OK');
+
+  // 4. #67 soft-error prefix hold coexists with 2 KiB buffer: retries cleanly on recovery and returns HTTP 502 JSON on unrecovered soft-error
+  const softOffer = 'I seem to be encountering an error. Can I try something else for you?';
+  let softOpens = 0;
+  const softRecoverFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-68-soft', autoDeleteConversations: false,
+    openTurn: () => (++softOpens === 1
+      ? makeTurnFromFrames([{ type: 'frame', bytes: makeFrame(softOffer.slice(0, 24), { complete: false }) }, { type: 'frame', bytes: makeFrame(softOffer, { complete: true }) }])
+      : makeOkTurn('Clean answer after soft-error retry.')),
+  });
+  const softRecoverRes = await postChat(softRecoverFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'go' }] });
+  assert.equal(softRecoverRes.status, 200);
+  assert.equal(softOpens, 2);
+  assert.equal(sseText(await softRecoverRes.text()), 'Clean answer after soft-error retry.');
+
+  let softFailOpens = 0;
+  const softFailFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-68-soft-fail', autoDeleteConversations: false,
+    openTurn: () => { softFailOpens++; return makeOkTurn(softOffer); },
+  });
+  const softFailRes = await postChat(softFailFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'go' }] });
+  assert.equal(softFailOpens, 2);
+  assert.equal(softFailRes.status, 502);
+  assert.equal((await softFailRes.json()).error.code, 'NATIVE_SOFT_ERROR_RESPONSE');
+
+  // 5. External callerSignal abort during post-validation staged SSE flush stops immediately without emitting remaining calls or [DONE]
+  const abortCtrl = new AbortController();
+  const pausedFlushFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-68-abort-flush',
+    autoDeleteConversations: false,
+    keepaliveMs: 0,
+    sseHighWaterBytes: 128,
+    sseMaxBufferedBytes: 64 * 1024,
+    openTurn: () => makeTurnFromFrames([
+      { type: 'frame', bytes: makeFrame('B'.repeat(400), { complete: false }) },
+      { type: 'frame', bytes: makeFrame(`${'B'.repeat(400)}\n${'C'.repeat(400)}\n\`\`\`tool_call\n{"name":"x","arguments":{}}\n\`\`\``, { complete: true }) },
+    ]),
+  });
+  const pausedRes = await postChat(
+    pausedFlushFetch,
+    {
+      model: 'gemini-neon', stream: true,
+      tools: [{ type: 'function', function: { name: 'x', parameters: { type: 'object', properties: {} } } }],
+      messages: [{ role: 'user', content: 'abort post-validation flush' }],
+    },
+    { signal: abortCtrl.signal },
+  );
+  assert.equal(pausedRes.status, 200);
+  abortCtrl.abort(new Error('caller cancelled during staged flush'));
+  const pausedReader = pausedRes.body.getReader();
+  let leakedAfterAbort = '';
+  const abortDec = new TextDecoder();
+  await assert.rejects(async () => {
+    for (;;) {
+      const { value, done } = await pausedReader.read();
+      if (done) break;
+      leakedAfterAbort += abortDec.decode(value, { stream: true });
+    }
+  }, /caller cancelled during staged flush/);
+  assert.doesNotMatch(leakedAfterAbort, /"tool_calls"|\[DONE\]/);
+
+  // 6. Pre-aborted callerSignal returns HTTP 499 JSON immediately, and default openTurn wrapper dispatches defaultOpenDirectTurn offline
+  const preAborted = new AbortController();
+  preAborted.abort(new Error('pre-aborted'));
+  const preAbortRes = await postChat(pausedFlushFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'abort' }] }, { signal: preAborted.signal });
+  assert.equal(preAbortRes.status, 499);
+  assert.equal((await preAbortRes.json()).error.code, 'NATIVE_TURN_ABORTED');
+
+  const envDefaultTurnFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'invalid token with spaces',
+    autoDeleteConversations: false,
+    env: { OPENCODE_GEMINI_REQUEST_GZIP: '1' },
+  });
+  const envRes = await postChat(envDefaultTurnFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'offline default turn' }] });
+  assert.equal(envRes.status, 503);
+  assert.equal((await envRes.json()).error.code, 'NATIVE_CREDENTIAL_REQUIRED');
 });

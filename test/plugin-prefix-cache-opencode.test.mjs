@@ -427,6 +427,7 @@ test('P1-2 & P2-5 regressions (OpenCode): fallback blocks logout/account-switch 
   // 4. SSE consumer cancel releases lease cleanly without committing next cursor
   const cancelCache = new ContinuationCache();
   const holdTail = gateControl();
+  const cancelPrefix = `First chunk ${'x'.repeat(2050)} `;
   const sseFetch = createOpenCodeFetch({
     prefixCache: true,
     continuationCache: cancelCache,
@@ -434,9 +435,9 @@ test('P1-2 & P2-5 regressions (OpenCode): fallback blocks logout/account-switch 
     openTurn: (_tok, opts) => makeTurn(async function* () {
       const cid = 'c_sse_cancel_1';
       yield { type: 'frame', bytes: contFrame(cid, 't_sc_1') };
-      yield { type: 'frame', bytes: responseFrame('First chunk ', { convId: cid, completed: false }) };
+      yield { type: 'frame', bytes: responseFrame(cancelPrefix, { convId: cid, completed: false }) };
       if (opts.continuation) await holdTail.promise;
-      yield { type: 'frame', bytes: responseFrame('First chunk done.', { convId: cid, completed: true }) };
+      yield { type: 'frame', bytes: responseFrame(`${cancelPrefix}done.`, { convId: cid, completed: true }) };
       yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
     }),
   });
@@ -445,7 +446,7 @@ test('P1-2 & P2-5 regressions (OpenCode): fallback blocks logout/account-switch 
     stream: true,
     messages: [
       { role: 'user', content: 'Cancel seed' },
-      { role: 'assistant', content: 'First chunk done.' },
+      { role: 'assistant', content: `${cancelPrefix}done.` },
       { role: 'user', content: 'Cancel mid-stream' },
     ],
   });

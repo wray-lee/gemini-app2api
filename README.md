@@ -4,10 +4,11 @@
 
 # Gemini App2API
 
-**Your coding agents. Your Gemini subscriptions. Zero-dependency native HTTP/2.**
+**1 Google Gemini subscription → 4-protocol coding gateway & all-in-one multimodal generation hub (Image · Music · Video · PDF).**
 
-Use your eligible Google Gemini accounts in **Antigravity**, **Pi**, **OpenClaw**, **OpenCode & Magpie**, **Hermes Agent**, **VS Code Copilot BYOK**, **Claude Code**, **Cursor**, **Cline**, **Kilo Code**, **Codex CLI**, **MCP clients**, **standalone Unix CLI**, and OpenAI SDKs — via standalone in-process plugins/CLI (no server needed) or a self-hosted Node.js gateway with multi-account pooling, verified Gemini 4 model attribution, native **Nano Banana** image gen/edit, **Lyria 3.5** music, **Veo** MP4/GIF video & image-to-video, native PDF/image/audio/video reading, and `POST /mcp`.
+Self-hosted **4-protocol Node.js gateway** (`/v1/*`, `/v1/messages`, `/v1beta/models/*`, `/mcp`) + **6 zero-server native plugins/CLI** over direct Google OAuth HTTP/2. Zero runtime dependencies, verified Gemini 4 model attribution (`gemini-neon`, `gemini-carbon`, `gemini-helium`, `gemini-auto`), multi-account failover, `1014` RAM prefix cache, and native **Nano Banana** image gen/edit, **Lyria 3.5** music, **Veo** MP4/GIF video & image-to-video, and parallel PDF/audio/video reading.
 
+[![Live Interactive Demo](https://img.shields.io/badge/Live%20Demo-Admin%20V2%20Console-0A84FF?style=for-the-badge)](https://shawtim.github.io/gemini-app2api/)
 [![CI](https://github.com/ShawTim/gemini-app2api/actions/workflows/ci.yml/badge.svg)](https://github.com/ShawTim/gemini-app2api/actions/workflows/ci.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/ShawTim/gemini-app2api?style=social)](https://github.com/ShawTim/gemini-app2api)
 ![Node.js >= 22](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=nodedotjs&logoColor=white)
@@ -15,14 +16,115 @@ Use your eligible Google Gemini accounts in **Antigravity**, **Pi**, **OpenClaw*
 [![License: MIT](https://img.shields.io/badge/license-MIT-64748B)](LICENSE)
 [![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ShawTim)
 
-**English** · [繁體中文](README.zh.md) · [简体中文](README.zh-CN.md) · [Quick Start](#quick-start) · [Account Privacy](#account-privacy) · [Connect Client](#connect-your-client) · [Models & Quota](#quota-consumption) · [API Reference](docs/API_SUPPORT.md) · [Operations](docs/OPERATIONS.md)
+**English** · [繁體中文](README.zh.md) · [简体中文](README.zh-CN.md) · [**Live Demo**](https://shawtim.github.io/gemini-app2api/) · [Quick Start](#quick-start) · [Multimodal Hub](#multimodal-hub) · [Connect Client](#connect-your-client) · [Account Privacy](#account-privacy) · [Models & Quota](#quota-consumption) · [API Reference](docs/API_SUPPORT.md) · [Operations](docs/OPERATIONS.md)
 
 </div>
 
-![Gemini App2API Operations Console — Dark Theme (synthetic demo data)](docs/assets/admin-v2-demo-dark-desktop.png)
+[![Gemini App2API Operations Console — Dark Theme (Click to open Live Interactive Demo)](docs/assets/admin-v2-demo-dark-desktop.png)](https://shawtim.github.io/gemini-app2api/)
+
+<p align="center">
+  <a href="https://shawtim.github.io/gemini-app2api/"><strong>Open Live Interactive Admin V2 Demo (no install, 100% client-side synthetic data) ↗</strong></a>
+</p>
 
 > [!IMPORTANT]
-> **Unofficial interoperability research project — personal self-hosted use on dedicated Google accounts.** Not affiliated with or endorsed by Google; no credentials, tokens, or Google binaries are distributed. Explicit models (`gemini-neon`, `gemini-carbon`, `gemini-helium`), Veo video, and opt-in YouTube require **Gemini History ON** and enable request-triggered upstream auto-delete by default (zero disk prompt storage). Read [DISCLAIMER.md](DISCLAIMER.md) and the privacy checklist below before signing in.
+> **Unofficial interoperability research project — personal self-hosted use on dedicated Google accounts.** Not affiliated with or endorsed by Google; no credentials, tokens, or Google binaries are distributed. Explicit models (`gemini-neon`, `gemini-carbon`, `gemini-helium`), Veo video, and opt-in YouTube require **Gemini History ON** and enable request-triggered upstream auto-delete by default (zero disk prompt storage). Read [DISCLAIMER.md](DISCLAIMER.md) and the [Account Privacy Checklist](#account-privacy) before signing in.
+
+---
+
+<a id="quick-start"></a>
+## Quick Start (60 Seconds)
+
+### Option 1 — Instant 4-Protocol Multi-Account Gateway (`npx` or Docker)
+
+```bash
+# Node.js >= 22 (zero runtime deps, no git clone)
+npx -y gemini-app2api
+# Then open http://127.0.0.1:18989/admin/ -> Accounts -> + Google sign-in -> API keys -> Create key
+```
+
+Point any of your coding agents or SDKs at the **same** local gateway (`http://127.0.0.1:18989`) using one API key:
+
+```sh
+# 1) Claude Code (Anthropic /v1/messages — omit /v1 in ANTHROPIC_BASE_URL)
+ANTHROPIC_BASE_URL="http://127.0.0.1:18989" ANTHROPIC_AUTH_TOKEN="$GEMINI_GATEWAY_KEY" \
+  ANTHROPIC_MODEL="gemini-neon" ANTHROPIC_DEFAULT_FAST_MODEL="gemini-helium" claude
+
+# 2) Official Google Gemini CLI (/v1beta/models/* — omit /v1 and /v1beta)
+GOOGLE_GEMINI_BASE_URL="http://127.0.0.1:18989" GEMINI_API_KEY="$GEMINI_GATEWAY_KEY" \
+  gemini -m gemini-neon
+
+# 3) OpenAI / Codex CLI / Cursor / Cline (/v1/chat/completions & /v1/responses)
+curl -fsS http://127.0.0.1:18989/v1/chat/completions \
+  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"gemini-neon","messages":[{"role":"user","content":"Hello!"}]}'
+```
+
+### Option 2 — Multimodal MCP Sidecar (No Server Needed)
+
+Already happy with Claude Code, Codex, Cursor, or Antigravity as your main coder? Add **Nano Banana** image gen/edit, **Lyria 3.5** music, **Veo** MP4/GIF video & I2V, Google Search, and native PDF/media reading via your existing Gemini subscription in one command:
+
+```sh
+# Sign in once, then attach to Claude Code (or any stdio MCP client)
+npx -y mcp-gemini-app login
+claude mcp add gemini-app -- npx -y mcp-gemini-app
+```
+
+### Path A — Standalone Native Plugins, MCP & CLI (No Server Required)
+
+<a id="antigravity-plugin"></a><a id="pi-extension"></a><a id="openclaw-plugin"></a><a id="cli-package"></a>
+
+| Host | Install / Run | Sign In & Key Commands | Links & Guide |
+|---|---|---|---|
+| **Antigravity (`agy-gemini-app`)** | `agy plugin install https://github.com/ShawTim/gemini-app2api/tree/main/extensions/antigravity` *(local: `agy plugin install ./extensions/antigravity`)* | One-click **Sign in with Google** in **Gemini App Bridge** panel · Tool Routing & **Worker Subagent (`ask_gemini`)** toggles · One-click Gateway Mode routing | [Guide](extensions/antigravity/README.md) · [MCP Runtime](extensions/mcp/README.md) |
+| **Pi / GooeyPi** | `pi install npm:pi-gemini-app` | `/login gemini-app` · `/gemini-quota` | [npm](https://www.npmjs.com/package/pi-gemini-app) · [Pi Packages](https://pi.dev/packages/pi-gemini-app?name=pi-gemini-app) · [Guide](extensions/pi/README.md) |
+| **OpenClaw** | `openclaw plugins install openclaw-gemini-app` *(or `npm:openclaw-gemini-app`)* | `openclaw models auth login --provider gemini-app` · `/usage` | [npm](https://www.npmjs.com/package/openclaw-gemini-app) · [ClawHub](https://clawhub.ai/shawtim/plugins/openclaw-gemini-app) · [Guide](extensions/openclaw/README.md) |
+| **OpenCode & Magpie** | OpenCode V2: `opencode plugin add opencode-gemini-app` · Magpie: `magpie plugin add opencode-gemini-app` | OpenCode: `/connect` (`gemini-app`) · Magpie: `magpie plugin login gemini-app` or UI Sign in | [npm](https://www.npmjs.com/package/opencode-gemini-app) · [Magpie](https://usemagpie.ai/p/opencode-gemini-app) · [Guide](extensions/opencode/README.md) |
+| **Standalone MCP & Local Proxy** | MCP (stdio): `npx -y mcp-gemini-app` · Local OpenAI proxy (no `git clone`): `npx -y mcp-gemini-app proxy` | `npx -y mcp-gemini-app login` · `quota` · trilingual MCP App UI (`gemini_account`) · `gemini_generate_{image,music,video}` | [npm](https://www.npmjs.com/package/mcp-gemini-app) · [Guide](extensions/mcp/README.md) |
+| **Standalone CLI** | `npm i -g gemini-app-cli` *(or `npx -y gemini-app-cli ask "..."`)* | `gemini-app login` · `ask` · `search` · `image` · `music` · `video` · `--schema` · `--tools readonly` | [npm](https://www.npmjs.com/package/gemini-app-cli) · [Guide](extensions/cli/README.md) · [SKILL](extensions/cli/SKILL.md) |
+
+All 6 standalone extensions run over direct single-account Google OAuth HTTP/2 with zero external runtime dependencies (`15s` PING keepalives, `HTTPS_PROXY` support, 256 tools, parallel multimodal image & PDF uploads, automatic Free-tier `gemini-auto` routing). `npx -y mcp-gemini-app proxy` also spins up an instant single-account loopback OpenAI endpoint without cloning the repository.
+
+### Path B — Docker & Source Deployment (Multi-Account Gateway)
+
+**Docker (Pre-built GHCR image — `linux/amd64` & `linux/arm64`, no `git clone`):**
+
+```bash
+read -r -s -p 'Admin password (>= 12 chars): ' GATEWAY_ADMIN_PASSWORD; echo
+export GATEWAY_ADMIN_PASSWORD
+docker run -d --name gemini-app2api --init --restart unless-stopped \
+  -p 127.0.0.1:18989:18989 -p 127.0.0.1:18765:18765 \
+  -v gemini-gateway-state:/data \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+  -e GATEWAY_HOST=0.0.0.0 -e GATEWAY_CALLBACK_HOST=0.0.0.0 -e GATEWAY_ALLOW_REMOTE=1 \
+  -e GATEWAY_PUBLIC_ORIGIN=http://127.0.0.1:18989 -e GATEWAY_ADMIN_PASSWORD \
+  ghcr.io/shawtim/gemini-app2api:latest
+```
+
+<details>
+<summary><strong>Or install globally / build from source (Node.js / Docker Compose)</strong></summary>
+
+```bash
+# Global npm install
+npm i -g gemini-app2api && gemini-app2api
+
+# Or build from source
+git clone https://github.com/ShawTim/gemini-app2api.git && cd gemini-app2api
+npm ci --omit=dev --ignore-scripts
+npm start
+```
+
+Or with Docker Compose:
+
+```bash
+git clone https://github.com/ShawTim/gemini-app2api.git && cd gemini-app2api
+read -r -s -p 'Admin password (>= 12 chars): ' GATEWAY_ADMIN_PASSWORD; echo
+export GATEWAY_ADMIN_PASSWORD && docker compose up -d --build
+```
+
+See [Operations Guide](docs/OPERATIONS.md#docker--linux-loopback-publishing--linux-docker-本機發佈) for custom ports, TLS reverse proxies, and SSH tunneling.
+
+</details>
 
 <a id="account-privacy"></a>
 <details>
@@ -45,101 +147,60 @@ Keep secrets out of prompts, keep Admin private, and disable `/mcp` if unused. N
 
 ---
 
-<a id="quick-start"></a>
-## Quick Start
+<a id="multimodal-hub"></a>
+## All-in-One Multimodal Generation & Reading Hub
 
-### Path A — Standalone Native Plugins, MCP & CLI (No Server Required)
+Unlike text-only API proxies, **Gemini App2API** turns your Gemini subscription into a unified **multimodal creation & analysis hub** accessible via REST API, MCP tools, or Unix CLI — with zero extra API keys or dependencies:
 
-<a id="antigravity-plugin"></a><a id="pi-extension"></a><a id="openclaw-plugin"></a><a id="cli-package"></a>
+| Capability | Upstream Engine | Gateway REST API | MCP Tool | Standalone CLI |
+|---|---|---|---|---|
+| **Image Generation & Editing** | **Nano Banana** *(zero-history temp chat)* | `POST /v1/images/generations` | `gemini_generate_image` | `gemini-app image` |
+| **Music Generation** | **Lyria 3.5** *(MP3 / MP4, temp chat)* | `POST /v1/music/generations` | `gemini_generate_music` | `gemini-app music` |
+| **Video & Image-to-Video** | **Veo** *(16:9 / 9:16 MP4 & GIF; auto-cleanup)* | `POST /v1/videos/generations` | `gemini_generate_video` | `gemini-app video` |
+| **Native Media Reading** | Parallel HTTP/2 *(`256` files / `20 MiB` ea)* | `/v1/*`, `/v1/messages`, `/v1beta` | `ask_gemini` | `-i` · `--pdf` · `-f` |
+| **Web Search & YouTube** | Google Search + opt-in YouTube summary | `native_search: true` / `googleSearch` | `gemini_search` · `gemini_youtube` | `gemini-app search` |
 
-| Host | Install / Run | Sign In & Key Commands | Links & Guide |
-|---|---|---|---|
-| **Antigravity (`agy-gemini-app`)** | `agy plugin install https://github.com/ShawTim/gemini-app2api/tree/main/extensions/antigravity` *(local: `agy plugin install ./extensions/antigravity`)* | One-click **Sign in with Google** in **Gemini App Bridge** panel · Tool Routing & **Worker Subagent (`ask_gemini`)** toggles · One-click Gateway Mode routing | [Guide](extensions/antigravity/README.md) · [MCP Runtime](extensions/mcp/README.md) |
-| **Pi / GooeyPi** | `pi install npm:pi-gemini-app` | `/login gemini-app` · `/gemini-quota` | [npm](https://www.npmjs.com/package/pi-gemini-app) · [Pi Packages](https://pi.dev/packages/pi-gemini-app?name=pi-gemini-app) · [Guide](extensions/pi/README.md) |
-| **OpenClaw** | `openclaw plugins install openclaw-gemini-app` *(or `npm:openclaw-gemini-app`)* | `openclaw models auth login --provider gemini-app` · `/usage` | [npm](https://www.npmjs.com/package/openclaw-gemini-app) · [ClawHub](https://clawhub.ai/shawtim/plugins/openclaw-gemini-app) · [Guide](extensions/openclaw/README.md) |
-| **OpenCode & Magpie** | OpenCode V2: `opencode plugin add opencode-gemini-app` · Magpie: `magpie plugin add opencode-gemini-app` | OpenCode: `/connect` (`gemini-app`) · Magpie: `magpie plugin login gemini-app` or UI Sign in | [npm](https://www.npmjs.com/package/opencode-gemini-app) · [Magpie](https://usemagpie.ai/p/opencode-gemini-app) · [Guide](extensions/opencode/README.md) |
-| **Standalone MCP & Local Proxy** | MCP (stdio): `npx -y mcp-gemini-app` · Local OpenAI proxy (no `git clone`): `npx -y mcp-gemini-app proxy` | `npx -y mcp-gemini-app login` · `quota` · trilingual MCP App UI (`gemini_account`) · `gemini_generate_{image,music,video}` | [npm](https://www.npmjs.com/package/mcp-gemini-app) · [Guide](extensions/mcp/README.md) |
-| **Standalone CLI** | `npm i -g gemini-app-cli` *(or `npx -y gemini-app-cli ask "..."`)* | `gemini-app login` · `ask` · `search` · `image` · `music` · `video` · `--schema` · `--tools readonly` | [npm](https://www.npmjs.com/package/gemini-app-cli) · [Guide](extensions/cli/README.md) · [SKILL](extensions/cli/SKILL.md) |
-
-All 6 standalone extensions run over direct single-account Google OAuth HTTP/2 with zero external runtime dependencies (no gateway server required; `15s` PING keepalives, `HTTPS_PROXY` support, 256 tools, parallel multimodal image & PDF uploads, automatic Free-tier `gemini-auto` routing). The **Antigravity plugin (`agy-gemini-app`)** adds an interactive trilingual (`EN`/`繁`/`简`) MCP App Settings & Quota panel with live local-timezone reset countdowns, profile-scoped Tool Routing toggles (Nano Banana images, Lyria 3.5 music, Veo MP4/GIF video & I2V, Google Search, YouTube summary), a one-click **Worker Subagent (`ask_gemini`)** toggle, and one-click Antigravity model routing in **Gateway Mode**. `npx -y mcp-gemini-app proxy` also spins up an instant single-account loopback OpenAI endpoint without cloning the repository.
-
-### Path B — Self-Hosted Multi-Account OpenAI-Compatible & MCP Gateway
-
-Need **multi-account pooling, automatic failover, sticky sessions, or the trilingual Admin Console**? Run the self-hosted gateway (requires **Node.js `>= 22`** or **Docker** on macOS / Linux / Windows / WSL2).
-
-**Node.js (`npx`, no `git clone`):**
-
-```bash
-npx -y gemini-app2api
-# or install globally: npm i -g gemini-app2api && gemini-app2api
+```sh
+# Generate an image (Nano Banana), song (Lyria 3.5), or video (Veo) from the same local gateway
+curl -fsS http://127.0.0.1:18989/v1/images/generations -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" -H "Content-Type: application/json" -d '{"prompt":"Minimalist isometric server rack at dusk"}'
+curl -fsS http://127.0.0.1:18989/v1/music/generations  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" -H "Content-Type: application/json" -d '{"prompt":"Warm lo-fi synth beat for late-night coding"}'
+curl -fsS http://127.0.0.1:18989/v1/videos/generations -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" -H "Content-Type: application/json" -d '{"prompt":"Slow drone pan over a misty mountain ridge","aspect_ratio":"16:9"}'
 ```
-
-**Docker (Pre-built GHCR image — `linux/amd64` & `linux/arm64`, no `git clone`):**
-
-```bash
-read -r -s -p 'Admin password (>= 12 chars): ' GATEWAY_ADMIN_PASSWORD; echo
-export GATEWAY_ADMIN_PASSWORD
-docker run -d --name gemini-app2api --init --restart unless-stopped \
-  -p 127.0.0.1:18989:18989 -p 127.0.0.1:18765:18765 \
-  -v gemini-gateway-state:/data \
-  --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
-  -e GATEWAY_HOST=0.0.0.0 -e GATEWAY_CALLBACK_HOST=0.0.0.0 -e GATEWAY_ALLOW_REMOTE=1 \
-  -e GATEWAY_PUBLIC_ORIGIN=http://127.0.0.1:18989 -e GATEWAY_ADMIN_PASSWORD \
-  ghcr.io/shawtim/gemini-app2api:latest
-```
-
-<details>
-<summary><strong>Or build &amp; run from source (Node.js / Docker Compose)</strong></summary>
-
-```bash
-git clone https://github.com/ShawTim/gemini-app2api.git && cd gemini-app2api
-npm ci --omit=dev --ignore-scripts
-npm start
-```
-
-Or with Docker Compose:
-
-```bash
-git clone https://github.com/ShawTim/gemini-app2api.git && cd gemini-app2api
-read -r -s -p 'Admin password (>= 12 chars): ' GATEWAY_ADMIN_PASSWORD; echo
-export GATEWAY_ADMIN_PASSWORD && docker compose up -d --build
-```
-
-See [Operations Guide](docs/OPERATIONS.md#docker--linux-loopback-publishing--linux-docker-本機發佈) for custom ports, TLS reverse proxies, and SSH tunneling.
-
-</details>
-
-**Finish setup in browser:** Open **http://127.0.0.1:18989/admin/** → **Accounts → + Google sign-in** → click **Test** to verify entitlement → **API keys → Create key**.
-
-**Optional persistent chat (`GATEWAY_PERSISTENT_CHAT=1`)** uses non-temporary conversations and a current client version for ordinary chat turns. This restored Neon and Helium in live checks after temporary requests began resolving to Auto on 2026-12-18. Carbon still returned `MODEL_DOWNGRADE_REJECTED`. The existing continuation cache reuses conversations for up to 60 idle minutes. A durable ledger schedules deletion after the cursor expires, with a 5-minute margin and a 60-second sweep. Non-reused conversations are eligible for deletion after their turn. Failed deletions remain queued with backoff, and startup retries recorded conversations because in-memory cursors do not survive restart. Only IDs observed by this gateway are deleted. A corrupt ledger blocks startup, and storage or capacity failures reject new persistent turns.
-
-**Privacy and scope** — Google stores these conversations in account history until deletion succeeds. Deletion is best effort and cannot guarantee immediate removal of Google-held copies or undo earlier use for memory, training or human review. Keep Activity remains an account-level choice. Use a dedicated account if accepting this trade-off. Media, native search, native YouTube, MCP media tools and account tests retain their existing temporary-chat behavior. Account tests can therefore still report downgrade rejection. The default is off.
 
 ---
 
 <a id="connect-your-client"></a>
 ## Connect Your Client
 
+One gateway client API key powers **all 4 native protocols** over the same multi-account pool, sticky sessions, and `1014` RAM prefix cache:
+
 | Setting | Value |
 |---|---|
-| **Base URL** | `http://127.0.0.1:18989/v1` *(or `http://gateway:18989/v1` inside Compose / your HTTPS proxy URL)* |
-| **MCP Endpoint** | `http://127.0.0.1:18989/mcp` *(Streamable HTTP; toggleable in Admin **Settings**; stdio bridge via `bin/gemini-gateway mcp`)* |
-| **API Key** | Client key from **API keys** *(authenticates both `/v1/*` and `/mcp`)* |
-| **Models** | `gemini-neon` *(flagship Pro; `gemini-argon` aliases here)*, `gemini-carbon` *(Gemini 4 Carbon; eligible Google AI Pro / Ultra accounts)*, `gemini-helium` *(fast; legacy `gemini-hydrogen` aliases here)*, `gemini-auto` *(dynamic routing, zero saved history + `1014` prefix cache — first-class Free-tier default; legacy `gemini-helium-low` and `gemini-flash-lite` silently alias here)* ([reference mapping](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)) |
-| **Endpoints** | `GET /v1/models` · `POST /v1/chat/completions` · `POST /v1/responses` · `POST /v1/images/generations` · `POST /v1/music/generations` · `POST /v1/videos/generations` · `POST /mcp` ([full contract](docs/API_SUPPORT.md)) |
-
-```sh
-curl -fsS http://127.0.0.1:18989/v1/chat/completions \
-  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"gemini-neon","messages":[{"role":"user","content":"Hello!"}]}'
-```
+| **OpenAI (`/v1/chat/completions` & `/v1/responses`)** | `http://127.0.0.1:18989/v1` *(Codex CLI, Cursor, Cline, Kilo Code, Copilot BYOK, OpenAI SDKs)* |
+| **Anthropic (`/v1/messages` & `count_tokens`)** | `http://127.0.0.1:18989` *(without `/v1` — Claude Code via `ANTHROPIC_BASE_URL`, Anthropic SDKs, CC Switch)* |
+| **Google Gemini (`/v1beta/models/*`)** | `http://127.0.0.1:18989` *(without `/v1` or `/v1beta` — official `gemini` CLI via `GOOGLE_GEMINI_BASE_URL`, `@google/genai` & `google-genai` SDKs)* |
+| **Streamable HTTP MCP (`/mcp`)** | `http://127.0.0.1:18989/mcp` *(toggleable in Admin **Settings**; stdio bridge via `bin/gemini-gateway mcp`)* |
+| **API Key** | Client key from **API keys** *(authenticates `Authorization: Bearer` across all 4 protocols, `x-api-key` on `/v1/messages*`, and `x-goog-api-key` or `?key=` on `/v1beta/models/*`)* |
+| **Models** | `gemini-neon` *(flagship Pro; `gemini-argon` aliases here)*, `gemini-carbon` *(Gemini 4 Carbon; eligible Google AI Pro / Ultra accounts)*, `gemini-helium` *(fast; legacy `gemini-hydrogen` aliases here)*, `gemini-auto` *(dynamic routing, zero saved history + `1014` prefix cache — Free-tier default; legacy `gemini-helium-low` and `gemini-flash-lite` silently alias here)*. Route-scoped aliases: `claude-*opus*`/`claude-*sonnet*` → `gemini-neon` & `claude-*haiku*` → `gemini-helium` on `/v1/messages*`; `gemini-*pro*` → `gemini-neon`, `gemini-*flash-lite*` → `gemini-auto`, & `gemini-*flash*` → `gemini-helium` on `/v1beta/models/*` ([reference mapping](docs/API_SUPPORT.md#reference-model-mapping-and-downstream-catalog-boundary)) |
+| **Endpoints** | `GET /v1/models` · `POST /v1/chat/completions` · `POST /v1/responses` · `POST /v1/messages` · `POST /v1/messages/count_tokens` · `GET /v1beta/models` · `POST /v1beta/models/{model}:{generateContent,streamGenerateContent,countTokens}` · `POST /v1/{images,music,videos}/generations` · `POST /mcp` ([full contract](docs/API_SUPPORT.md)) |
 
 <details>
-<summary><strong>Client Recipes — MCP (Claude Code / Cursor / Windsurf / VS Code), Hermes Agent, VS Code Copilot BYOK, Codex CLI, Cline / Kilo Code, New API / Sub2API / CC Switch, Cherry Studio</strong></summary>
+<summary><strong>More Client Recipes — Codex CLI, Streamable HTTP MCP (Claude Code / Cursor / Windsurf / VS Code), `@google/genai` SDK, Hermes Agent, VS Code Copilot BYOK, Cline / Kilo Code, CC Switch / New API / Sub2API, Cherry Studio</strong></summary>
 
-- **MCP Clients (Streamable HTTP — Claude Code, Cursor, Windsurf, Cline)** — exposes `ask_gemini`, `gemini_search`, `gemini_generate_image`, `gemini_generate_music`, `gemini_generate_video`, and `gemini_quota` backed by your gateway's multi-account pool (adapt env-var syntax to your client, or copy the ready-made snippet from Admin UI):
+- **OpenAI Codex CLI (`~/.codex/config.toml`)** — native `/v1/responses` + namespace tools:
+  ```toml
+  model = "gemini-helium" # or "gemini-neon"
+  model_provider = "gemini_app2api"
+  model_reasoning_summary = "none"
+  web_search = "disabled"
+
+  [model_providers.gemini_app2api]
+  name = "Gemini App2API"
+  base_url = "http://127.0.0.1:18989/v1"
+  env_key = "GEMINI_GATEWAY_KEY"
+  wire_api = "responses"
+  ```
+- **MCP Clients (Streamable HTTP — Claude Code, Cursor, Windsurf, Cline)** — exposes `ask_gemini`, `gemini_search`, `gemini_generate_image`, `gemini_generate_music`, `gemini_generate_video`, and `gemini_quota` backed by your gateway's multi-account pool:
   ```json
   {
     "mcpServers": {
@@ -156,28 +217,16 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
   - **VS Code (`.vscode/mcp.json`):** use top-level `"servers"` instead of `"mcpServers"`, `"type": "http"`, and `"Authorization": "Bearer ${env:GEMINI_GATEWAY_KEY}"`.
   - **Codex CLI (`~/.codex/config.toml`):** use `[mcp_servers.gemini_app]` with `url = "http://127.0.0.1:18989/mcp"` and `bearer_token_env_var = "GEMINI_GATEWAY_KEY"`.
   - **stdio-only MCP clients (e.g. Claude Desktop):** invoke `npx -y mcp-gemini-app` (standalone, zero server) or `node /path/to/gemini-app2api/bin/gemini-gateway mcp` with `GEMINI_GATEWAY_URL` + `GEMINI_GATEWAY_API_KEY`.
-- **Hermes Agent:** Run `hermes model` → **Custom endpoint** (OpenAI-compatible), enter Base URL `http://127.0.0.1:18989/v1` (or the standalone proxy URL below), your API key, and model `gemini-neon` / `gemini-helium` / `gemini-auto`; optionally add the MCP server above for Veo/Lyria/Nano Banana.
+- **Google `@google/genai` & Python `google-genai` SDKs (`/v1beta/models/*`):**
+  - Node.js: `new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { baseUrl: "http://127.0.0.1:18989" } })`
+  - Python: `genai.Client(api_key=..., http_options={"base_url": "http://127.0.0.1:18989"})`
+- **Hermes Agent:** Run `hermes model` → **Custom endpoint** (OpenAI-compatible), enter Base URL `http://127.0.0.1:18989/v1`, your API key, and model `gemini-neon` / `gemini-helium` / `gemini-auto`; optionally attach MCP for Veo/Lyria/Nano Banana.
 - **VS Code Copilot Chat BYOK (`Chat: Manage Language Models` → OpenAI-Compatible):**
   - *Multi-account Gateway:* Base URL `http://127.0.0.1:18989/v1`, Bearer key from **Admin → API keys**.
-  - *Single-account zero-clone proxy (`npx -y mcp-gemini-app proxy`):* default Base URL `http://127.0.0.1:49690/v1`, using the Direct Bridge bearer key printed by `proxy` (not an Admin API key).
-  - Add models `gemini-neon`, `gemini-helium`, or `gemini-auto` with **Tool Calling** and **Vision** enabled.
-- **OpenAI Codex CLI (`~/.codex/config.toml`)** — native `/v1/responses` + namespace tools:
-  ```toml
-  model = "gemini-helium" # or "gemini-neon"
-  model_provider = "gemini_app2api"
-  model_reasoning_summary = "none"
-  web_search = "disabled"
-
-  [model_providers.gemini_app2api]
-  name = "Gemini App2API"
-  base_url = "http://127.0.0.1:18989/v1"
-  env_key = "GEMINI_GATEWAY_KEY"
-  wire_api = "responses"
-  ```
-- **Cline / Kilo Code:** API Provider `OpenAI Compatible`, Base URL `http://127.0.0.1:18989/v1`, Model `gemini-helium` or `gemini-neon`.
-- **Cursor:** Settings → Models → add `gemini-neon` / `gemini-helium` → Override OpenAI Base URL (HTTPS tunnel required if Cursor's cloud relay is active).
-- **Cherry Studio / Open WebUI / OpenAI SDKs:** OpenAI-compatible provider with Base URL `http://127.0.0.1:18989/v1` and models `gemini-neon`, `gemini-carbon`, `gemini-helium`, `gemini-auto`; see [`examples/client.mjs`](examples/client.mjs) and [`examples/client.py`](examples/client.py).
-- **Upstream Relay Hubs (New API, Sub2API, CC Switch):** Configure as an OpenAI-compatible upstream channel using your gateway Bearer key. Follow each hub's base-URL convention (e.g., adaptors such as New API that append `/v1/...` automatically expect the origin `http://<host>:18989` without `/v1`), and use a Docker/LAN reachable host rather than `127.0.0.1` when the hub runs inside a separate container.
+  - *Single-account zero-clone proxy (`npx -y mcp-gemini-app proxy`):* default Base URL `http://127.0.0.1:49690/v1`, using the Direct Bridge bearer key printed by `proxy`.
+  - Add `gemini-neon`, `gemini-helium`, or `gemini-auto` with **Tool Calling** and **Vision** enabled.
+- **Cline / Kilo Code / Cursor / Cherry Studio / Open WebUI / OpenAI SDKs:** OpenAI-compatible provider with Base URL `http://127.0.0.1:18989/v1` and models `gemini-neon`, `gemini-carbon`, `gemini-helium`, `gemini-auto` (Cursor cloud relay requires HTTPS). See [`examples/client.mjs`](examples/client.mjs) and [`examples/client.py`](examples/client.py).
+- **Upstream Relay Hubs (CC Switch, New API, Sub2API):** Drop in as an **Anthropic Messages** provider (`http://127.0.0.1:18989` without `/v1`), **Google Gemini (`/v1beta`)** provider (`http://127.0.0.1:18989` without `/v1beta`), or **OpenAI-compatible** upstream channel (use a Docker/LAN reachable host rather than `127.0.0.1` across separate containers).
 
 </details>
 
@@ -189,11 +238,11 @@ curl -fsS http://127.0.0.1:18989/v1/chat/completions \
 | Model | Role | Native Mode | Advisory `context_window` |
 |---|---|---:|---|
 | **`gemini-neon`** | Gemini 4 Neon flagship Pro reasoning & coding (`gemini-argon` aliases here) | `PRO` (`3`) | `256,000` |
-| **`gemini-carbon`** | Gemini 4 Carbon (Gemini app mode 8); available on eligible Google AI Pro and Ultra accounts (excluded on Free and Plus; actual access is account-dependent). The `256,000` value is the same advisory value as Neon (same app path) and has not been needle-tested for Carbon | `ULTRA` (`8`) | `256,000` |
+| **`gemini-carbon`** | Gemini 4 Carbon (Gemini app mode 8); available on eligible Google AI Pro and Ultra accounts (excluded on Free and Plus; actual access is account-dependent). `256,000` is the same advisory value as Neon and has not been needle-tested for Carbon | `ULTRA` (`8`) | `256,000` |
 | **`gemini-helium`** | FAST (legacy ID: `gemini-hydrogen`) | `FAST` (`1`) | `256,000` |
-| **`gemini-auto`** | Dynamic routing (first-class on Gateway `/v1/*` and all extensions; Free-tier default; legacy `gemini-helium-low` and `gemini-flash-lite` silently alias here). Runs in zero-history temporary chat with `1014` prefix-cache continuation; supports `native_search`; **no thinking control** (no thinking level sent for plain chat). | `Auto` | `128,000` *(extensions; gateway `/v1/models` omits field)* |
+| **`gemini-auto`** | Dynamic routing (first-class on Gateway `/v1/*` and all extensions; Free-tier default; legacy `gemini-helium-low` and `gemini-flash-lite` silently alias here). Zero-history temporary chat + `1014` prefix-cache continuation; supports `native_search`; **no thinking control**. | `Auto` | `128,000` *(extensions; gateway `/v1/models` omits field)* |
 
-**Free-tier accounts** use `gemini-auto` across the gateway and every extension (zero saved history, `1014` prefix cache, no thinking effort control; legacy `gemini-helium-low` and `gemini-flash-lite` silently alias to `gemini-auto`). Extensions automatically resolve Free-tier requests to `gemini-auto`, and the gateway pool never routes explicit `gemini-neon`, `gemini-carbon`, or `gemini-helium` chat requests to confirmed Free accounts (returning `400 MODEL_REQUIRES_PAID_PLAN` when no paid account is in the pool).
+**Free-tier accounts** automatically resolve to `gemini-auto` across all extensions, and the gateway pool never routes explicit `gemini-neon`, `gemini-carbon`, or `gemini-helium` chat requests to confirmed Free accounts (`400 MODEL_REQUIRES_PAID_PLAN` when no paid account is available).
 
 Empirical `GetUsageInfo` observations on Gemini AI Pro accounts (`neon_pro_policy`; not official Google SLA figures):
 
@@ -207,7 +256,7 @@ Empirical `GetUsageInfo` observations on Gemini AI Pro accounts (`neon_pro_polic
 
 ---
 
-## Why Gemini App2API?
+## How It Compares & Fits In
 
 <p align="center">
   <img src="docs/assets/mgga.jpg" alt="MGGA — GigaChad Gemini Model vs Derpy Consumer App Harness" width="320" />
@@ -215,17 +264,18 @@ Empirical `GetUsageInfo` observations on Gemini AI Pro accounts (`neon_pro_polic
   <sub><strong>MGGA — Make Gemini Great Again:</strong> Free frontier Gemini models from a consumer chat harness into real engineering tools.</sub>
 </p>
 
-| Dimension | **Gemini App2API** | Web / Cookie Scrapers | Cloud Code OAuth Proxies | Desktop Injection / MITM |
-|---|---|---|---|---|
-| **Transport & Auth** | Pure Node.js native HTTP/2 (`ProcessQuery`) + standard Google OAuth (`0600` local state) | Browser cookies / web session scraping | Cloud Code / IDE OAuth endpoints | Binary hooks / local MITM |
-| **Model Fidelity** | Verified model attribution (fails closed on silent downgrades), `1014` RAM prefix cache | Attribution & downgrade checks vary by implementation | Primarily text/code endpoints; Gemini App modes differ | Single active desktop GUI |
-| **Agent & Media** | 256 validated tools, hallucinated tool-result suppression, `incomplete: true`, **Nano Banana + Lyria 3.5 + Veo MP4/GIF + parallel PDF/media** | Multi-turn tool & multi-file reliability vary by implementation | Native multimedia (Veo/Lyria/Nano Banana) not universally supported | Consumer UI limits |
-| **Footprint & Privacy** | Node.js `>= 22`, **`0` production npm deps**, zero disk prompt logs, request-triggered best-effort auto-delete | Playwright / Python / Go cookie-renewal stacks | External router daemons | OS & binary version locked |
+| Tool / Approach | Primary Role | How Gemini App2API Differs or Complements It |
+|---|---|---|
+| **Gemini App2API** *(this project)* | Direct Gemini App HTTP/2 (`ProcessQuery`) gateway + 6 standalone plugins/CLI | **4 protocols** (`/v1/*`, `/v1/messages`, `/v1beta`, `/mcp`), **0 runtime deps**, fail-closed model attribution, `1014` RAM prefix cache, and native **Nano Banana + Lyria 3.5 + Veo MP4/GIF + parallel PDF/media** |
+| **CLIProxyAPI / Cloud Code proxies** | Multi-provider CLI/IDE OAuth relays | Different upstream & model family: Cloud Code/IDE OAuth focuses on text/code; Gemini App2API targets consumer **Gemini App** tiers & native multimedia (Veo/Lyria/Nano Banana) |
+| **New API / Sub2API / CC Switch** | Central API hubs & billing/profile switchers | **Complementary:** plug Gemini App2API in as an OpenAI, Anthropic (`/v1/messages`), or Gemini (`/v1beta`) upstream channel behind your existing hub |
+| **LiteLLM / claude-code-router** | Multi-vendor API-key routers | Built for pay-per-token API keys; Gemini App2API uses direct consumer Gemini OAuth and also ships zero-server in-process plugins (`Pi`, `OpenClaw`, `OpenCode/Magpie`, `Antigravity`, `MCP`, `CLI`) |
+| **Web / Cookie Scrapers** | Browser-session / Playwright wrappers | Requires cookie renewal / browser runtimes and varies on tool/downgrade checks; Gemini App2API uses pure Node.js HTTP/2 OAuth (`0600` local state) with verified model attribution |
 
-**Highlights:**
+**Engineering Highlights:**
 - **Resilient HTTP/2 & Proxy Support:** `15s` HTTP/2 `PING` + TCP keepalives, zero-dependency `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` `CONNECT` tunneling, retryable `503 SERVER_SHUTDOWN` restarts, and bounded automatic recovery.
-- **Built for Long E2E & Agent Loops:** Up to `256` caller tool declarations (`512 KiB` / `16,384` nodes), structured outputs (`json_schema` / `json_object`), opt-in `native_search` citations, native multimedia generation (`POST /v1/images/generations`, `POST /v1/music/generations`, `POST /v1/videos/generations` for MP4/GIF & I2V, MCP `gemini_generate_*`, CLI `image`/`music`/`video`), and parallel HTTP/2 multimodal uploads for PNG/JPEG/WebP/GIF, audio, video, and native PDF (`256` attachments / `20 MiB` per file + per-account in-memory `blobId` caching).
-- **Zero-Dependency Security & Trilingual Console:** `0700`/`0600` private state, `scrypt` admin auth, SHA-256 key vault, CSRF/Origin guards, one-click `POST /mcp` toggle, one-click redacted bug-report bundle, Request Explorer with prefix-cache/status filtering, and live per-account × per-model telemetry with local-timezone reset countdowns (`English` / `繁體中文` / `简体中文`, zero prompt logging).
+- **Built for Long E2E & Agent Loops:** Up to `256` caller tool declarations (`512 KiB` / `16,384` nodes), structured outputs (`json_schema` / `json_object`), opt-in `native_search` citations, native multimedia generation (`/v1/{images,music,videos}/generations`, MCP `gemini_generate_*`, CLI `image`/`music`/`video`), and parallel HTTP/2 multimodal uploads (`256` attachments / `20 MiB` per file + per-account in-memory `blobId` caching).
+- **Zero-Dependency Security & Trilingual Console:** `0700`/`0600` private state, `scrypt` admin auth, SHA-256 key vault, CSRF/Origin guards, one-click `POST /mcp` toggle, one-click redacted bug-report bundle, Request Explorer with prefix-cache/protocol/status filtering, and live per-account × per-model telemetry with local-timezone reset countdowns (`English` / `繁體中文` / `简体中文`, zero prompt logging).
 
 <details>
 <summary><strong>More Console Screenshots (Light Theme &amp; Mobile 繁體中文)</strong></summary>

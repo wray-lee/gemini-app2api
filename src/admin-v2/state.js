@@ -3,7 +3,10 @@
 import { bindLangState, L, t } from './i18n.js';
 
 const $ = id => document.getElementById(id);
-const DEMO = new URLSearchParams(location.search).get('demo') === '1';
+const STATIC_DEMO =
+  /(?:^|\.)github\.io$/i.test(location.hostname || '') ||
+  Boolean(document.querySelector?.('meta[name="gemini-admin-static-demo"][content="1"]'));
+const DEMO = STATIC_DEMO || new URLSearchParams(location.search).get('demo') === '1';
 const pref = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* Storage is optional. */ } };
 const savedLang = pref('gemini_lang') || '';
@@ -40,6 +43,7 @@ const editableSettings = ['timeoutMs', 'maxConcurrent', 'maxRequestImages', 'que
 // Acyclic callback registry populated by higher-level modules at module load time.
 const hooks = {
   demoApi: null,
+  syncDemoPrivacy: () => {},
   render: () => {},
   updateContent: () => {},
   refresh: () => Promise.resolve(),
@@ -233,12 +237,17 @@ function brandMark() {
 function versionTag() {
   const raw = String(S.overview?.version || '').trim();
   if (!raw) return '';
+  if (raw === 'demo') return 'demo';
   return raw.startsWith('v') ? raw : `v${raw}`;
 }
 function brand(showVersion = false) { const v = showVersion ? versionTag() : ''; return el('div', { class: 'brand' }, brandMark(), el('div', {}, el('strong', {}, 'Gemini App2API'), el('small', {}, L('Operations console', '營運管理台'))), v && el('span', { class: 'version-pill' }, v)); }
 
-function gatewayBaseUrl() { return location.protocol === 'file:' ? 'http://127.0.0.1:18989/v1' : `${location.origin}/v1`; }
-function gatewayMcpUrl() { return location.protocol === 'file:' ? 'http://127.0.0.1:18989/mcp' : `${location.origin}/mcp`; }
+function gatewayOrigin(fallback = 'http://127.0.0.1:18989') {
+  if (STATIC_DEMO) return 'http://127.0.0.1:18989';
+  return location.protocol === 'file:' ? fallback : location.origin;
+}
+function gatewayBaseUrl() { return `${gatewayOrigin('http://127.0.0.1:18989')}/v1`; }
+function gatewayMcpUrl() { return `${gatewayOrigin('http://127.0.0.1:18989')}/mcp`; }
 function mcpEndpointEnabled() { return (S.settings?.mcpEnabled ?? S.overview?.settings?.mcpEnabled) !== false; }
 
 const accountName = id => (S.accounts || S.overview?.accounts || []).find(a => a.id === id)?.label || id || '—';
@@ -277,9 +286,17 @@ function quotaRefreshBlockReason(a) {
   return '';
 }
 
-const NORMAL_REQUEST_PATHS = ['/v1/chat/completions', '/v1/responses', '/v1/images/generations', '/v1/music/generations', '/v1/videos/generations', '/mcp'];
-const KNOWN_REQUEST_PATHS = ['/v1/models', ...NORMAL_REQUEST_PATHS];
-const isNormalRequest = r => NORMAL_REQUEST_PATHS.includes(typeof r?.path === 'string' ? r.path.split(/[?#]/, 1)[0] : '');
+const GEMINI_MODEL_PATH_RE = /^\/v1beta\/models\/[^/:?#]+(?::(generateContent|streamGenerateContent|countTokens))?$/;
+function normalizeKnownRequestPath(rawPath) {
+  if (typeof rawPath !== 'string') return '';
+  const clean = rawPath.split(/[?#]/, 1)[0];
+  const match = GEMINI_MODEL_PATH_RE.exec(clean);
+  if (!match) return clean;
+  return match[1] ? `/v1beta/models:${match[1]}` : '/v1beta/models';
+}
+const NORMAL_REQUEST_PATHS = ['/v1/chat/completions', '/v1/responses', '/v1/messages', '/v1beta/models:generateContent', '/v1beta/models:streamGenerateContent', '/v1/images/generations', '/v1/music/generations', '/v1/videos/generations', '/mcp'];
+const KNOWN_REQUEST_PATHS = ['/v1/models', '/v1beta/models', ...NORMAL_REQUEST_PATHS, '/v1/messages/count_tokens', '/v1beta/models:countTokens'];
+const isNormalRequest = r => NORMAL_REQUEST_PATHS.includes(normalizeKnownRequestPath(r?.path));
 function modelEvidence(accounts = []) {
   const result = { verified: 0, rejected: 0, unverified: 0, latestVerifiedAt: null };
   let latest = 0;
@@ -308,7 +325,7 @@ const descriptions = {
   accounts: () => L('Check plans, usage and chat history across your accounts.', '查看各帳戶的訂閱、用量和對話記錄設定。', '查看各账户的订阅、用量和对话历史记录设置。'),
   sessions: () => L('Follow sticky account assignments and recorded routing changes.', '追蹤固定帳戶分配及已記錄的路由變更。'),
   requests: () => L('Inspect recent outcomes. Request metadata only; never prompts or replies.', '檢視近期結果。僅顯示請求中繼資料，不含提示詞或回覆。'),
-  models: () => L('Connect your app using the OpenAI-compatible API.', '透過 OpenAI 相容 API 連接你的應用程式。'),
+  models: () => L('Connect via OpenAI (/v1), Anthropic (/v1/messages), Google Gemini (/v1beta), or MCP (/mcp).', '透過 OpenAI（/v1）、Anthropic（/v1/messages）、Google Gemini（/v1beta）或 MCP（/mcp）連接應用程式。', '通过 OpenAI（/v1）、Anthropic（/v1/messages）、Google Gemini（/v1beta）或 MCP（/mcp）连接应用。'),
   playground: () => L('Send a message and check the response.', '發送訊息，檢查模型回應。'),
   keys: () => L('Credentials for API clients, separate from your admin session.', '供 API 客戶端使用的憑證，與管理員登入階段分開。'),
   'prefix-cache': () => L('Inspect live in-memory continuation handles per account and clear RAM entries manually.', '檢視各帳戶即時記憶體續接游標，並手動清理記憶體項目。', '查看各账户实时内存续接游标，并手动清理内存条目。'),
@@ -528,8 +545,97 @@ function labelDialog(title, description, value, submitText, action) {
 }
 async function mutationDone(message = t('saved')) { closeDialog(); toast(DEMO ? `${t('demo')} · ${message}` : message); await hooks.refresh(); }
 
+// gemini-auto lets upstream Auto decide thinking (caller hints are omitted).
+function playgroundThinkingLevel(model) { return model === 'gemini-auto' ? null : 2; }
+function claudeCodeSnippet(origin, model = 'gemini-neon') {
+  const cleanOrigin = String(origin || '').replace(/\/v1(?:beta)?\/?$/, '').replace(/\/+$/, '');
+  const head = L(
+    '# Claude Code / Anthropic /v1/messages (appends /v1/messages automatically — omit /v1)',
+    '# Claude Code / Anthropic /v1/messages（會自動附加 /v1/messages，切勿加上 /v1）',
+    '# Claude Code / Anthropic /v1/messages（会自动附加 /v1/messages，切勿加上 /v1）',
+  );
+  const aliases = L(
+    '# Also maps: claude-opus-* / claude-sonnet-* -> gemini-neon · claude-haiku-* -> gemini-helium',
+    '# 亦自動對應：claude-opus-* / claude-sonnet-* -> gemini-neon · claude-haiku-* -> gemini-helium',
+    '# 也自动映射：claude-opus-* / claude-sonnet-* -> gemini-neon · claude-haiku-* -> gemini-helium',
+  );
+  return `${head}\n${aliases}\nexport ANTHROPIC_BASE_URL=${JSON.stringify(cleanOrigin)}\nexport ANTHROPIC_AUTH_TOKEN="\${GEMINI_GATEWAY_KEY:-<YOUR_GATEWAY_API_KEY>}"\nexport ANTHROPIC_MODEL=${JSON.stringify(model || 'gemini-neon')}\nclaude`;
+}
+function geminiCliSnippet(origin, model = 'gemini-neon') {
+  const cleanOrigin = String(origin || '').replace(/\/v1(?:beta)?\/?$/, '').replace(/\/+$/, '');
+  const head = L(
+    '# Gemini CLI / Google Gemini /v1beta (appends /v1beta/models/... automatically — do NOT append /v1 or /v1beta)',
+    '# Gemini CLI / Google Gemini /v1beta（會自動附加 /v1beta/models/...，切勿加上 /v1 或 /v1beta）',
+    '# Gemini CLI / Google Gemini /v1beta（会自动附加 /v1beta/models/...，切勿加上 /v1 或 /v1beta）',
+  );
+  const aliases = L(
+    '# Auto-aliases on /v1beta: gemini-2.5-pro -> gemini-neon · gemini-2.5-flash -> gemini-helium · gemini-2.5-flash-lite -> gemini-auto',
+    '# /v1beta 自動對應：gemini-2.5-pro -> gemini-neon · gemini-2.5-flash -> gemini-helium · gemini-2.5-flash-lite -> gemini-auto',
+    '# /v1beta 自动映射：gemini-2.5-pro -> gemini-neon · gemini-2.5-flash -> gemini-helium · gemini-2.5-flash-lite -> gemini-auto',
+  );
+  const sdk = `# @google/genai SDK: new GoogleGenAI({ apiKey: process.env.GEMINI_GATEWAY_KEY, httpOptions: { baseUrl: ${JSON.stringify(cleanOrigin)} } })`;
+  return `${head}\n${aliases}\n${sdk}\nexport GOOGLE_GEMINI_BASE_URL=${JSON.stringify(cleanOrigin)}\nexport GEMINI_API_KEY="\${GEMINI_GATEWAY_KEY:-<YOUR_GATEWAY_API_KEY>}"\ngemini -m ${JSON.stringify(model || 'gemini-neon')}`;
+}
+function presetSnippetText(preset = S.preset) {
+  const base = gatewayBaseUrl(), origin = base.replace(/\/v1\/?$/, '');
+  if (preset === 'claude') return claudeCodeSnippet(origin, 'gemini-neon');
+  if (preset === 'gemini') return geminiCliSnippet(origin, 'gemini-neon');
+  if (preset === 'cline') {
+    return `// Plan / Daily Flagship: gemini-neon (256k Pro · ~1.6-2x quota; gemini-argon aliases here)\n// Fast / High-Volume:    gemini-helium (256k · ~2x faster)\n// Google AI Pro / Ultra: gemini-carbon\n{\n  "apiProvider": "openai",\n  "openAiBaseUrl": ${JSON.stringify(base)},\n  "openAiModelId": "gemini-neon"\n}`;
+  }
+  if (preset === 'mcp') {
+    return JSON.stringify({ mcpServers: { 'gemini-app': { type: 'http', url: gatewayMcpUrl(), headers: { Authorization: 'Bearer ${GEMINI_GATEWAY_KEY}' } } } }, null, 2);
+  }
+  if (preset === 'curl') {
+    return `curl ${JSON.stringify(`${base}/chat/completions`)} \\\n  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"gemini-neon","messages":[{"role":"user","content":"Hi"}]}'`;
+  }
+  return `model = "gemini-neon" # 256k Pro (~1.6-2x quota vs gemini-helium)\nmodel_provider = "gemini_app2api"\n[model_providers.gemini_app2api]\nbase_url = ${JSON.stringify(base)}\nenv_key = "GEMINI_GATEWAY_KEY"\nwire_api = "responses"`;
+}
+function snippet() {
+  const origin = gatewayOrigin('<GATEWAY_ORIGIN>');
+  const base = `${origin}/v1`, mcpUrl = `${origin}/mcp`;
+  const model = S.clientModel || '<MODEL_ID>';
+  const thinkingLevel = playgroundThinkingLevel(model);
+  if (S.snippet === 'claude') return claudeCodeSnippet(origin, S.clientModel || 'gemini-neon');
+  if (S.snippet === 'gemini') return geminiCliSnippet(origin, S.clientModel || 'gemini-neon');
+  if (S.snippet === 'python') return `import os\nfrom openai import OpenAI\n\nclient = OpenAI(\n    base_url=${JSON.stringify(base)},\n    api_key=os.environ["GEMINI_GATEWAY_KEY"],\n)\nresponse = client.chat.completions.create(\n    model=${JSON.stringify(model)},\n    messages=[{"role": "user", "content": "Hello"}],${thinkingLevel !== null ? `\n    extra_body={"thinking_level": ${thinkingLevel}},` : ''}\n)\nprint(response.choices[0].message.content)`;
+  if (S.snippet === 'javascript') return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: ${JSON.stringify(base)},\n  apiKey: process.env.GEMINI_GATEWAY_KEY,\n});\nconst response = await client.chat.completions.create({\n  model: ${JSON.stringify(model)},\n  messages: [{ role: "user", content: "Hello" }],${thinkingLevel !== null ? `\n  thinking_level: ${thinkingLevel},` : ''}\n});\nconsole.log(response.choices[0].message.content);`;
+  if (S.snippet === 'mcp-http') return JSON.stringify({ mcpServers: { 'gemini-app': { type: 'http', url: mcpUrl, headers: { Authorization: 'Bearer ${GEMINI_GATEWAY_KEY}' } } } }, null, 2);
+  if (S.snippet === 'mcp-stdio') {
+    return JSON.stringify({ mcpServers: { 'gemini-app': { command: 'node', args: ['/absolute/path/to/gemini-app2api/bin/gemini-gateway', 'mcp'], env: { GEMINI_GATEWAY_URL: origin, GEMINI_GATEWAY_API_KEY: '${GEMINI_GATEWAY_KEY}' } } } }, null, 2);
+  }
+  return `curl ${JSON.stringify(`${base}/chat/completions`)} \\\n  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ model, messages: [{ role: 'user', content: 'Hello' }], ...(thinkingLevel !== null ? { thinking_level: thinkingLevel } : {}) }, null, 2).replace(/'/g, "'\\''")}'`;
+}
+function clientSnippetHelp(snippetType = S.snippet, model = S.clientModel) {
+  if (snippetType === 'claude') {
+    return L(
+      'Claude Code (Anthropic /v1/messages) · ANTHROPIC_BASE_URL must be the gateway origin without /v1 because Claude Code and Anthropic SDKs append /v1/messages automatically. Route-scoped claude-opus-*, claude-sonnet-*, and claude-haiku-* aliases also map automatically.',
+      'Claude Code（Anthropic /v1/messages）· Claude Code 與 Anthropic SDK 會自動附加 /v1/messages，因此 ANTHROPIC_BASE_URL 必須為不含 /v1 的閘道根網址；claude-opus-*、claude-sonnet-* 與 claude-haiku-* 亦會自動對應。',
+      'Claude Code（Anthropic /v1/messages）· Claude Code 与 Anthropic SDK 会自动附加 /v1/messages，因此 ANTHROPIC_BASE_URL 必须为不含 /v1 的网关根地址；claude-opus-*、claude-sonnet-* 与 claude-haiku-* 也会自动映射。',
+    );
+  }
+  if (snippetType === 'gemini') {
+    return L(
+      'Gemini CLI & @google/genai (Google Gemini /v1beta) · Set GOOGLE_GEMINI_BASE_URL (or httpOptions.baseUrl) to the gateway origin without /v1 or /v1beta; SDKs append /v1beta/models/... automatically. Authenticates via x-goog-api-key or Bearer, and aliases gemini-2.5-pro -> gemini-neon and gemini-2.5-flash -> gemini-helium.',
+      'Gemini CLI 與 @google/genai（Google Gemini /v1beta）· 請將 GOOGLE_GEMINI_BASE_URL（或 httpOptions.baseUrl）設為不含 /v1 或 /v1beta 的閘道根網址；SDK 會自動附加 /v1beta/models/...。支援 x-goog-api-key 或 Bearer 金鑰，並自動將 gemini-2.5-pro 對應至 gemini-neon、gemini-2.5-flash 對應至 gemini-helium。',
+      'Gemini CLI 与 @google/genai（Google Gemini /v1beta）· 请将 GOOGLE_GEMINI_BASE_URL（或 httpOptions.baseUrl）设为不含 /v1 或 /v1beta 的网关根地址；SDK 会自动附加 /v1beta/models/...。支持 x-goog-api-key 或 Bearer 密钥，并自动将 gemini-2.5-pro 映射至 gemini-neon、gemini-2.5-flash 映射至 gemini-helium。',
+    );
+  }
+  if (snippetType === 'mcp-http') {
+    return L('Streamable HTTP MCP JSON (Claude Code / Cursor / Windsurf / Cline) · exposes ask_gemini, gemini_search, and gemini_quota via Bearer API keys. VS Code uses top-level "servers" and Codex CLI uses [mcp_servers.gemini_app] TOML; replace ${GEMINI_GATEWAY_KEY} if your client does not expand env vars.', 'Streamable HTTP MCP 嚴格 JSON（適用 Claude Code / Cursor / Windsurf / Cline）· 透過 Bearer API 金鑰提供 ask_gemini、gemini_search 與 gemini_quota。VS Code 須改用頂層 "servers"，Codex CLI 須使用 [mcp_servers.gemini_app] TOML；若客戶端不支援環境變數展開請自行替換。');
+  }
+  if (snippetType === 'mcp-stdio') {
+    return L('stdio MCP bridge (e.g. Claude Desktop) · point args[0] to your local deployed gemini-app2api/bin/gemini-gateway path. Forwards JSON-RPC over stdin/stdout to POST /mcp using GEMINI_GATEWAY_URL + GEMINI_GATEWAY_API_KEY.', 'stdio MCP 橋接（如 Claude Desktop）· 請將 args[0] 改為你本機部署的 gemini-app2api/bin/gemini-gateway 絕對路徑，透過 stdin/stdout 轉發 JSON-RPC 至 POST /mcp。');
+  }
+  if (playgroundThinkingLevel(model) === null) {
+    return L('Chat Completions example · gemini-auto lets Gemini choose mode and thinking level automatically (no thinking_level hint is sent). The resolved level must be read from the actual response.', 'Chat Completions 範例 · gemini-auto 由 Gemini 自動決定模式與思考深度（不發送 thinking_level 提示）。實際 resolved level 須以真實回應為準。', 'Chat Completions 示例 · gemini-auto 由 Gemini 自动决定模式与思考深度（不发送 thinking_level 提示）。实际 resolved level 须以真实响应为准。');
+  }
+  return L('Chat Completions example · requested thinking level 2. The resolved level must be read from the actual response, not assumed.', 'Chat Completions 範例 · 請求 thinking level 2。實際 resolved level 須以真實回應為準，不應假定相同。');
+}
+
 export {
   $,
+  STATIC_DEMO,
   DEMO,
   pref,
   savePref,
@@ -577,6 +683,7 @@ export {
   brandMark,
   versionTag,
   brand,
+  gatewayOrigin,
   gatewayBaseUrl,
   gatewayMcpUrl,
   mcpEndpointEnabled,
@@ -591,8 +698,16 @@ export {
   accountStatus,
   accountIdentity,
   quotaRefreshBlockReason,
+  NORMAL_REQUEST_PATHS,
   KNOWN_REQUEST_PATHS,
+  normalizeKnownRequestPath,
   isNormalRequest,
+  playgroundThinkingLevel,
+  claudeCodeSnippet,
+  geminiCliSnippet,
+  presetSnippetText,
+  snippet,
+  clientSnippetHelp,
   modelEvidence,
   modelEvidenceLabel,
   localRoutingState,

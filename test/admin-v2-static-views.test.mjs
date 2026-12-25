@@ -538,6 +538,17 @@ test('Carbon is the fourth model: demo lists it, plan-gated on Free/Plus with it
   assert.equal((cline.match(/gemini-carbon/g) || []).length, 1);
   assert.match(f.presetSnippetText('codex'), /^model = "gemini-neon"/);
   assert.doesNotMatch(f.presetSnippetText('curl'), /carbon/);
+  for (const [lang, needle] of [['en', /appends \/v1\/messages/], ['zh-HK', /切勿加上 \/v1/], ['zh-CN', /自动附加 \/v1\/messages/]]) {
+    f.S.lang = lang; f.S.snippet = 'claude'; f.S.clientModel = '';
+    for (const s of [f.presetSnippetText('claude'), f.snippet()]) {
+      assert.match(s, needle); assert.match(s, /ANTHROPIC_BASE_URL="http:\/\/fixture\.invalid"\n[\s\S]*<YOUR_GATEWAY_API_KEY>[\s\S]*ANTHROPIC_MODEL="gemini-neon"/);
+      assert.match(s, /claude-opus-\*.*claude-sonnet-\*.*claude-haiku-\*/); assert.doesNotMatch(s, /\/v1\/v1|fixture\.invalid\/v1/);
+    }
+  }
+  const vals = n => [n?.value, ...(n?.children || []).flatMap(vals)].filter(v => typeof v === 'string' && v.startsWith('http://'));
+  for (const [tab, exp] of [['curl', 'http://fixture.invalid/v1'], ['claude', 'http://fixture.invalid']]) {
+    f.S.authenticated = true; f.S.route = 'models'; f.S.snippet = tab; f.S.starPromptDismissed = false; f.dismissStarPrompt(); assert.deepEqual(vals(f.nodesById.get('app')), [exp, 'http://fixture.invalid/mcp']);
+  }
   // Five telemetry cards never leave an orphan: 2 columns by default with an spanning last card,
   // one row of five on very wide windows.
   assert.match(css, /\.telemetry-grid \{\s*display: grid;\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
@@ -638,6 +649,11 @@ test('request explorer filters (endpoint, prefixCache, 429/4xx/5xx, sort, label 
   f.S.filters.prefixCache = '';
   f.S.filters.sort = 'slowest'; assert.deepEqual(plain(f.filteredRequests().map(r => r.id)), ['r3', 'r2', 'r5', 'r1', 'r4']);
   f.S.filters.sort = 'fastest'; assert.deepEqual(plain(f.filteredRequests().map(r => r.id)), ['r4', 'r1', 'r5', 'r2', 'r3']);
+  f.S.filters.sort = 'newest'; f.S.filters.endpoint = 'messages';
+  f.S.overview.requests.push({ id: 'r6', at: '2026-12-23T01:06:00Z', path: '/v1/messages?beta=1', status: 200 }, { id: 'r7', at: '2026-12-23T01:07:00Z', path: '/v1/messages/count_tokens', status: 200 });
+  assert.deepEqual(plain(f.filteredRequests().map(r => [r.id, r.path])), [['r7', '/v1/messages/count_tokens'], ['r6', '/v1/messages']]);
+  assert.equal(f.isNormalRequest({ path: '/v1/messages?beta=1' }), true); assert.equal(f.isNormalRequest({ path: '/v1/messages/count_tokens' }), false);
+  assert.ok(f.makeDemo().requests.some(r => r.path === '/v1/messages'));
 
   // Redacted bug report strips secrets, Google OAuth tokens, raw UA canary, prefixCache.accounts & account IDs
   const md = f.formatRedactedBugReport({

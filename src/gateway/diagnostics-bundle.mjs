@@ -6,12 +6,19 @@ const SAFE_PREFIX_CACHE_STATUSES = new Set(['hit', 'miss', 'seed', 'bypass', 'fa
 const SAFE_KNOWN_PATHS = new Set([
   '/v1/chat/completions',
   '/v1/responses',
+  '/v1/messages',
+  '/v1/messages/count_tokens',
   '/v1/models',
   '/v1/images/generations',
   '/v1/music/generations',
   '/v1/videos/generations',
+  '/v1beta/models',
+  '/v1beta/models:generateContent',
+  '/v1beta/models:streamGenerateContent',
+  '/v1beta/models:countTokens',
   '/mcp',
 ]);
+const GEMINI_MODEL_ENDPOINT_RE = /^\/v1beta\/models\/[^/:?#]+(?::(generateContent|streamGenerateContent|countTokens))?$/;
 
 function safeCode(value) {
   return typeof value === 'string' && CODE_RE.test(value) ? value : null;
@@ -26,7 +33,12 @@ function safeToken(value) {
 function safePath(value) {
   if (typeof value !== 'string' || !value) return null;
   const clean = value.split(/[?#]/, 1)[0];
-  return SAFE_KNOWN_PATHS.has(clean) ? clean : '[other endpoint]';
+  if (SAFE_KNOWN_PATHS.has(clean)) return clean;
+  const geminiMatch = GEMINI_MODEL_ENDPOINT_RE.exec(clean);
+  if (geminiMatch) {
+    return geminiMatch[1] ? `/v1beta/models:${geminiMatch[1]}` : '/v1beta/models';
+  }
+  return '[other endpoint]';
 }
 
 function classifyHost(host) {

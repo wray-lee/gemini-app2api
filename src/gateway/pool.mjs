@@ -76,6 +76,8 @@ export const DEFAULT_DOWNGRADE_BACKOFF_SCHEDULE_MS = Object.freeze([4000, 9000])
 export const MAX_DOWNGRADE_BACKOFF_RETRIES = 2;
 const DEFAULT_DOWNGRADE_BACKOFF_JITTER = 0.15;
 const MIN_DEADLINE_HEADROOM_MS = 5000;
+const QUOTA_FRESHNESS_MAX_AGE_MS = 30 * 60 * 1000;
+const QUOTA_TOP_BAND_PERCENT = 5;
 
 function computeBackoffDelayMs(attemptIndex, scheduleMs, jitter, random = Math.random) {
   const base = scheduleMs[Math.min(attemptIndex, scheduleMs.length - 1)] ?? 4000;
@@ -365,6 +367,31 @@ export class AccountPool {
     const excludeClearing = eligibility?.excludeClearing !== false;
     return this.accounts.list().filter(a => this.#isStructurallyEligible(a, model, eligibility) && (!excludeClearing || !this.#isAccountClearing(a.id)) && this.stats(a.id).inFlight < 2 && !this.#isPaced(a.id, model, now));
   }
+  #freshRemainingQuotaPercent(account, now) {
+    const q = account?.quota;
+    if (!q || q.source !== "official" || q.status !== "ok" || !Array.isArray(q.usageRows) || q.usageRows.length === 0) {
+      return null;
+    }
+    const rawUpdatedAt = q.usageUpdatedAt || q.updatedAt || "";
+    const snapshotMs = typeof rawUpdatedAt === "string" ? Date.parse(rawUpdatedAt) : Number.NaN;
+    if (!Number.isFinite(snapshotMs) || Math.abs(now - snapshotMs) > QUOTA_FRESHNESS_MAX_AGE_MS) {
+      return null;
+    }
+    let minRemaining = Infinity;
+    for (const row of q.usageRows) {
+      if (!row || typeof row !== "object") continue;
+      if (row.timestampMeaning === "window_refresh" && typeof row.providerTimestamp === "string" && row.providerTimestamp) {
+        const refreshMs = Date.parse(row.providerTimestamp);
+        if (Number.isFinite(refreshMs) && refreshMs <= now) continue;
+      }
+      const pct = row.providerPercent;
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) continue;
+      if (row.percentMeaning !== "used" && row.percentMeaning !== "remaining") continue;
+      const remaining = Math.min(100, Math.max(0, row.percentMeaning === "remaining" ? pct : 100 - pct));
+      if (remaining < minRemaining) minRemaining = remaining;
+    }
+    return minRemaining <= 100 ? minRemaining : null;
+  }
   #selectAccount(choices, { preferredAccountId = null, fallbackPreferredAccountId = null, avoidAccountId = null, preferTierOrder = null } = {}) {
     if (!choices.length) return null;
     // Preserve active session / prefix-cache affinity before applying tier preference,
@@ -392,6 +419,19 @@ export class AccountPool {
       }
       candidates = candidates.filter(acc => this.#tierRank(acc, preferTierOrder) === minRank);
       tierCursorKey = `${preferTierOrder}:${minRank}`;
+    }
+    if (candidates.length > 1 && candidates.some(acc => acc?.quota?.source === "official" && acc.quota.status === "ok" && Array.isArray(acc.quota.usageRows) && acc.quota.usageRows.length > 0)) {
+      const now = this.now();
+      let maxKnown = -Infinity;
+      const rawScores = candidates.map(acc => {
+        const score = this.#freshRemainingQuotaPercent(acc, now);
+        if (score !== null && score > maxKnown) maxKnown = score;
+        return score;
+      });
+      if (maxKnown >= 0) {
+        const threshold = maxKnown - QUOTA_TOP_BAND_PERCENT - 1e-9;
+        candidates = candidates.filter((_, i) => (rawScores[i] ?? maxKnown) >= threshold);
+      }
     }
     if (tierCursorKey !== null) {
       const idx = this.#tierCursors.get(tierCursorKey) ?? 0;

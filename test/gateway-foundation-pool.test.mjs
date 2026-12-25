@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { Accounts } from "../src/gateway/accounts.mjs";
 import { AccountPool } from "../src/gateway/pool.mjs";
 import { storeFor, syntheticProfile, fakeAccounts } from "./helpers/gateway-foundation-helpers.mjs";
+import { officialSub } from "./helpers/gateway-subscription-helpers.mjs";
 
 test("account refresh is deduplicated and secrets never appear in public list", async (t) => {
   const s = storeFor(t);
@@ -279,4 +280,147 @@ test("AccountPool skips session map persistence when sessionId is absent, mainta
   assert.equal(recovered.result, "recovered-on-b");
   assert.equal(recovered.accountId, "b");
   assert.deepEqual(seenAccounts, [{ id: "a", failover: false }, { id: "b", failover: true }]);
+});
+
+test("quota-aware within-tier selection prefers higher remaining quota and round-robins across the 5% top band", async () => {
+  const nowMs = Date.parse("2026-12-24T12:00:00.000Z");
+  const freshAt = "2026-12-24T11:50:00.000Z";
+  const futureReset = "2026-12-24T16:00:00.000Z";
+  const proSub = officialSub(2, freshAt);
+  const quota = (usageRows) => ({ source: "official", status: "ok", usageUpdatedAt: freshAt, usageRows });
+  const list = [
+    { id: "pro-15", enabled: true, status: "ready", subscription: proSub, quota: quota([{ label: "Current usage", providerPercent: 85, percentMeaning: "used", providerTimestamp: futureReset, timestampMeaning: "window_refresh" }]) },
+    { id: "pro-80", enabled: true, status: "ready", subscription: proSub, quota: quota([{ label: "Current usage", providerPercent: 20, percentMeaning: "used", providerTimestamp: futureReset, timestampMeaning: "window_refresh" }]) },
+    { id: "pro-75", enabled: true, status: "ready", subscription: proSub, quota: quota([
+      { label: "Current usage", providerPercent: 90, percentMeaning: "remaining", providerTimestamp: futureReset, timestampMeaning: "window_refresh" },
+      { label: "Weekly limit", providerPercent: 75, percentMeaning: "remaining", providerTimestamp: futureReset, timestampMeaning: "window_refresh" },
+    ]) },
+    { id: "pro-74", enabled: true, status: "ready", subscription: proSub, quota: quota([{ label: "Current usage", providerPercent: 26, percentMeaning: "used", providerTimestamp: futureReset, timestampMeaning: "window_refresh" }]) },
+  ];
+  const pool = new AccountPool({ list: () => list }, { now: () => nowMs, allowQuotaFailover: true });
+  const picked = [];
+  for (let i = 0; i < 4; i++) {
+    const out = await pool.run({ owner: "caller", model: "gemini-neon" }, async (id) => id);
+    picked.push(out.accountId);
+  }
+  assert.deepEqual(picked, ["pro-80", "pro-75", "pro-80", "pro-75"]);
+
+  // On 429 failover, healthy/mid peers (80%, 75%, 74%) are all tried before depleted 15%.
+  const attempted = [];
+  const failoverOut = await pool.run({ owner: "caller", model: "gemini-neon" }, async (id) => {
+    attempted.push(id);
+    if (id !== "pro-15") throw Object.assign(new Error("quota"), { status: 429, code: "NATIVE_QUOTA_EXHAUSTED" });
+    return id;
+  });
+  assert.equal(failoverOut.accountId, "pro-15");
+  assert.equal(attempted.length, 4);
+  assert.equal(attempted[0], "pro-80");
+  assert.equal(attempted[3], "pro-15");
+});
+
+test("unknown-quota accounts enter rotation at parity with healthy peers while depleted peers stay deprioritized", () => {
+  const nowMs = Date.parse("2026-12-24T12:00:00.000Z");
+  const freshAt = "2026-12-24T11:55:00.000Z";
+  const futureReset = "2026-12-24T15:00:00.000Z";
+  const usedQuota = (pct) => ({
+    source: "official",
+    status: "ok",
+    usageUpdatedAt: freshAt,
+    usageRows: [{ label: "Current usage", providerPercent: pct, percentMeaning: "used", providerTimestamp: futureReset, timestampMeaning: "window_refresh" }],
+  });
+  const list = [
+    { id: "depleted-15", enabled: true, status: "ready", quota: usedQuota(85) },
+    { id: "healthy-90", enabled: true, status: "ready", quota: usedQuota(10) },
+    { id: "unprobed-null", enabled: true, status: "ready" },
+    { id: "unspecified-row", enabled: true, status: "ready", quota: {
+      source: "official",
+      status: "ok",
+      usageUpdatedAt: freshAt,
+      usageRows: [{ label: "Current usage", providerPercent: 95, percentMeaning: "unspecified", providerTimestamp: futureReset, timestampMeaning: "unspecified" }],
+    } },
+    { id: "exhausted-0", enabled: true, status: "ready", quota: usedQuota(100) },
+  ];
+  const pool = new AccountPool({ list: () => list }, { now: () => nowMs });
+  const slots = [];
+  for (let i = 0; i < 6; i++) {
+    const slot = pool.reserveSlot("gemini-neon");
+    slots.push(slot.accountId);
+    slot.release();
+  }
+  assert.deepEqual(slots, ["healthy-90", "unprobed-null", "unspecified-row", "healthy-90", "unprobed-null", "unspecified-row"]);
+});
+
+test("stale quota snapshots (>30m) and usageRows with passed window_refresh timestamps are ignored", () => {
+  const nowMs = Date.parse("2026-12-24T12:00:00.000Z");
+  const freshAt = new Date(nowMs - 10 * 60 * 1000).toISOString();
+  const exact30mAt = new Date(nowMs - 30 * 60 * 1000).toISOString();
+  const staleAt = new Date(nowMs - 30 * 60 * 1000 - 1).toISOString();
+  const passedReset = new Date(nowMs).toISOString();
+  const futureReset = new Date(nowMs + 2 * 3600 * 1000).toISOString();
+
+  // 1) Passed window_refresh row (95% used, reset <= now) is skipped so 85% weekly window wins over 60% peer.
+  const resetList = [
+    { id: "steady-60", enabled: true, status: "ready", quota: { source: "official", status: "ok", usageUpdatedAt: freshAt, usageRows: [{ label: "Current usage", providerPercent: 40, percentMeaning: "used", providerTimestamp: futureReset, timestampMeaning: "window_refresh" }] } },
+    { id: "window-reset-85", enabled: true, status: "ready", quota: { source: "official", status: "ok", usageUpdatedAt: freshAt, usageRows: [
+      { label: "Current usage", providerPercent: 95, percentMeaning: "used", providerTimestamp: passedReset, timestampMeaning: "window_refresh" },
+      { label: "Weekly limit", providerPercent: 15, percentMeaning: "used", providerTimestamp: futureReset, timestampMeaning: "window_refresh" },
+    ] } },
+  ];
+  const resetPool = new AccountPool({ list: () => resetList }, { now: () => nowMs });
+  const s1 = resetPool.reserveSlot("gemini-neon");
+  assert.equal(s1.accountId, "window-reset-85");
+  s1.release();
+
+  // 2) Stale (>30m) low-quota snapshot becomes null (unpenalized), rotating alongside exact-30m fresh 80% peer while fresh 15% peer stays excluded.
+  const staleList = [
+    { id: "stale-low", enabled: true, status: "ready", quota: { source: "official", status: "ok", usageUpdatedAt: staleAt, usageRows: [{ label: "Current usage", providerPercent: 85, percentMeaning: "used", providerTimestamp: futureReset, timestampMeaning: "window_refresh" }] } },
+    { id: "fresh-80", enabled: true, status: "ready", quota: { source: "official", status: "ok", updatedAt: exact30mAt, usageRows: [{ label: "Current usage", providerPercent: 20, percentMeaning: "used", providerTimestamp: futureReset, timestampMeaning: "window_refresh" }] } },
+    { id: "fresh-15", enabled: true, status: "ready", quota: { source: "official", status: "ok", usageUpdatedAt: freshAt, usageRows: [{ label: "Current usage", providerPercent: 85, percentMeaning: "used", providerTimestamp: futureReset, timestampMeaning: "window_refresh" }] } },
+  ];
+  const stalePool = new AccountPool({ list: () => staleList }, { now: () => nowMs });
+  const stalePicks = Array.from({ length: 4 }, () => { const s = stalePool.reserveSlot("gemini-neon"); const id = s.accountId; s.release(); return id; });
+  assert.deepEqual(stalePicks, ["stale-low", "fresh-80", "stale-low", "fresh-80"]);
+});
+
+test("sticky affinity and lowest-sufficient-tier conservation strictly outrank within-tier remaining quota", async () => {
+  const nowMs = Date.parse("2026-12-24T12:00:00.000Z");
+  const freshAt = "2026-12-24T11:55:00.000Z";
+  const futureReset = "2026-12-24T16:00:00.000Z";
+  const mk = (id, nativeTier, remainingPct) => ({
+    id,
+    enabled: true,
+    status: "ready",
+    subscription: officialSub(nativeTier, freshAt),
+    quota: {
+      source: "official",
+      status: "ok",
+      usageUpdatedAt: freshAt,
+      usageRows: [{ label: "Current usage", providerPercent: 100 - remainingPct, percentMeaning: "used", providerTimestamp: futureReset, timestampMeaning: "window_refresh" }],
+    },
+  });
+  const list = [mk("pro-99", 2, 99), mk("plus-30", 4, 30), mk("free-20", 1, 20), mk("free-80", 1, 80)];
+  const pool = new AccountPool({ list: () => list }, { now: () => nowMs });
+
+  // Tier conservation: Free before Plus/Pro on gemini-auto and gemini-helium routing key, picking healthier Free first.
+  const auto1 = await pool.run({ owner: "u", model: "gemini-auto" }, async (id) => id);
+  assert.equal(auto1.accountId, "free-80");
+  pool.stats("free-80").inFlight = 2;
+  const heliumMedia = pool.reserveSlot("gemini-helium");
+  assert.equal(heliumMedia.accountId, "free-20", "Free at 20% must still beat Plus 30% and Pro 99%");
+  heliumMedia.release();
+  const heliumPublished = pool.reserveSlot("gemini-helium", null, { publishedModel: "gemini-helium" });
+  assert.equal(heliumPublished.accountId, "plus-30", "published gemini-helium excludes Free and picks Plus 30% before Pro 99%");
+  heliumPublished.release();
+  pool.stats("free-80").inFlight = 0;
+
+  // Sticky preferredAccountId & fallbackPreferredAccountId affinity outrank both tier and quota.
+  const pinnedPrimary = pool.reserveSlot("gemini-auto", { preferredAccountId: "free-20", fallbackPreferredAccountId: "plus-30" });
+  assert.equal(pinnedPrimary.accountId, "free-20");
+  pinnedPrimary.release();
+  const pinnedFallback = pool.reserveSlot("gemini-auto", { preferredAccountId: "free-20", fallbackPreferredAccountId: "plus-30", avoidAccountId: "free-20" });
+  assert.equal(pinnedFallback.accountId, "plus-30");
+  pinnedFallback.release();
+  await pool.run({ owner: "u", sessionId: "sticky-low", model: "gemini-auto", preferredAccountId: "free-20" }, async (id) => id);
+  const nextSticky = await pool.run({ owner: "u", sessionId: "sticky-low", model: "gemini-auto" }, async (id) => id);
+  assert.equal(nextSticky.accountId, "free-20");
 });

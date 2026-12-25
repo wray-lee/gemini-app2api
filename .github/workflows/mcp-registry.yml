@@ -1,0 +1,55 @@
+name: Publish Official MCP Registry
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+    branches:
+      - main
+    paths:
+      - 'extensions/mcp/server.json'
+      - '.github/workflows/mcp-registry.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: mcp-registry-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish-mcp-registry:
+    name: Publish io.github.ShawTim/mcp-gemini-app via GitHub OIDC
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --ignore-scripts
+
+      - name: Verify MCP package & server.json invariants
+        run: npm run test:mcp-package
+
+      - name: Install mcp-publisher v1.8.42 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/mcp-publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.42/mcp-publisher_linux_amd64.tar.gz"
+          echo "f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694  /tmp/mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/mcp-publisher.tar.gz -C /usr/local/bin mcp-publisher
+          chmod +x /usr/local/bin/mcp-publisher
+          mcp-publisher validate extensions/mcp/server.json
+
+      - name: Wait for mcp-gemini-app version on npm (up to 30m) and publish via OIDC
+        run: |
+          set -euo pipefail
+          mcp-publisher wait-for-npm --timeout 30m extensions/mcp/server.json
+          mcp-publisher login github-oidc
+          mcp-publisher publish --skip-existing extensions/mcp/server.json

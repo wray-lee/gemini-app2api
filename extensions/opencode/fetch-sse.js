@@ -8,10 +8,12 @@ import { formatOpenCodeErrorMessage, jsonErrorResponse } from './fetch-http.js';
 export const KEEPALIVE_INTERVAL_MS = 15_000;
 export const DEFAULT_SSE_HIGH_WATER_BYTES = 256 * 1024;
 export const DEFAULT_SSE_MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+export const DEFAULT_SSE_PREFIX_BUFFER_BYTES = 2048;
 
-// Streaming SSE response: defer HTTP 200 headers until first verified output (or completion)
-// so pre-output validation / auth / upstream errors return genuine 4xx/5xx JSON responses,
-// and link ReadableStream.cancel() to abort the underlying Google HTTP/2 turn.
+// Streaming SSE response: defer HTTP 200 headers until verified output exceeds the bounded
+// pre-commit prefix (or turn validation succeeds) so pre-commit validation / auth / upstream
+// errors retry cleanly or return genuine 4xx/5xx JSON responses, and link ReadableStream.cancel()
+// to abort the underlying Google HTTP/2 turn.
 export async function createOpenCodeSseResponse({
   runWithRetry,
   rawBody,
@@ -22,6 +24,7 @@ export async function createOpenCodeSseResponse({
   keepaliveMs = KEEPALIVE_INTERVAL_MS,
   sseHighWaterBytes = DEFAULT_SSE_HIGH_WATER_BYTES,
   sseMaxBufferedBytes = DEFAULT_SSE_MAX_BUFFERED_BYTES,
+  ssePrefixBufferBytes = DEFAULT_SSE_PREFIX_BUFFER_BYTES,
   streamThoughts = false,
   includeUsage = false,
   promptChars = 0,
@@ -34,11 +37,6 @@ export async function createOpenCodeSseResponse({
   let effectiveModel = requestedModel;
   const encoder = new TextEncoder();
   const streamAbort = new AbortController();
-  const onCallerAbort = () => streamAbort.abort(callerSignal?.reason || new Error('Aborted'));
-  if (callerSignal) {
-    if (callerSignal.aborted) streamAbort.abort(callerSignal.reason);
-    else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
-  }
 
   let resolveStart;
   let rejectStart;
@@ -64,6 +62,9 @@ export async function createOpenCodeSseResponse({
   const maxBufferedBytes = Number.isSafeInteger(sseMaxBufferedBytes) && sseMaxBufferedBytes >= highWaterBytes
     ? sseMaxBufferedBytes
     : Math.max(DEFAULT_SSE_MAX_BUFFERED_BYTES, highWaterBytes);
+  const prefixBufferBytes = Number.isSafeInteger(ssePrefixBufferBytes) && ssePrefixBufferBytes >= 0
+    ? Math.min(ssePrefixBufferBytes, maxBufferedBytes)
+    : Math.min(DEFAULT_SSE_PREFIX_BUFFER_BYTES, maxBufferedBytes);
 
   const pendingChunks = [];
   let pendingHead = 0;
@@ -74,11 +75,13 @@ export async function createOpenCodeSseResponse({
   let streamClosed = false;
   let streamError = null;
   let drainWaiters = [];
+  const pendingTextChunks = [];
+  let pendingTextBytes = 0;
+  const pendingToolCalls = [];
   let publishedBytes = 0;
   let publishedThoughtBytes = 0;
   let toolCallCount = 0;
   let sentRole = false;
-  let emittedAny = false;
   let keepaliveTimer = null;
   let deadlineTimer = null;
 
@@ -96,6 +99,7 @@ export async function createOpenCodeSseResponse({
     for (const resolve of waiters) resolve();
   };
 
+  let callerAborted = false;
   const cleanup = () => {
     if (keepaliveTimer) {
       clearInterval(keepaliveTimer);
@@ -108,8 +112,39 @@ export async function createOpenCodeSseResponse({
     if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
     streamAbort.signal.removeEventListener('abort', wakeDrainWaiters);
   };
+  const onCallerAbort = () => {
+    if (callerAborted) return;
+    callerAborted = true;
+    const reason = callerSignal?.reason;
+    const abortErr = Object.assign(
+      new Error(reason instanceof Error && reason.message ? reason.message : 'Request aborted'),
+      { code: 'NATIVE_TURN_ABORTED', status: 499, ...(reason !== undefined ? { cause: reason } : {}) },
+    );
+    streamClosed = true;
+    streamError = streamError || abortErr;
+    pendingChunks.length = 0;
+    pendingHead = 0;
+    pendingBytes = 0;
+    pendingTextChunks.length = 0;
+    pendingTextBytes = 0;
+    pendingToolCalls.length = 0;
+    cleanup();
+    if (!startSettled) {
+      rejectStart(abortErr);
+    } else if (streamController) {
+      try {
+        streamController.error(reason instanceof Error ? reason : abortErr);
+      } catch {}
+    }
+    streamAbort.abort(reason || abortErr);
+    wakeDrainWaiters();
+  };
   streamAbort.signal.addEventListener('abort', wakeDrainWaiters, { once: true });
-  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+  if (callerSignal) {
+    if (callerSignal.aborted) onCallerAbort();
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  if (!callerAborted && Number.isFinite(timeoutMs) && timeoutMs > 0) {
     deadlineTimer = setTimeout(() => {
       streamAbort.abort(
         Object.assign(new Error('OpenCode stream timeout'), { code: 'REQUEST_DEADLINE', status: 504 }),
@@ -266,6 +301,37 @@ export async function createOpenCodeSseResponse({
     }
   };
 
+  const resetUncommittedBuffer = () => {
+    pendingToolCalls.length = 0;
+    if (!sentRole) {
+      pendingTextChunks.length = 0;
+      pendingTextBytes = 0;
+    }
+  };
+
+  const commitAndFlushPrefix = async () => {
+    if (streamClosed) return;
+    ensureRoleSent();
+    if (pendingTextChunks.length > 0) {
+      const chunks = pendingTextChunks.splice(0, pendingTextChunks.length);
+      pendingTextBytes = 0;
+      for (const text of chunks) {
+        if (streamClosed) return;
+        publishedBytes += Buffer.byteLength(text, 'utf8');
+        await sendDeltaChunk({ content: text }, null);
+      }
+    }
+  };
+
+  const flushToolCalls = async (calls) => {
+    for (const call of calls) {
+      if (streamClosed) return;
+      const index = toolCallCount++;
+      publishedBytes += Buffer.byteLength(JSON.stringify(call), 'utf8');
+      await sendDeltaChunk({ tool_calls: [{ index, ...call }] }, null);
+    }
+  };
+
   let activeStreamContinuationTurn = null;
   let effectiveStreamPromptChars = promptChars;
   const observedStreamConversations = new Set();
@@ -278,6 +344,7 @@ export async function createOpenCodeSseResponse({
         requestedModel,
         magpieEffort,
         signal: streamAbort.signal,
+        onAttemptReset: resetUncommittedBuffer,
         getOutputCommitState: () => ({ publishedBytes, toolCallCount, streamCommitted: sentRole }),
         onModelResolved: (m) => { effectiveModel = m; },
         onContinuationTurn: (t, canonicalChars) => {
@@ -289,40 +356,55 @@ export async function createOpenCodeSseResponse({
         onDelta: async (ev) => {
           if (!ev || typeof ev !== 'object') return;
           if (ev.reset) {
-            if (!emittedAny && !sentRole) return;
+            if (!sentRole) {
+              resetUncommittedBuffer();
+              return;
+            }
             throw Object.assign(
               new Error('Upstream stream reset after output already started'),
               { code: 'NON_MONOTONIC_NATIVE_RESPONSE' },
             );
           }
           if (streamThoughts && typeof ev.reasoning_content === 'string' && ev.reasoning_content.length > 0) {
-            ensureRoleSent();
-            emittedAny = true;
+            await commitAndFlushPrefix();
             publishedThoughtBytes += Buffer.byteLength(ev.reasoning_content, 'utf8');
             await sendDeltaChunk({ reasoning_content: ev.reasoning_content }, null);
           }
           if (typeof ev.content === 'string' && ev.content.length > 0) {
-            ensureRoleSent();
-            emittedAny = true;
-            publishedBytes += Buffer.byteLength(ev.content, 'utf8');
-            await sendDeltaChunk({ content: ev.content }, null);
+            if (sentRole) {
+              publishedBytes += Buffer.byteLength(ev.content, 'utf8');
+              await sendDeltaChunk({ content: ev.content }, null);
+            } else {
+              pendingTextChunks.push(ev.content);
+              pendingTextBytes += Buffer.byteLength(ev.content, 'utf8');
+              if (pendingTextBytes > prefixBufferBytes) {
+                await commitAndFlushPrefix();
+              }
+            }
           }
           if (ev.call) {
-            ensureRoleSent();
-            emittedAny = true;
-            const index = toolCallCount++;
-            publishedBytes += Buffer.byteLength(JSON.stringify(ev.call), 'utf8');
-            await sendDeltaChunk({ tool_calls: [{ index, ...ev.call }] }, null);
+            pendingToolCalls.push(ev.call);
           }
         },
       });
       activeStreamContinuationTurn = continuationTurn;
       effectiveStreamPromptChars = resolveEffectivePromptChars(continuationTurn, canonicalPromptChars);
+      if (result?.continuationHandle?.conversationId) {
+        observedStreamConversations.add(result.continuationHandle.conversationId);
+      }
+      if (streamClosed) return;
 
-      ensureRoleSent();
-      const finishReason = toolCallCount > 0 || result.calls?.length ? 'tool_calls' : 'stop';
+      await commitAndFlushPrefix();
+      pendingToolCalls.length = 0;
+      if (streamClosed) return;
+      if (Array.isArray(result.calls) && result.calls.length > 0) {
+        await flushToolCalls(result.calls);
+      }
+      if (streamClosed) return;
+      const finishReason = toolCallCount > 0 ? 'tool_calls' : 'stop';
       const annotations = result.annotations?.length ? toChatAnnotations(result.annotations) : null;
       await sendDeltaChunk(annotations ? { annotations } : {}, finishReason);
+      if (streamClosed) return;
       if (includeUsage) {
         const usage = estimateUsage({
           promptChars: effectiveStreamPromptChars,
@@ -333,41 +415,51 @@ export async function createOpenCodeSseResponse({
         });
         await sendUsageChunk(usage);
       }
+      if (streamClosed) return;
       await pushSse('data: [DONE]\n\n');
       if (!streamClosed && !streamError && !streamAbort.signal.aborted && !result.incomplete) {
         continuationTurn?.commit(result, { incomplete: false });
       }
-      if (result?.continuationHandle?.conversationId) {
-        observedStreamConversations.add(result.continuationHandle.conversationId);
-      }
     } catch (err) {
-      if (!startSettled) {
-        rejectStart(streamError || err);
-        cleanup();
-        streamEnded = true;
-        streamClosed = true;
-        wakeDrainWaiters();
+      if (err?.code === 'SLOW_CONSUMER_BUFFER_LIMIT' || streamError?.code === 'SLOW_CONSUMER_BUFFER_LIMIT') {
+        if (!startSettled) {
+          rejectStart(streamError || err);
+          cleanup();
+          streamEnded = true;
+          streamClosed = true;
+          wakeDrainWaiters();
+        }
         return;
       }
-      if (streamClosed || err?.code === 'SLOW_CONSUMER_BUFFER_LIMIT') {
+      if (streamClosed) {
         return;
       }
-      try {
-        const isClientAborted =
-          Boolean(callerSignal?.aborted) ||
-          (streamAbort.signal.aborted === true && streamAbort.signal.reason?.code !== 'REQUEST_DEADLINE');
-        if (
-          canCompleteInterruptedOutput({
-            error: err,
-            publishedBytes,
-            callCount: toolCallCount,
-            hasVisibleText: publishedBytes > 0,
-            aborted: isClientAborted,
-            allowPrefixPartialOnTransport: false,
-            salvageToolErrors: true,
-            toolErrors: TOOL_ERRORS,
-          })
-        ) {
+      const isClientAborted =
+        Boolean(callerSignal?.aborted) ||
+        (streamAbort.signal.aborted === true && streamAbort.signal.reason?.code !== 'REQUEST_DEADLINE');
+      const salvagedCalls =
+        pendingToolCalls.length > 0
+          ? pendingToolCalls.splice(0, pendingToolCalls.length)
+          : !toolCallCount && Array.isArray(err?.partialResult?.calls)
+            ? err.partialResult.calls
+            : [];
+      const canSalvage = canCompleteInterruptedOutput({
+        error: err,
+        publishedBytes: publishedBytes + pendingTextBytes,
+        callCount: toolCallCount + salvagedCalls.length,
+        hasVisibleText: publishedBytes > 0 || pendingTextChunks.some((c) => c.trim().length > 0),
+        prefixBytes: prefixBufferBytes,
+        aborted: isClientAborted,
+        allowPrefixPartialOnTransport: false,
+        salvageToolErrors: err?.code !== 'PARALLEL_TOOL_CALLS_DISABLED',
+        toolErrors: TOOL_ERRORS,
+      });
+      if (canSalvage) {
+        try {
+          await commitAndFlushPrefix();
+          if (salvagedCalls.length > 0) {
+            await flushToolCalls(salvagedCalls);
+          }
           await sendDeltaChunk({}, toolCallCount > 0 ? 'tool_calls' : 'stop', { incomplete: true });
           if (includeUsage) {
             const usage = estimateUsage({
@@ -380,20 +472,39 @@ export async function createOpenCodeSseResponse({
             await sendUsageChunk(usage);
           }
           await pushSse('data: [DONE]\n\n');
-        } else {
-          const upstreamMessage = extractSafeUpstreamMessage(err, { singleLine: true });
-          const errCode = err?.code || 'UPSTREAM_ERROR';
-          await pushSse(
-            `data: ${JSON.stringify({
-              error: {
-                code: errCode,
-                message: formatOpenCodeErrorMessage(errCode, err, upstreamMessage) || 'Generation failed',
-              },
-              incomplete: true,
-            })}\n\n`,
-          );
-          await pushSse('data: [DONE]\n\n');
+        } catch {
+          if (!startSettled && streamError) {
+            rejectStart(streamError);
+            cleanup();
+            streamEnded = true;
+            streamClosed = true;
+            wakeDrainWaiters();
+          }
         }
+        return;
+      }
+      resetUncommittedBuffer();
+      if (!startSettled) {
+        rejectStart(streamError || err);
+        cleanup();
+        streamEnded = true;
+        streamClosed = true;
+        wakeDrainWaiters();
+        return;
+      }
+      try {
+        const upstreamMessage = extractSafeUpstreamMessage(err, { singleLine: true });
+        const errCode = err?.code || 'UPSTREAM_ERROR';
+        await pushSse(
+          `data: ${JSON.stringify({
+            error: {
+              code: errCode,
+              message: formatOpenCodeErrorMessage(errCode, err, upstreamMessage) || 'Generation failed',
+            },
+            incomplete: true,
+          })}\n\n`,
+        );
+        await pushSse('data: [DONE]\n\n');
       } catch {
         // Slow consumer overflow or closed stream already transitioned streamController/streamAbort.
       }
@@ -439,10 +550,17 @@ export async function createOpenCodeSseResponse({
     new ByteLengthQueuingStrategy({ highWaterMark: highWaterBytes }),
   );
 
+  const ignoredTokenParameters = ['max_tokens', 'max_completion_tokens'].filter(
+    (key) => rawBody && typeof rawBody === 'object' && rawBody[key] !== undefined,
+  );
   const sseHeaders = {
     'content-type': 'text/event-stream',
     'cache-control': 'no-cache',
   };
+  if (ignoredTokenParameters.length) {
+    sseHeaders['x-gemini-token-limit'] = 'not-enforced';
+    sseHeaders['x-gemini-ignored-parameters'] = ignoredTokenParameters.join(', ');
+  }
   if (activeStreamContinuationTurn?.status) {
     sseHeaders['x-gemini-prefix-cache'] = activeStreamContinuationTurn.status;
     if (activeStreamContinuationTurn.status === 'bypass' && activeStreamContinuationTurn.bypassReason) {

@@ -2,6 +2,7 @@
 
 import { L } from './i18n.js';
 import {
+  STATIC_DEMO,
   DEMO,
   S,
   TELEMETRY_ERROR_CATEGORIES,
@@ -54,11 +55,13 @@ function syncDemoState(target = demo) {
   if (!target) return target;
   target.accounts.forEach(syncDemoAccountRouting);
   target.ready = target.accounts.some(accountRoutingEligible);
+  hooks.syncDemoPrivacy?.(target.accounts);
   return target;
 }
 function makeDemo() {
   const now = Date.now(), ago = seconds => new Date(now - seconds * 1000).toISOString();
   const models = ['gemini-neon', 'gemini-carbon', 'gemini-helium', 'gemini-auto'];
+  const verified = seconds => ({ state: 'verified', checkedAt: ago(seconds) });
   const entry = (requests, successes, failures, inFlight, outputBytes, retries, softErrors, quotaErrors, errorCounts, lastUsedAt) => ({
     requests, successes, failures, inFlight, outputBytes, retries, softErrors, quotaErrors,
     errorCounts: { quota: 0, auth: 0, precondition: 0, transient: 0, soft_error: 0, protocol: 0, other: 0, ...errorCounts },
@@ -66,9 +69,12 @@ function makeDemo() {
   });
   const accounts = [
     {
-      id: 'acct_primary', label: 'Primary workspace', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(12), inFlight: 2, requests: 1842, failures: 8,
-      quota: { source: 'unknown', remainingPercent: null, updatedAt: null },
+      id: 'acct_primary', label: 'Primary workspace', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(12), inFlight: STATIC_DEMO ? 1 : 2, requests: 1842, failures: 8,
+      demoHistory: true, demoMemory: false,
+      quota: STATIC_DEMO ? demoUsage(0) : { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'official', status: 'ok', tier: 'pro', updatedAt: ago(600) },
+      ...(STATIC_DEMO ? { terms: { status: 'accepted', acceptedAt: ago(86400), version: 1 } } : {}),
+      modelStates: { 'gemini-neon': verified(120), 'gemini-carbon': verified(240), 'gemini-helium': verified(60), 'gemini-auto': verified(300) },
       modelTelemetry: {
         'gemini-helium': entry(1120, 1114, 5, 1, 4820480, 4, 1, 2, { quota: 2, transient: 1, soft_error: 1, protocol: 1 }, ago(12)),
         'gemini-auto': entry(394, 393, 1, 0, 1343488, 1, 0, 0, { transient: 1 }, ago(30)),
@@ -77,8 +83,11 @@ function makeDemo() {
     },
     {
       id: 'acct_secondary', label: 'Secondary workspace', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(38), inFlight: 1, requests: 946, failures: 4,
-      quota: { source: 'unknown', remainingPercent: null, updatedAt: null },
-      subscription: { source: 'unknown', status: 'unknown', tier: 'unknown', updatedAt: null },
+      demoHistory: true, demoMemory: false,
+      quota: STATIC_DEMO ? demoUsage(1) : { source: 'unknown', remainingPercent: null, updatedAt: null },
+      subscription: { source: 'official', status: 'ok', tier: 'pro', updatedAt: ago(480) },
+      terms: { status: 'accepted', acceptedAt: ago(86400), version: 1 },
+      modelStates: { 'gemini-neon': verified(180), 'gemini-helium': verified(90), 'gemini-auto': verified(420) },
       modelTelemetry: {
         'gemini-helium': entry(580, 577, 2, 1, 2146304, 2, 1, 1, { quota: 1, soft_error: 1 }, ago(38)),
         'gemini-neon': entry(266, 265, 1, 0, 983040, 1, 0, 0, { precondition: 1 }, ago(120)),
@@ -87,9 +96,12 @@ function makeDemo() {
     },
     {
       id: 'acct_reserve', label: 'Reserve account', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(280), inFlight: 0, requests: 218, failures: 6,
-      quota: { source: 'unknown', remainingPercent: null, updatedAt: null },
+      demoHistory: true, demoMemory: false,
+      quota: STATIC_DEMO ? demoUsage(2) : { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'official', status: 'ok', tier: 'plus', updatedAt: ago(900) },
+      terms: { status: 'accepted', acceptedAt: ago(86400), version: 1 },
       planExcludedModels: ['gemini-neon', 'gemini-carbon'],
+      modelStates: { 'gemini-helium': verified(280), 'gemini-auto': verified(640) },
       modelTelemetry: {
         'gemini-helium': entry(132, 129, 3, 0, 512000, 3, 1, 1, { quota: 1, transient: 1, soft_error: 1 }, ago(280)),
         'gemini-neon': entry(62, 60, 2, 0, 229376, 1, 0, 1, { quota: 1, transient: 1 }, ago(640)),
@@ -107,7 +119,7 @@ function makeDemo() {
       },
     },
   ];
-  const requests = Array.from({ length: 64 }, (_, i) => ({ id: `req_demo_${String(6400 - i).padStart(5, '0')}`, at: ago(i * 22 + 12), path: i % 11 === 0 ? '/v1/images/generations' : i % 13 === 0 ? '/mcp' : i % 4 ? '/v1/chat/completions' : '/v1/responses', model: ['gemini-helium', 'gemini-neon', 'gemini-auto'][i % 3], accountId: i % 5 === 0 ? 'acct_reserve' : i % 2 ? 'acct_primary' : 'acct_secondary', status: i % 17 === 5 ? 429 : i % 23 === 12 ? 502 : 200, durationMs: 360 + ((i * 237 + 103) % 1850) + (i % 9 === 0 ? 900 : 0), errorCode: i % 17 === 5 ? 'RATE_LIMITED' : i % 23 === 12 ? 'UPSTREAM_UNAVAILABLE' : null, toolCalls: i % 6 === 0 ? 1 : 0, continued: i % 3 === 1, prefixCacheStatus: i % 3 === 1 ? 'hit' : i % 7 === 0 ? 'bypass' : i % 5 === 0 ? 'seed' : 'miss', ...(i % 7 === 0 ? { prefixCacheBypassReason: 'media' } : {}) }));
+  const requests = Array.from({ length: 64 }, (_, i) => ({ id: `req_demo_${String(6400 - i).padStart(5, '0')}`, at: ago(i * 22 + 12), path: i % 11 === 0 ? '/v1/images/generations' : i % 13 === 0 ? '/mcp' : i % 6 === 2 ? '/v1beta/models:streamGenerateContent' : i % 5 === 1 ? '/v1/messages' : i % 4 ? '/v1/chat/completions' : '/v1/responses', model: ['gemini-helium', 'gemini-neon', 'gemini-auto'][i % 3], accountId: i % 5 === 0 ? 'acct_reserve' : i % 2 ? 'acct_primary' : 'acct_secondary', status: i % 17 === 5 ? 429 : i % 23 === 12 ? 502 : 200, durationMs: 360 + ((i * 237 + 103) % 1850) + (i % 9 === 0 ? 900 : 0), errorCode: i % 17 === 5 ? 'RATE_LIMITED' : i % 23 === 12 ? 'UPSTREAM_UNAVAILABLE' : null, toolCalls: i % 6 === 0 ? 1 : 0, continued: i % 3 === 1, prefixCacheStatus: i % 3 === 1 ? 'hit' : i % 7 === 0 ? 'bypass' : i % 5 === 0 ? 'seed' : 'miss', ...(i % 7 === 0 ? { prefixCacheBypassReason: 'media' } : {}) }));
   const sessions = Array.from({ length: 8 }, (_, i) => ({ id: `sess_demo_${String(i + 1).padStart(3, '0')}`, accountId: i % 2 ? 'acct_secondary' : 'acct_primary', turns: [12, 6, 3, 8, 2, 17, 4, 1][i], lastUsedAt: ago(i * 58 + 12), inFlight: i < 3 ? 1 : 0 }));
   const settings = { host: '127.0.0.1', port: 18989, timeoutMs: 120000, maxConcurrent: 6, maxRequestImages: 24, queueWaitMs: 0, queueMaxPending: 16, downgradeBackoffRetries: 0, prefixCacheEnabled: true, autoDeleteConversations: true, maxBodyBytes: 4194304, continuation: false, allowRemoteImages: false, mcpEnabled: true, nativeYoutubeEnabled: false, sessionTtlMs: 1800000, maxSessions: 256, outboundUserAgent: '', effectiveOutboundUserAgent: 'node' };
   return syncDemoState({
@@ -137,7 +149,7 @@ function makeDemo() {
 const demo = DEMO ? makeDemo() : null;
 let demoBulkJob = null;
 function demoUsage(index = 0) {
-  return { source: 'official', provider: 'google-robin', status: 'ok', updatedAt: new Date().toISOString(), usageRows: [
+  return { source: 'official', provider: 'google-robin', status: 'ok', remainingPercent: null, updatedAt: new Date().toISOString(), usageRows: [
     { label: 'Weekly limit', providerPercent: 48 + index * 6, percentMeaning: 'used', timestampMeaning: 'window_refresh', providerTimestamp: new Date(Date.now() + 2 * 86400000).toISOString() },
     { label: 'Current usage', providerPercent: 16 + index * 9, percentMeaning: 'used', timestampMeaning: 'window_refresh', providerTimestamp: new Date(Date.now() + 7200000).toISOString() },
   ] };

@@ -317,3 +317,105 @@ test('OpenCode ignores conflicting or unknown thinking inputs for thinking-contr
   assert.equal(autoRes.status, 200);
   assert.deepEqual(autoLevels, [null]);
 });
+
+test('OpenCode supports opt-in advertised limit.output overrides across V1/V2 and exposes advisory X-Gemini-Token-Limit headers on JSON & SSE (#71)', async () => {
+  // 1) Env global + per-model CSV/JSON + plugin options + provider.options + partial models[id].limit.output precedence
+  const env = {
+    GEMINI_OPENCODE_OUTPUT_LIMIT: '32768',
+    GEMINI_OPENCODE_MODEL_OUTPUT_LIMITS: 'gemini-app/gemini-neon=49152,gemini-argon=65536,__proto__=99999,bad=0',
+  };
+  const v2Models = buildOpenCodeV2Models({ env });
+  assert.equal(v2Models.find((m) => m.id === 'gemini-neon').limit.output, 65536);
+  assert.equal(v2Models.find((m) => m.id === 'gemini-carbon').limit.output, 32768);
+  assert.equal(v2Models.find((m) => m.id === 'gemini-auto').limit.output, 32768);
+
+  const v2Overridden = buildOpenCodeV2Models({
+    env,
+    outputLimit: 24576,
+    modelOutputLimits: { 'gemini-carbon': 65536, 'gemini-helium': 999999 },
+  });
+  assert.equal(v2Overridden.find((m) => m.id === 'gemini-carbon').limit.output, 65536);
+  assert.equal(v2Overridden.find((m) => m.id === 'gemini-helium').limit.output, 24576, 'out-of-range per-model falls back to valid global');
+
+  const plugin = createGeminiAppOpenCodePlugin({ env: { GEMINI_OPENCODE_MODEL_OUTPUT_LIMITS: '{"gemini-helium":32768}' } });
+  const hooks = await plugin({}, { outputLimit: 20000, modelOutputLimits: { 'gemini-carbon': 40000 } });
+  const cfg = {
+    provider: {
+      'gemini-app': {
+        options: { modelOutputLimits: { 'gemini-carbon': 50000 } },
+        models: { 'gemini-neon': { limit: { output: 65536 } } },
+      },
+    },
+  };
+  await hooks.config(cfg);
+  const models = cfg.provider[PROVIDER_ID].models;
+  assert.equal(models['gemini-neon'].limit.output, 65536);
+  assert.equal(models['gemini-neon'].limit.context, 256000, 'partial limit.output override preserves context & capabilities');
+  assert.equal(models['gemini-neon'].tool_call, true);
+  assert.ok(models['gemini-neon'].variants?.high);
+  assert.equal(models['gemini-carbon'].limit.output, 50000, 'provider.options beats plugin options');
+  assert.equal(models['gemini-helium'].limit.output, 20000, 'plugin global outputLimit beats env per-model');
+  assert.equal(models['gemini-auto'].limit.output, 20000);
+
+  // V2 plugin forwards outputLimit & modelOutputLimits into registered provider catalog
+  const v2Setup = await setupV2TestBridge(
+    {
+      env: { GEMINI_OPENCODE_OUTPUT_LIMIT: '32768' },
+      modelOutputLimits: { 'gemini-neon': 65536 },
+      fetchGoogleSubscription: async () => ({ payload: Buffer.alloc(0) }),
+      decodeSubscription: () => ({ tier: 'pro' }),
+      openTurn: () => makeOkTurn('ok'),
+    },
+    { initialCred: makeV2OAuthCred({ refresh: 'r-71', access: 'a-71' }) },
+  );
+  try {
+    const regModels = v2Setup.providerEntry?.models;
+    assert.ok(Array.isArray(regModels), 'V2 provider registers models array');
+    assert.equal(regModels.find((m) => m.id === 'gemini-neon').limit.output, 65536);
+    assert.equal(regModels.find((m) => m.id === 'gemini-helium').limit.output, 32768);
+  } finally {
+    await v2Setup.cleanup();
+  }
+
+  // 2) Diagnostic headers X-Gemini-Token-Limit & X-Gemini-Ignored-Parameters on JSON & SSE without local clipping
+  const longText = 'A'.repeat(24000);
+  const seenOpenOpts = [];
+  const send = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-71',
+    getSubscriptionTier: () => 'pro',
+    autoDeleteConversations: false,
+    openTurn: (_tok, opts) => {
+      seenOpenOpts.push(opts);
+      return makeOkTurn(longText);
+    },
+  });
+
+  const noLimitJson = await postChat(send, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(noLimitJson.headers.get('x-gemini-token-limit'), null);
+  assert.equal(noLimitJson.headers.get('x-gemini-ignored-parameters'), null);
+
+  const jsonWithLimits = await postChat(send, {
+    model: 'gemini-neon',
+    stream: false,
+    max_completion_tokens: 1,
+    max_tokens: 65536,
+    messages: [{ role: 'user', content: 'hi' }],
+  });
+  assert.equal(jsonWithLimits.status, 200);
+  assert.equal(jsonWithLimits.headers.get('x-gemini-token-limit'), 'not-enforced');
+  assert.equal(jsonWithLimits.headers.get('x-gemini-ignored-parameters'), 'max_tokens, max_completion_tokens');
+  assert.equal((await jsonWithLimits.json()).choices[0].message.content.length, 24000);
+
+  const sseWithLimits = await postChat(send, {
+    model: 'gemini-neon',
+    stream: true,
+    max_completion_tokens: 1,
+    messages: [{ role: 'user', content: 'hi' }],
+  });
+  assert.equal(sseWithLimits.status, 200);
+  assert.equal(sseWithLimits.headers.get('x-gemini-token-limit'), 'not-enforced');
+  assert.equal(sseWithLimits.headers.get('x-gemini-ignored-parameters'), 'max_completion_tokens');
+  const sseBody = await sseWithLimits.text();
+  assert.ok(sseBody.includes('AAAA'), 'full reply streams without local clipping');
+  assert.equal(Object.hasOwn(seenOpenOpts[1], 'maxTokens'), false);
+});

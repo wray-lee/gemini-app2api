@@ -1,6 +1,6 @@
 {
   "name": "opencode-gemini-app",
-  "version": "0.1.30",
+  "version": "0.1.31",
   "description": "Zero-dependency native Google Gemini HTTP/2 provider plugin for OpenCode (Gemini Neon, Carbon, Helium, Auto) using your Google Gemini subscription via OAuth.",
   "type": "module",
   "main": "./index.js",

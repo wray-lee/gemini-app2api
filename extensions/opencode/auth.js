@@ -50,6 +50,16 @@ function isRetryableQuotaAuthError(error) {
   return error?.status === 401;
 }
 
+function resolveUsageOptions(providerOrOptions, maybeOptions) {
+  if (maybeOptions !== undefined) {
+    return maybeOptions && typeof maybeOptions === 'object' ? maybeOptions : {};
+  }
+  if (providerOrOptions && typeof providerOrOptions === 'object' && ('asked' in providerOrOptions || 'signal' in providerOrOptions)) {
+    return providerOrOptions;
+  }
+  return {};
+}
+
 function awaitWithSignal(promise, signal) {
   if (!signal) return promise;
   if (signal.aborted) {
@@ -155,6 +165,7 @@ export function createOpenCodeAuthHook({
   uploadImages,
   autoDeleteConversations,
   deleteConversation,
+  usageCacheTtlMs,
   now = Date.now,
 } = {}) {
   const subscriptionFetch = fetchGoogleSubscription || fetchGoogleUsageInfo || defaultFetchGoogleSubscription;
@@ -166,6 +177,7 @@ export function createOpenCodeAuthHook({
     autoDeleteConversations,
     openTurn,
     deleteConversation,
+    ...(usageCacheTtlMs !== undefined ? { usageCacheTtlMs } : {}),
     now,
   });
   // Shared single-flight refresh registry keyed by refresh token identity so concurrent
@@ -285,9 +297,13 @@ export function createOpenCodeAuthHook({
           }
           // Migrate runtime mapping and record verified rotation lineage ONLY after persistence
           // succeeds so failed auth.set() never desynchronizes the registry from the auth store.
+          const prevKey = accountKeyFromRefresh(expectedRefresh);
+          const nextKey = accountKeyFromRefresh(nextCred.refresh);
+          accountState.clearAccountUsage(prevKey);
+          if (nextKey && nextKey !== prevKey) {
+            accountState.clearAccountUsage(nextKey);
+          }
           if (persisted && nextCred.refresh !== expectedRefresh) {
-            const prevKey = accountKeyFromRefresh(expectedRefresh);
-            const nextKey = accountKeyFromRefresh(nextCred.refresh);
             accountState.rekeyRuntime(prevKey, nextKey);
             accountState.recordVerifiedRotation(prevKey, nextKey);
           }
@@ -360,7 +376,9 @@ export function createOpenCodeAuthHook({
     const refresh = scoped.refreshToken || tokens.refreshToken;
     // The /connect instructions already printed the full privacy notice for this credential.
     markPrivacyNoticeShown(refresh);
-    accountState.setAccountTier(accountKeyFromRefresh(refresh), tier);
+    const refreshKey = accountKeyFromRefresh(refresh);
+    accountState.clearAccountUsage(refreshKey);
+    accountState.setAccountTier(refreshKey, tier);
     return {
       type: 'success',
       refresh,
@@ -483,17 +501,13 @@ export function createOpenCodeAuthHook({
       const identityKey = accountKeyFromRefresh(identity);
       const cachedTier = accountState.getCachedTier(identityKey);
       if (cachedTier) return cachedTier;
-      if (signal?.aborted) {
-        await awaitWithSignal(Promise.resolve(), signal);
-      }
-      // Share plugin-scoped single-flight probe with provider.models() and other loaders
+      // Share plugin-scoped single-flight probe with provider.models(), usage(), and other loaders
       // for the same account; verify identity afterwards so mid-probe switches fail closed.
-      const probePromise = accountState.probeTierSingleFlight(
+      const tier = await accountState.probeTierSingleFlight(
         identityKey,
-        () => detectSubscriptionTier(accessToken),
-        { updateLegacy: true },
+        (probeSignal) => detectSubscriptionTier(accessToken, { signal: probeSignal }),
+        { updateLegacy: true, signal },
       );
-      const tier = await awaitWithSignal(probePromise, signal);
       await verifyIdentityMatches(identity);
       return tier;
     };
@@ -612,27 +626,33 @@ export function createOpenCodeAuthHook({
     };
   }
 
-  async function usage(getAuth, _provider, options = {}) {
+  async function usage(getAuth, providerOrOptions, maybeOptions) {
+    const options = resolveUsageOptions(providerOrOptions, maybeOptions);
+    const signal = options?.signal;
+    const asked = options?.asked === true;
+    if (signal?.aborted) {
+      return { error: 'QUOTA_CANCELLED', signIn: 'kept' };
+    }
     let auth;
     try {
       auth = await readAuthStore(getAuth);
     } catch (err) {
       return { error: err?.code || 'AUTH_STORE_UNAVAILABLE', signIn: 'kept' };
     }
+    if (signal?.aborted) {
+      return { error: 'QUOTA_CANCELLED', signIn: 'kept' };
+    }
     const initialAccess = typeof auth?.access === 'string' ? auth.access : '';
     const initialRefresh = typeof auth?.refresh === 'string' && auth.refresh ? auth.refresh : null;
     if (!auth || auth.type !== 'oauth' || (!initialAccess && !initialRefresh)) {
-      accountState.clearLegacyTierIfMatches(null);
+      accountState.clearLegacyAccountState();
       return { error: 'not signed in', signIn: 'kept' };
     }
-    if (initialRefresh) {
-      const initialKey = accountKeyFromRefresh(initialRefresh);
-      if (!accountState.getCachedTier(initialKey)) {
-        accountState.clearLegacyTierIfMatches(null);
-      }
+    let accountKey = accountKeyFromAuth(auth);
+    if (initialRefresh && !accountState.getCachedTier(accountKey)) {
+      accountState.clearLegacyTierIfMatches(null);
     }
 
-    const signal = options?.signal;
     let accessToken = initialAccess;
     let identityRefresh = initialRefresh;
     let didRenew = false;
@@ -650,6 +670,7 @@ export function createOpenCodeAuthHook({
       });
       accessToken = cred.access;
       identityRefresh = cred.refresh;
+      accountKey = accountKeyFromAuth({ type: 'oauth', refresh: identityRefresh, access: accessToken });
       refreshedTier = tier;
       didRenew = true;
     };
@@ -675,23 +696,51 @@ export function createOpenCodeAuthHook({
       }
     }
 
-    const readQuotaAndTier = async (token, existingTier) => {
-      const innerAbort = new AbortController();
-      const onOuterAbort = () => innerAbort.abort(signal?.reason || new Error('Aborted'));
+    const fetchQuotaWindows = async (token, sharedSignal) => {
+      const quotaRes = await fetchGoogleQuota(token, { signal: sharedSignal, timeoutMs: 10_000 });
+      const decoded = decodeQuotaUsage(quotaRes?.payload);
+      return sortQuotaUsageRows(decoded?.usageRows || []).map((row) => {
+        const name = typeof row?.label === 'string' && row.label.trim() ? row.label.trim() : 'Usage';
+        const window = { name };
+        if (Number.isFinite(row?.providerPercent)) {
+          window.used = Math.max(0, Math.min(100, Math.round(row.providerPercent * 100) / 100));
+        }
+        if (typeof row?.providerTimestamp === 'string' && row.providerTimestamp) {
+          window.resetsAt = row.providerTimestamp;
+        }
+        return window;
+      });
+    };
+
+    const readWindowsAndTier = async (token, key, existingTier, forceFreshQuota) => {
+      const waiterAbort = new AbortController();
+      const onOuterAbort = () => waiterAbort.abort(signal?.reason || new Error('QUOTA_CANCELLED'));
       if (signal) {
-        if (signal.aborted) innerAbort.abort(signal.reason);
+        if (signal.aborted) waiterAbort.abort(signal.reason || new Error('QUOTA_CANCELLED'));
         else signal.addEventListener('abort', onOuterAbort, { once: true });
       }
       try {
-        const tierPromise = existingTier !== null
-          ? Promise.resolve(existingTier)
-          : detectSubscriptionTier(token, { signal: innerAbort.signal });
-        const quotaPromise = fetchGoogleQuota(token, { signal: innerAbort.signal, timeoutMs: 10_000 }).catch((err) => {
-          innerAbort.abort(err);
-          throw err;
-        });
-        const [quotaRes, tier] = await Promise.all([quotaPromise, tierPromise]);
-        return { quotaRes, tier };
+        const warmTier = existingTier ?? accountState.getCachedTier(key);
+        const tierFromCache = existingTier === null && warmTier !== null;
+        const tierPromise = warmTier !== null
+          ? Promise.resolve(warmTier)
+          : accountState.probeTierSingleFlight(
+              key,
+              (sharedTierSignal) => detectSubscriptionTier(token, { signal: sharedTierSignal }),
+              { updateLegacy: false, signal: waiterAbort.signal },
+            );
+        const windowsPromise = accountState
+          .readAccountUsage(
+            key,
+            (sharedQuotaSignal) => fetchQuotaWindows(token, sharedQuotaSignal),
+            { asked: forceFreshQuota, signal: waiterAbort.signal },
+          )
+          .catch((err) => {
+            waiterAbort.abort(err);
+            throw err;
+          });
+        const [windows, tier] = await Promise.all([windowsPromise, tierPromise]);
+        return { windows, tier, tierFromCache };
       } finally {
         if (signal) signal.removeEventListener('abort', onOuterAbort);
       }
@@ -700,7 +749,7 @@ export function createOpenCodeAuthHook({
     try {
       let quotaResult;
       try {
-        quotaResult = await readQuotaAndTier(accessToken, refreshedTier);
+        quotaResult = await readWindowsAndTier(accessToken, accountKey, refreshedTier, asked);
       } catch (error) {
         if (!attemptedRenew && identityRefresh && !signal?.aborted && isRetryableQuotaAuthError(error)) {
           try {
@@ -718,21 +767,25 @@ export function createOpenCodeAuthHook({
             }
             return { error: 'OAUTH_REFRESH_FAILED', signIn: 'kept' };
           }
-          quotaResult = await readQuotaAndTier(accessToken, refreshedTier);
+          quotaResult = await readWindowsAndTier(accessToken, accountKey, refreshedTier, false);
         } else {
           throw error;
         }
       }
 
       // Re-verify account identity after network awaits so a mid-flight logout or account switch
-      // never returns Account A's quota or updates displayTierState under Account B.
+      // never returns Account A's quota or updates tier state under Account B.
       let postAuth;
       try {
         postAuth = await readAuthStore(getAuth);
       } catch {
         return { error: 'AUTH_STORE_UNAVAILABLE', signIn: didRenew ? 'renewed' : 'kept' };
       }
+      if (signal?.aborted) {
+        return { error: 'QUOTA_CANCELLED', signIn: didRenew ? 'renewed' : 'kept' };
+      }
       if (!postAuth || postAuth.type !== 'oauth') {
+        if (accountKey) accountState.clearAccountTier(accountKey);
         if (identityRefresh) accountState.clearAccountTier(accountKeyFromRefresh(identityRefresh));
         if (initialRefresh) accountState.clearAccountTier(accountKeyFromRefresh(initialRefresh));
         accountState.clearLegacyTierIfMatches(null);
@@ -741,42 +794,48 @@ export function createOpenCodeAuthHook({
       if (identityRefresh) {
         const postRefresh = typeof postAuth.refresh === 'string' && postAuth.refresh ? postAuth.refresh : null;
         if (!postRefresh) {
+          if (accountKey) accountState.clearAccountTier(accountKey);
           accountState.clearAccountTier(accountKeyFromRefresh(identityRefresh));
           if (initialRefresh) accountState.clearAccountTier(accountKeyFromRefresh(initialRefresh));
           accountState.clearLegacyTierIfMatches(null);
           return { error: 'OAUTH_LOGGED_OUT', signIn: didRenew ? 'renewed' : 'kept' };
         }
-        if (postRefresh !== identityRefresh && postRefresh !== initialRefresh) {
+        const postKey = accountKeyFromRefresh(postRefresh);
+        if (
+          postRefresh !== identityRefresh &&
+          postRefresh !== initialRefresh &&
+          !accountState.isVerifiedRotation(accountKeyFromRefresh(identityRefresh), postKey) &&
+          !accountState.isVerifiedRotation(accountKeyFromRefresh(initialRefresh), postKey)
+        ) {
           clearTierForIdentity(identityRefresh);
           clearTierForIdentity(initialRefresh);
           return { error: 'OAUTH_ACCOUNT_CHANGED', signIn: didRenew ? 'renewed' : 'kept' };
         }
       } else if (postAuth.access !== initialAccess) {
+        if (accountKey) accountState.clearAccountTier(accountKey);
         accountState.clearLegacyTierIfMatches(null);
         return { error: 'OAUTH_ACCOUNT_CHANGED', signIn: 'kept' };
       }
 
-      const { quotaRes, tier } = quotaResult;
-      const tierAccountKey = accountKeyFromAuth(postAuth) || accountKeyFromRefresh(identityRefresh);
-      if (tierAccountKey && tier && tier !== 'unknown') {
-        accountState.setAccountTier(tierAccountKey, tier);
+      const { windows, tier, tierFromCache } = quotaResult;
+      const tierAccountKey = accountKeyFromAuth(postAuth) || accountKey;
+      const rotatedCachedTier =
+        tierAccountKey && tierAccountKey !== accountKey ? accountState.getCachedTier(tierAccountKey) : null;
+      const effectiveTier = rotatedCachedTier || tier;
+      if (tierAccountKey && effectiveTier && effectiveTier !== 'unknown') {
+        if (rotatedCachedTier || tierFromCache) {
+          accountState.promoteCachedTierToLegacy(rotatedCachedTier ? tierAccountKey : accountKey);
+        } else {
+          accountState.setAccountTier(tierAccountKey, effectiveTier);
+        }
       }
-      const decoded = decodeQuotaUsage(quotaRes?.payload);
-      const windows = sortQuotaUsageRows(decoded?.usageRows || []).map((row) => {
-        const name = typeof row?.label === 'string' && row.label.trim() ? row.label.trim() : 'Usage';
-        const window = { name };
-        if (Number.isFinite(row?.providerPercent)) {
-          window.used = Math.max(0, Math.min(100, Math.round(row.providerPercent * 100) / 100));
-        }
-        if (typeof row?.providerTimestamp === 'string' && row.providerTimestamp) {
-          window.resetsAt = row.providerTimestamp;
-        }
-        return window;
-      });
       const accountId = typeof postAuth.accountId === 'string' && postAuth.accountId
         ? postAuth.accountId
         : (typeof postAuth.metadata?.email === 'string' && postAuth.metadata.email ? postAuth.metadata.email : undefined);
-      const plan = tier && tier !== 'unknown' ? SUBSCRIPTION_PLAN_LABELS[tier] || tier : undefined;
+      const plan =
+        effectiveTier && effectiveTier !== 'unknown'
+          ? SUBSCRIPTION_PLAN_LABELS[effectiveTier] || effectiveTier
+          : undefined;
       return {
         ...(plan ? { plan } : {}),
         ...(accountId ? { user: accountId } : {}),
@@ -784,6 +843,9 @@ export function createOpenCodeAuthHook({
         signIn: didRenew ? 'renewed' : 'kept',
       };
     } catch (error) {
+      if (signal?.aborted) {
+        return { error: 'QUOTA_CANCELLED', signIn: didRenew ? 'renewed' : 'kept' };
+      }
       return {
         error: quotaFailureCode(error),
         signIn: didRenew ? 'renewed' : 'kept',
@@ -830,13 +892,11 @@ export function createOpenCodeAuthHook({
     const expires = Number.isFinite(auth.expires) ? auth.expires : 0;
     if (!accessToken || (expires > 0 && expires <= now())) return 'unknown';
 
-    const probePromise = accountState.probeTierSingleFlight(
+    return await accountState.probeTierSingleFlight(
       key,
-      () => detectSubscriptionTier(accessToken),
-      { updateLegacy: false },
+      (probeSignal) => detectSubscriptionTier(accessToken, { signal: probeSignal }),
+      { updateLegacy: false, signal },
     );
-
-    return await awaitWithSignal(probePromise, signal);
   }
 
   return {

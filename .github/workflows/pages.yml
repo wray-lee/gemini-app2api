@@ -1,0 +1,56 @@
+name: Deploy Admin V2 Interactive Demo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/admin-v2/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Assemble static demo site
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          cp -r src/admin-v2/. _site/
+          node -e '
+            const fs = require("node:fs");
+            const path = "_site/index.html";
+            const html = fs.readFileSync(path, "utf8");
+            const marker = "<meta name=\"referrer\" content=\"no-referrer\">";
+            if (!html.includes(marker)) throw new Error("Missing referrer meta tag in src/admin-v2/index.html");
+            const meta = marker + "\n  <meta name=\"gemini-admin-static-demo\" content=\"1\">";
+            fs.writeFileSync(path, html.replace(marker, meta));
+          '
+          touch _site/.nojekyll
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

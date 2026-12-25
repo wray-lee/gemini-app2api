@@ -25,6 +25,7 @@ export const failWithEvidence = (code, evidence) => {
 export function createLiveStreamBuffer({
   incremental,
   deferToolCalls = false,
+  rejectParallelCallSalvage = false,
   holdSoftErrorPrefix = false,
   isSoftErrorText = null,
   parallelToolCalls,
@@ -187,6 +188,9 @@ export function createLiveStreamBuffer({
       const content = text.slice(publishedContent.length);
       await deliver({ content, response: { ...identity, thinkingLevel: getObservedThinking() } });
       publishedContent = text;
+    }
+    if (rejectParallelCallSalvage && (!deferCalls || final) && parallelToolCalls === false && liveCalls.length > 1) {
+      throw protocolError('PARALLEL_TOOL_CALLS_DISABLED', 502);
     }
     while ((!deferCalls || final) && publishedCalls < liveCalls.length) {
       if (parallelToolCalls === false && publishedCalls >= 1) throw protocolError('PARALLEL_TOOL_CALLS_DISABLED', 502);

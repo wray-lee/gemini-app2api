@@ -236,6 +236,10 @@ export function buildJsonCompletionResponse({
     ...(result.annotations?.length ? { annotations: toChatAnnotations(result.annotations) } : {}),
   };
   const headers = { 'content-type': 'application/json' };
+  if (result?.ignoredTokenParameters?.length) {
+    headers['x-gemini-token-limit'] = 'not-enforced';
+    headers['x-gemini-ignored-parameters'] = result.ignoredTokenParameters.join(', ');
+  }
   if (continuationTurn?.status) {
     headers['x-gemini-prefix-cache'] = continuationTurn.status;
     if (continuationTurn.status === 'bypass' && continuationTurn.bypassReason) {

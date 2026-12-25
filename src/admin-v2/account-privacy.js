@@ -418,7 +418,8 @@ function paintStatus(id) {
 }
 
 async function requestHistory(id, enabled, batch = false) {
-  if (DEMO || !S.authenticated || (!batch && accountBusy())) return false;
+  if (DEMO) { if (!batch) toast(L('Synthetic preview only. No Google request sent.', '僅為合成預覽，沒有發送 Google 請求。', '仅为合成预览，没有发送 Google 请求。')); return false; }
+  if (!S.authenticated || (!batch && accountBusy())) return false;
   const previous = historyChecks.get(id);
   if (previous?.pending) return false;
   const write = typeof enabled === 'boolean';
@@ -449,7 +450,8 @@ async function requestHistory(id, enabled, batch = false) {
 }
 
 async function requestMemory(id, enabled, batch = false) {
-  if (DEMO || !S.authenticated || (!batch && accountBusy())) return false;
+  if (DEMO) { if (!batch) toast(L('Synthetic preview only. No Google request sent.', '僅為合成預覽，沒有發送 Google 請求。', '仅为合成预览，没有发送 Google 请求。')); return false; }
+  if (!S.authenticated || (!batch && accountBusy())) return false;
   const previous = memoryChecks.get(id);
   if (previous?.pending) return false;
   const write = typeof enabled === 'boolean';
@@ -606,6 +608,20 @@ function clearPrivacyState() {
   statusScan = null;
   statusChecked.clear();
 }
+
+function syncDemoPrivacy(accounts = []) {
+  if (!DEMO) return;
+  historyChecks.clear();
+  memoryChecks.clear();
+  const checkedAt = new Date().toISOString();
+  for (const a of accounts) {
+    if (!canManageStatus(a)) continue;
+    if (typeof a.demoHistory === 'boolean') historyChecks.set(a.id, { enabled: a.demoHistory, checkedAt });
+    if (typeof a.demoMemory === 'boolean') memoryChecks.set(a.id, { enabled: a.demoMemory, checkedAt });
+  }
+}
+
+hooks.syncDemoPrivacy = syncDemoPrivacy;
 
 export {
   historyChecks,

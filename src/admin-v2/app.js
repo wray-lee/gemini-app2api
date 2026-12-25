@@ -8,6 +8,7 @@
 import { L, t } from './i18n.js';
 import {
   $,
+  STATIC_DEMO,
   DEMO,
   createRequestFilters,
   S,
@@ -266,9 +267,12 @@ function render() {
     navMore,
     topbarStarControl(),
     preferenceControls(),
-    S.authRequired && btn(icon('logout'), logout, { id: 'logout', class: 'icon-button quiet', 'aria-label': t('logout') })),
+    S.authRequired && !STATIC_DEMO && btn(icon('logout'), logout, { id: 'logout', class: 'icon-button quiet', 'aria-label': t('logout') })),
     settingsDirty() && S.route !== 'settings' && link('settings', L('Unsaved settings draft', '有未儲存設定草稿'), { class: 'draft-indicator', id: 'settings-draft-indicator' }));
-  const demoBanner = DEMO && el('div', { class: 'demo-banner', id: 'demo-banner' }, badge(L('DEMO', '示範')), el('span', {}, L('Synthetic data · simulated refresh · no provider traffic.', '合成資料 · 模擬更新 · 不會連接供應商。')), el('label', { for: 'demo-scenario', class: 'demo-scenario row' }, L('Scenario', '情境'), select('demo-scenario', [['sample', L('Sample activity', '活動樣本')], ['empty', L('Empty workspace', '空白工作區')], ['auth', L('Account errors', '帳戶錯誤')], ['quota', L('Quota fixture', '配額範例')], ['failure', L('API error fixture', 'API 錯誤範例')]], S.demoScenario, setDemoScenario)), el('a', { href: exitDemo.href }, L('Exit demo ↗', '離開示範 ↗')));
+  const demoExitLink = STATIC_DEMO
+    ? el('a', { id: 'demo-self-host', href: `${GITHUB_REPO_URL}#quick-start`, target: '_blank', rel: 'noopener noreferrer' }, L('Self-host on GitHub ↗', '前往 GitHub 自架部署 ↗', '前往 GitHub 自托管部署 ↗'))
+    : el('a', { href: exitDemo.href }, L('Exit demo ↗', '離開示範 ↗'));
+  const demoBanner = DEMO && el('div', { class: 'demo-banner', id: 'demo-banner' }, badge(L('DEMO', '示範')), el('span', {}, L('Synthetic data · simulated refresh · no provider traffic.', '合成資料 · 模擬更新 · 不會連接供應商。')), el('label', { for: 'demo-scenario', class: 'demo-scenario row' }, L('Scenario', '情境'), select('demo-scenario', [['sample', L('Sample activity', '活動樣本')], ['empty', L('Empty workspace', '空白工作區')], ['auth', L('Account errors', '帳戶錯誤')], ['quota', L('Quota fixture', '配額範例')], ['failure', L('API error fixture', 'API 錯誤範例')]], S.demoScenario, setDemoScenario)), demoExitLink);
   const main = el('main', { id: 'main', class: 'main', tabindex: '-1' }, el('div', { class: 'page-heading' }, el('div', {}, el('h1', { id: 'page-title', tabindex: '-1' }, t(S.route)), el('p', {}, descriptions[S.route]())), el('div', { class: 'actions' }, routeActions())),
     el('div', { id: 'page-error', hidden: !S.error, role: 'alert', class: 'notice rose page-error' }, el('span', {}, S.error), btn(t('retry'), () => refresh())),
     starPromptBanner(),
@@ -310,6 +314,7 @@ async function refresh() {
     S.overview = overview; S.accounts = overview.accounts; S.lastLoaded = new Date().toISOString();
     if (!S.settings) S.settings = overview.settings;
     if (route === 'accounts') { const result = await api('/accounts'); if (!Array.isArray(result.accounts)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.accounts = result.accounts; }
+    if (DEMO && epoch === S.epoch) hooks.syncDemoPrivacy(S.accounts);
     if (route === 'keys') { const result = await api('/keys'); if (!Array.isArray(result.keys)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.keys = result.keys; }
     if (route === 'prefix-cache') { const result = await api('/prefix-cache'); if (!result || typeof result !== 'object' || !Array.isArray(result.accounts)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) { S.prefixCache = result; S.prefixCacheError = ''; } }
     if (route === 'settings') { const result = await api('/settings'); if (!editableSettings.every(key => key in result)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.settings = result; }
@@ -676,7 +681,11 @@ hooks.maybeAutoRefresh = maybeAutoRefresh;
 
 async function boot() {
   applyPreferences(); applyRouteFromHash();
-  if (DEMO) { S.authenticated = true; S.csrf = 'demo-csrf-not-a-real-session'; render(); await refresh(); return; }
+  if (DEMO) {
+    S.authenticated = true; S.csrf = 'demo-csrf-not-a-real-session';
+    if (STATIC_DEMO) S.nextAuto = Date.now() + 300000;
+    render(); await refresh(); return;
+  }
   render();
   S.authRequired = true;
   try { const session = await api('/session'); if (session.authenticated === true && typeof session.csrf === 'string' && session.csrf) { S.authenticated = true; S.authRequired = session.authRequired !== false; S.csrf = session.csrf; S.loginError = ''; applyRouteFromHash(); render(); await refresh(); } }

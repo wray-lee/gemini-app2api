@@ -37,6 +37,7 @@ import {
   metric,
   latencyChart,
   versionTag,
+  gatewayOrigin,
   gatewayBaseUrl,
   gatewayMcpUrl,
   mcpEndpointEnabled,
@@ -51,6 +52,10 @@ import {
   accountStatus,
   accountIdentity,
   isNormalRequest,
+  playgroundThinkingLevel,
+  presetSnippetText,
+  snippet,
+  clientSnippetHelp,
   modelEvidence,
   modelEvidenceLabel,
   localRoutingState,
@@ -143,7 +148,7 @@ function overviewPage() {
   const attention = (label, category, tone) => btn([el('span', {}, label), el('strong', { class: 'number' }, num(count(category)))], () => { S.accountCategory = category; S.accountAttention = category === 'action'; S.accountStatus = ''; S.accountQuickFilter = ''; S.accountPlan = ''; hooks.goto('accounts'); }, { class: `attention-tile ${tone}`, 'data-overview-category': category });
   const setupNeeded = !accounts.some(a => a.enabled && (a.authenticationStatus === 'signed_in' || a.status === 'ready')) || !o.keyCount;
   return [
-    panel(L('Gateway', '閘道'), null, body(el('div', { class: 'overview-status', id: 'overview-status' }, badge(routing.label, routing.ready ? 'teal' : 'amber'), el('span', {}, L(`${accounts.filter(accountRoutingEligible).length} routable accounts`, `${accounts.filter(accountRoutingEligible).length} 個可路由帳戶`)), el('span', {}, L(`${m.requests} requests · ${m.errors} errors since restart`, `重啟後 ${m.requests} 個請求 · ${m.errors} 個錯誤`))), el('div', { class: 'actions overview-shortcuts' }, link('playground', [icon('playground'), L('Test request', '測試請求')], { id: 'open-test-request', class: 'button primary' }), link('models', L('Client setup', '客戶端設定'), { class: 'button' }))), null, { id: 'overview-quickstart' }),
+    panel(L('Gateway', '閘道'), null, body(el('div', { class: 'overview-status', id: 'overview-status' }, badge(routing.label, routing.ready ? 'teal' : 'amber'), el('span', {}, L(`${accounts.filter(accountRoutingEligible).length} routable accounts`, `${accounts.filter(accountRoutingEligible).length} 個可路由帳戶`)), el('span', {}, L(`${m.requests} requests · ${m.errors} errors since restart`, `重啟後 ${m.requests} 個請求 · ${m.errors} 個錯誤`))), el('div', { class: 'actions', id: 'overview-protocols', style: 'margin-top:10px' }, badge('OpenAI /v1'), badge('Anthropic /v1/messages'), badge('Gemini /v1beta'), badge(mcpEndpointEnabled() ? 'MCP /mcp' : L('MCP /mcp (disabled)', 'MCP /mcp（已停用）', 'MCP /mcp（已停用）'))), el('div', { class: 'actions overview-shortcuts' }, link('playground', [icon('playground'), L('Test request', '測試請求')], { id: 'open-test-request', class: 'button primary' }), link('models', L('Client setup', '客戶端設定'), { class: 'button' }))), null, { id: 'overview-quickstart' }),
     overviewModelTelemetry(),
     setupNeeded ? setupJourney() : fold('overview-setup', L('Client connection guide', '客戶端接入指引'), setupJourney(), false, { class: 'panel section-fold' }),
     panel(L('Recent requests', '最近請求'), null, o.requests.length ? requestsTable(o.requests.slice(0, 5)) : empty(L('No requests yet', '尚未有請求'), L('Send a test request to check the gateway.', '發送測試請求以檢查閘道。')), link('requests', L('All requests →', '全部請求 →'), { class: 'button quiet' })),
@@ -152,31 +157,6 @@ function overviewPage() {
       el('div', { class: 'evidence-grid', id: 'overview-evidence' }, panel(L('Local routing', '本機路由'), null, body(el('p', { class: 'help' }, routing.detail))), panel(L('Observed model evidence', '已觀察模型證據'), L('Historical observations, not a live Google check.', '歷史觀察，並非即時 Google 檢查。'), body(badge(modelEvidenceLabel(evidence), evidence.verified ? 'teal' : evidence.rejected ? 'rose' : ''), el('p', { class: 'help' }, evidence.latestVerifiedAt ? L('Last verified: ', '上次成功驗證：') + date(evidence.latestVerifiedAt) : L('No successful model evidence supplied.', '未提供成功模型證據。'))))),
       el('div', { class: 'attention-grid' }, attention(L('Action needed', '需要行動'), 'action', 'rose'), attention(L('Routing paused', '路由暫停'), 'pause', 'amber'), attention(L('Data freshness', '資料新鮮度'), 'freshness', 'neutral')),
       fold('overview-monitoring', L('Process metrics, latency & audit', '程序數據、延遲與稽核'), el('div', { class: 'stack' }, el('div', { class: 'metrics', id: 'overview-metrics' }, metric(t('requestsCount'), num(m.requests), L('Since process start', '自程序啟動起'), 'requests'), metric(L('Success rate', '成功率'), m.requests > 0 && finite(m.successRate) ? num(m.successRate) : L('No samples', '未有樣本'), L(`${num(m.errors)} recorded errors`, `已記錄 ${num(m.errors)} 個錯誤`), 'check', m.requests > 0 && finite(m.successRate) ? '%' : ''), metric(L('P50 latency', 'P50 延遲'), samples && finite(m.p50Ms) ? num(m.p50Ms) : L('No samples', '未有樣本'), samples ? L(`P95 ${duration(m.p95Ms)}`, `P95 ${duration(m.p95Ms)}`) : L('Measured request durations only', '只使用已量度請求耗時'), 'clock', samples && finite(m.p50Ms) ? 'ms' : ''), metric(L('Active requests', '執行中請求'), num(m.active), L('Reported by this process', '由此程序回報'), 'sessions')), panel(L('Request latency', '請求延遲'), null, latencyChart(o.requests)), panel(L('Audit trail', '稽核紀錄'), null, body((o.audit || []).length ? o.audit.slice(0, 5).map(a => el('div', { class: 'audit-item' }, mono(a.action), el('p', {}, a.target || '—'), el('time', { datetime: a.at }, date(a.at)))) : empty()))), false, { class: 'panel section-fold' })), false, { class: 'panel section-fold' })];
-}
-
-function presetSnippetText(preset = S.preset) {
-  const base = gatewayBaseUrl();
-  if (preset === 'cline') {
-    return `// Plan / Daily Flagship: gemini-neon (256k Pro · ~1.6-2x quota; gemini-argon aliases here)\n// Fast / High-Volume:    gemini-helium (256k · ~2x faster)\n// Google AI Pro / Ultra: gemini-carbon\n{\n  "apiProvider": "openai",\n  "openAiBaseUrl": ${JSON.stringify(base)},\n  "openAiModelId": "gemini-neon"\n}`;
-  }
-  if (preset === 'mcp') {
-    const mcpUrl = gatewayMcpUrl();
-    return JSON.stringify({
-      mcpServers: {
-        'gemini-app': {
-          type: 'http',
-          url: mcpUrl,
-          headers: {
-            Authorization: 'Bearer ${GEMINI_GATEWAY_KEY}',
-          },
-        },
-      },
-    }, null, 2);
-  }
-  if (preset === 'curl') {
-    return `curl ${JSON.stringify(`${base}/chat/completions`)} \\\n  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"gemini-neon","messages":[{"role":"user","content":"Hi"}]}'`;
-  }
-  return `model = "gemini-neon" # 256k Pro (~1.6-2x quota vs gemini-helium)\nmodel_provider = "gemini_app2api"\n[model_providers.gemini_app2api]\nbase_url = ${JSON.stringify(base)}\nenv_key = "GEMINI_GATEWAY_KEY"\nwire_api = "responses"`;
 }
 
 function bottomDeck() {
@@ -217,7 +197,7 @@ function bottomDeck() {
         el('div', { class: 'row' },
           el('span', { class: 'muted', style: 'font-size:11.5px;font-weight:560' }, L('Recommended Dual-Model Preset:', '推薦雙模型配置預設：', '推荐双模型配置预设：')),
           el('div', { class: 'preset-tabs', role: 'group', 'aria-label': L('Client preset', '客戶端預設', '客户端预设') },
-            [['codex', 'Codex CLI'], ['cline', 'Cline / Roo'], ['mcp', 'MCP'], ['curl', 'cURL']].map(([key, label]) => btn(label, () => { S.preset = key; hooks.updateContent(); }, { class: 'preset-tab', 'data-preset': key, 'aria-pressed': String(S.preset === key) })))),
+            [['codex', 'Codex CLI'], ['claude', 'Claude Code'], ['gemini', 'Gemini CLI'], ['cline', 'Cline / Roo'], ['mcp', 'MCP'], ['curl', 'cURL']].map(([key, label]) => btn(label, () => { S.preset = key; hooks.updateContent(); }, { id: `preset-${key}`, class: 'preset-tab', 'data-preset': key, 'aria-pressed': String(S.preset === key) })))),
         S.preset === 'mcp' && !mcpEndpointEnabled() && el('p', { class: 'help' }, badge(L('MCP disabled', 'MCP 已停用'), 'amber'), ' ', L('Enable POST /mcp in ', '請先於設定啟用 POST /mcp：'), link('settings', L('Settings →', '設定 →'))),
         el('pre', { class: 'deck-snippet', tabindex: '0', 'aria-label': L('Quick connect configuration', '快速接入設定') }, presetSnippetText()),
         el('div', { class: 'row' },
@@ -246,60 +226,14 @@ function sessionResults() {
 }
 
 function modelOptions() { return (S.overview.models || []).map(model => [model, model]); }
-// gemini-auto lets upstream Auto decide thinking (caller hints are omitted).
-function playgroundThinkingLevel(model) { return model === 'gemini-auto' ? null : 2; }
-function snippet() {
-  const base = location.protocol === 'file:' ? '<GATEWAY_ORIGIN>/v1' : `${location.origin}/v1`;
-  const origin = location.protocol === 'file:' ? '<GATEWAY_ORIGIN>' : location.origin;
-  const mcpUrl = `${origin}/mcp`;
-  const model = S.clientModel || '<MODEL_ID>';
-  const thinkingLevel = playgroundThinkingLevel(model);
-  if (S.snippet === 'python') return `import os\nfrom openai import OpenAI\n\nclient = OpenAI(\n    base_url=${JSON.stringify(base)},\n    api_key=os.environ["GEMINI_GATEWAY_KEY"],\n)\nresponse = client.chat.completions.create(\n    model=${JSON.stringify(model)},\n    messages=[{"role": "user", "content": "Hello"}],${thinkingLevel !== null ? `\n    extra_body={"thinking_level": ${thinkingLevel}},` : ''}\n)\nprint(response.choices[0].message.content)`;
-  if (S.snippet === 'javascript') return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: ${JSON.stringify(base)},\n  apiKey: process.env.GEMINI_GATEWAY_KEY,\n});\nconst response = await client.chat.completions.create({\n  model: ${JSON.stringify(model)},\n  messages: [{ role: "user", content: "Hello" }],${thinkingLevel !== null ? `\n  thinking_level: ${thinkingLevel},` : ''}\n});\nconsole.log(response.choices[0].message.content);`;
-  if (S.snippet === 'mcp-http') return JSON.stringify({
-    mcpServers: {
-      'gemini-app': {
-        type: 'http',
-        url: mcpUrl,
-        headers: {
-          Authorization: 'Bearer ${GEMINI_GATEWAY_KEY}',
-        },
-      },
-    },
-  }, null, 2);
-  if (S.snippet === 'mcp-stdio') return JSON.stringify({
-    mcpServers: {
-      'gemini-app': {
-        command: 'node',
-        args: ['/absolute/path/to/gemini-app2api/bin/gemini-gateway', 'mcp'],
-        env: {
-          GEMINI_GATEWAY_URL: origin,
-          GEMINI_GATEWAY_API_KEY: '${GEMINI_GATEWAY_KEY}',
-        },
-      },
-    },
-  }, null, 2);
-  return `curl ${JSON.stringify(`${base}/chat/completions`)} \\\n  -H "Authorization: Bearer $GEMINI_GATEWAY_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ model, messages: [{ role: 'user', content: 'Hello' }], ...(thinkingLevel !== null ? { thinking_level: thinkingLevel } : {}) }, null, 2).replace(/'/g, "'\\''")}'`;
-}
 async function copyClientExample() {
   if (await copy(snippet(), L('Example copied. Run it in your client; no connection was tested.', '已複製範例。請在客戶端執行；尚未進行連線測試。'))) { S.configCopied = true; hooks.updateContent(); }
 }
-function clientSnippetHelp(snippetType = S.snippet, model = S.clientModel) {
-  if (snippetType === 'mcp-http') {
-    return L('Streamable HTTP MCP JSON (Claude Code / Cursor / Windsurf / Cline) · exposes ask_gemini, gemini_search, and gemini_quota via Bearer API keys. VS Code uses top-level "servers" and Codex CLI uses [mcp_servers.gemini_app] TOML; replace ${GEMINI_GATEWAY_KEY} if your client does not expand env vars.', 'Streamable HTTP MCP 嚴格 JSON（適用 Claude Code / Cursor / Windsurf / Cline）· 透過 Bearer API 金鑰提供 ask_gemini、gemini_search 與 gemini_quota。VS Code 須改用頂層 "servers"，Codex CLI 須使用 [mcp_servers.gemini_app] TOML；若客戶端不支援環境變數展開請自行替換。');
-  }
-  if (snippetType === 'mcp-stdio') {
-    return L('stdio MCP bridge (e.g. Claude Desktop) · point args[0] to your local deployed gemini-app2api/bin/gemini-gateway path. Forwards JSON-RPC over stdin/stdout to POST /mcp using GEMINI_GATEWAY_URL + GEMINI_GATEWAY_API_KEY.', 'stdio MCP 橋接（如 Claude Desktop）· 請將 args[0] 改為你本機部署的 gemini-app2api/bin/gemini-gateway 絕對路徑，透過 stdin/stdout 轉發 JSON-RPC 至 POST /mcp。');
-  }
-  if (playgroundThinkingLevel(model) === null) {
-    return L('Chat Completions example · gemini-auto lets Gemini choose mode and thinking level automatically (no thinking_level hint is sent). The resolved level must be read from the actual response.', 'Chat Completions 範例 · gemini-auto 由 Gemini 自動決定模式與思考深度（不發送 thinking_level 提示）。實際 resolved level 須以真實回應為準。', 'Chat Completions 示例 · gemini-auto 由 Gemini 自动决定模式与思考深度（不发送 thinking_level 提示）。实际 resolved level 须以真实响应为准。');
-  }
-  return L('Chat Completions example · requested thinking level 2. The resolved level must be read from the actual response, not assumed.', 'Chat Completions 範例 · 請求 thinking level 2。實際 resolved level 須以真實回應為準，不應假定相同。');
-}
 function modelsPage() {
   const options = modelOptions(); if (!options.some(([m]) => m === S.clientModel)) S.clientModel = options[0]?.[0] || '';
-  const base = location.protocol === 'file:' ? '<GATEWAY_ORIGIN>/v1' : `${location.origin}/v1`;
-  const mcpUrl = location.protocol === 'file:' ? '<GATEWAY_ORIGIN>/mcp' : `${location.origin}/mcp`;
+  const origin = gatewayOrigin('<GATEWAY_ORIGIN>');
+  const isOriginCli = S.snippet === 'claude' || S.snippet === 'gemini';
+  const base = `${origin}/v1`, clientBase = isOriginCli ? origin : base, mcpUrl = `${origin}/mcp`;
   const mcpOn = mcpEndpointEnabled();
   const isMcpSnippet = S.snippet === 'mcp-http' || S.snippet === 'mcp-stdio';
   const modelSelect = select('client-model', options.length ? options : [['', L('No models reported', '未有回報模型')]], S.clientModel, value => {
@@ -309,8 +243,16 @@ function modelsPage() {
   });
   modelSelect.disabled = !options.length;
   const snippetHelp = clientSnippetHelp();
+  const protocolStrip = el('div', { class: 'capability-fact', id: 'client-supported-protocols' },
+    el('span', { class: 'eyebrow' }, L('SUPPORTED PROTOCOLS · ONE API KEY', '支援協議 · 單一 API 金鑰', '支持协议 · 单一 API 密钥')),
+    el('div', { class: 'actions' },
+      badge('OpenAI /v1/chat/completions & /v1/responses', 'violet'),
+      badge('Anthropic /v1/messages', 'violet'),
+      badge('Google Gemini /v1beta', 'teal'),
+      badge(mcpOn ? 'MCP /mcp' : L('MCP /mcp (disabled)', 'MCP /mcp（已停用）', 'MCP /mcp（已停用）'), mcpOn ? 'teal' : 'amber')));
   const clients = panel(L('Client setup', '客戶端設定'), L('Use a caller API key, never your admin password or Google credentials.', '請使用呼叫端 API 金鑰，切勿使用管理員密碼或 Google 憑證。'), body(el('div', { class: 'form-stack' },
-    el('div', { class: 'connection-facts' }, el('label', { for: 'client-base' }, 'Base URL', el('input', { id: 'client-base', value: base, readonly: true })), btn([icon('copy'), L('Copy URL', '複製網址')], () => copy(base), { id: 'copy-client-base' }), el('label', { for: 'client-model' }, L('Model', '模型'), modelSelect)),
+    protocolStrip,
+    el('div', { class: 'connection-facts' }, el('label', { for: 'client-base' }, 'Base URL', el('input', { id: 'client-base', value: clientBase, readonly: true })), btn([icon('copy'), L('Copy URL', '複製網址')], () => copy(clientBase), { id: 'copy-client-base' }), el('label', { for: 'client-model' }, L('Model', '模型'), modelSelect)),
     el('div', { class: 'connection-mcp-row' },
       el('label', { for: 'client-mcp-url' }, L('MCP Endpoint (Streamable HTTP)', 'MCP 端點（Streamable HTTP）'), el('input', { id: 'client-mcp-url', value: mcpUrl, readonly: true })),
       btn([icon('copy'), L('Copy MCP URL', '複製 MCP 網址')], () => copy(mcpUrl), { id: 'copy-client-mcp' }),
@@ -318,13 +260,16 @@ function modelsPage() {
         badge(mcpOn ? L('MCP enabled', 'MCP 已啟用') : L('MCP disabled', 'MCP 已停用'), mcpOn ? 'teal' : 'amber', false, { id: 'client-mcp-status' }),
         link('settings', mcpOn ? L('Settings →', '設定 →') : L('Enable in Settings →', '到設定啟用 →'), { class: 'button compact quiet' }))),
     el('p', { class: 'help' }, L('Key environment variable: ', '金鑰環境變數：'), mono('GEMINI_GATEWAY_KEY'), L(' · Supply it privately in your client environment. This console never inserts a key into examples.', ' · 請在客戶端環境私下設定。管理台不會將金鑰加入範例。')),
-    el('div', { class: 'segmented', role: 'group', 'aria-label': L('Example language', '範例語言') }, [['curl', 'cURL'], ['python', 'Python'], ['javascript', 'JavaScript'], ['mcp-http', 'MCP (HTTP)'], ['mcp-stdio', 'MCP (stdio)']].map(([key, name]) => btn(name, () => { S.snippet = key; hooks.updateContent(); }, { id: `snippet-${key}`, 'aria-pressed': String(S.snippet === key), 'data-snippet': key }))),
+    el('div', { class: 'segmented', role: 'group', 'aria-label': L('Example language', '範例語言') }, [['curl', 'cURL'], ['claude', 'Claude Code'], ['gemini', 'Gemini CLI'], ['python', 'Python'], ['javascript', 'JavaScript'], ['mcp-http', 'MCP (HTTP)'], ['mcp-stdio', 'MCP (stdio)']].map(([key, name]) => btn(name, () => { S.snippet = key; hooks.updateContent(); }, { id: `snippet-${key}`, 'aria-pressed': String(S.snippet === key), 'data-snippet': key }))),
     el('p', { class: 'help', id: 'client-snippet-help' }, snippetHelp),
     isMcpSnippet && !mcpOn && notice(L('POST /mcp is currently disabled in Settings. Enable it before connecting an MCP client.', 'POST /mcp 目前已在設定中停用，請先啟用再連接 MCP 客戶端。'), 'amber', { id: 'client-mcp-disabled-notice' }),
-    el('pre', { id: 'client-snippet', tabindex: '0', 'aria-label': L('Client connection example', '客戶端連線範例') }, snippet()), el('div', { class: 'row' }, btn([icon('copy'), L('Copy example', '複製範例')], copyClientExample, { id: 'copy-snippet', disabled: !isMcpSnippet && !options.length }), link('keys', L('Manage API keys →', '管理 API 金鑰 →'))),
+    el('pre', { id: 'client-snippet', tabindex: '0', 'aria-label': L('Client connection example', '客戶端連線範例') }, snippet()), el('div', { class: 'row' }, btn([icon('copy'), L('Copy example', '複製範例')], copyClientExample, { id: 'copy-snippet', disabled: !isMcpSnippet && !isOriginCli && !options.length }), link('keys', L('Manage API keys →', '管理 API 金鑰 →'))),
     el('p', { class: 'help', id: 'client-copy-state', role: 'status' }, S.configCopied ? L('Copied in this view, not verified as connected. Run a normal request, then inspect Requests.', '本次畫面已複製，但未驗證連線。請發出正常請求，再到請求頁檢視。') : L('Examples are not executed here. No model request is sent automatically.', '範例不會在此執行，亦不會自動發送模型請求。')))));
   const catalogue = panel(L('Advertised models', '已提供的模型'), L('Reported IDs, not a live access or quota check.', '已回報識別碼，並非即時存取或配額檢查。'), options.length ? options.map(([m]) => el('div', { class: 'model-row' }, el('h3', {}, m), btn([icon('copy'), L('Copy ID', '複製識別碼')], () => copy(m), { id: `copy-model-${m}`, class: 'quiet', 'aria-label': `${L('Copy ID', '複製識別碼', '复制标识')} ${m}` }))) : empty());
-  const capabilities = fold('capabilities-details', L('Supported API, prompt tools & limits', '支援 API、提示詞工具與限制'), body(el('div', { class: 'form-stack' }, notice(L('Tool calling uses the disclosed prompt protocol, not native structured function calling. The caller executes tools; this console does not.', '工具呼叫採用已披露的提示詞協議，並非原生結構化函數呼叫。工具由呼叫端執行，本管理台不會執行。')), el('p', {}, L('Chat Completions and Responses support an explicit text, structured-output, and function subset. Ordinary SSE streams incrementally after a 2,048-byte prefix hold, while structured-output and native_search turns buffer until terminal validation. Replay the complete linked history; opaque continuation is unsupported.', 'Chat Completions 及 Responses 支援明確的文字、結構化輸出與函數子集。一般 SSE 會在保留首 2,048 位元組前綴後增量串流；結構化輸出及 native_search 請求則會緩衝至完成終端驗證。每輪須重播完整關聯歷史；不支援不透明續接。')), el('p', {}, L('Token usage reports gateway heuristic estimates (estimated: true), never official Google billing counters. Native search (native_search: true) is a separate explicit opt-in, not OpenAI web_search. Unsupported options fail explicitly.', 'Token 用量回報閘道估算值（estimated: true），並非官方 Google 計費或精確統計。原生搜尋（native_search: true）須獨立明確啟用，並非 OpenAI 內建 web_search 工具。不支援選項會明確報錯。')))), S.capabilitiesOpen, { class: 'panel section-fold' });
+  const capabilities = fold('capabilities-details', L('Supported API, prompt tools & limits', '支援 API、提示詞工具與限制', '支持 API、提示词工具与限制'), body(el('div', { class: 'form-stack' },
+    notice(L('Tool calling uses the disclosed prompt protocol across OpenAI, Anthropic, and Google Gemini /v1beta routes, not native upstream function calling. The caller executes tools; this console does not.', 'OpenAI、Anthropic 與 Google Gemini /v1beta 端點的工具呼叫均採用已披露的提示詞協議，並非上游原生結構化函數呼叫。工具由呼叫端執行，本管理台不會執行。', 'OpenAI、Anthropic 与 Google Gemini /v1beta 端点的工具调用均采用已披露的提示词协议，并非上游原生结构化函数调用。工具由调用方执行，本管理台不会执行。')),
+    el('p', {}, L('OpenAI (/v1/chat/completions & /v1/responses), Anthropic (/v1/messages & /v1/messages/count_tokens), and Google Gemini (/v1beta/models/* generateContent, streamGenerateContent, & countTokens) share one canonical execution pipeline supporting text, multimodal inputs, structured JSON output, thinking controls, and function tools. Ordinary streams emit incrementally after a 2,048-byte prefix hold, while structured-output and native_search turns buffer until terminal validation. Replay the complete linked history; opaque continuation is unsupported.', 'OpenAI（/v1/chat/completions 及 /v1/responses）、Anthropic（/v1/messages 及 /v1/messages/count_tokens）與 Google Gemini（/v1beta/models/* generateContent、streamGenerateContent 及 countTokens）共用同一標準執行管線，支援文字、多模態輸入、結構化 JSON 輸出、思考控制與函數工具。一般串流會在保留首 2,048 位元組前綴後增量輸出；結構化輸出及 native_search 請求則會緩衝至完成終端驗證。每輪須重播完整關聯歷史；不支援不透明續接。', 'OpenAI（/v1/chat/completions 及 /v1/responses）、Anthropic（/v1/messages 及 /v1/messages/count_tokens）与 Google Gemini（/v1beta/models/* generateContent、streamGenerateContent 及 countTokens）共用同一标准执行管线，支持文本、多模态输入、结构化 JSON 输出、思考控制与函数工具。普通流式响应会在保留前 2,048 字节前缀后增量输出；结构化输出及 native_search 请求则会缓冲至完成终端验证。每轮须重播完整关联历史；不支持不透明续接。')),
+    el('p', {}, L('Token usage and count_tokens / countTokens endpoints report gateway heuristic estimates (estimated: true on OpenAI), never official Google billing counters. Native search (native_search: true or Gemini tools: [{ googleSearch: {} }]) is an explicit opt-in, not OpenAI web_search. Unsupported options fail explicitly.', 'Token 用量與 count_tokens／countTokens 端點回報閘道估算值（OpenAI 標示 estimated: true），並非官方 Google 計費或精確統計。原生搜尋（native_search: true 或 Gemini tools: [{ googleSearch: {} }]）須明確啟用，並非 OpenAI 內建 web_search 工具。不支援選項會明確報錯。', 'Token 用量与 count_tokens／countTokens 端点回报网关估算值（OpenAI 标注 estimated: true），并非官方 Google 计费或精确统计。原生搜索（native_search: true 或 Gemini tools: [{ googleSearch: {} }]）须明确启用，并非 OpenAI 内置 web_search 工具。不支持的选项会明确报错。')))), S.capabilitiesOpen, { class: 'panel section-fold' });
   return [clients, fold('model-catalogue', L('Model IDs', '模型識別碼'), catalogue, false, { class: 'panel section-fold' }), capabilities];
 }
 
@@ -432,14 +377,21 @@ async function toggleRevealKey(k) {
 }
 function keysPage() {
   const keys = S.keys === null ? null : S.keys.filter(k => !k.revokedAt);
-  const base = location.protocol === 'file:' ? '<GATEWAY_ORIGIN>/v1' : `${location.origin}/v1`;
-  const mcpUrl = location.protocol === 'file:' ? '<GATEWAY_ORIGIN>/mcp' : `${location.origin}/mcp`;
+  const origin = gatewayOrigin('<GATEWAY_ORIGIN>');
+  const base = `${origin}/v1`, mcpUrl = `${origin}/mcp`;
   const mcpOn = mcpEndpointEnabled();
+  const endpointItem = (eyebrowText, url, btnText, btnId, hintText, extra = null) =>
+    el('div', { class: 'endpoint-strip-copy' },
+      el('span', { class: 'eyebrow' }, eyebrowText),
+      el('div', { class: 'endpoint-url-row' }, mono(url), btn([icon('copy'), btnText], () => copy(url), { id: btnId, class: 'compact' }), extra),
+      el('p', { class: 'help' }, hintText));
   const endpointStrip = el('section', { class: 'panel endpoint-strip' }, el('div', { class: 'endpoint-strip-main' },
     el('div', { class: 'endpoint-strip-group' },
-      el('div', { class: 'endpoint-strip-copy' }, el('span', { class: 'eyebrow' }, L('OPENAI-COMPATIBLE ENDPOINT', 'OPENAI 相容端點')), el('div', { class: 'endpoint-url-row' }, mono(base), btn([icon('copy'), L('Copy Base URL', '複製 Base URL')], () => copy(base), { id: 'copy-keys-base', class: 'compact' }))),
-      el('div', { class: 'endpoint-strip-copy' }, el('span', { class: 'eyebrow' }, L('MCP STREAMABLE HTTP ENDPOINT', 'MCP STREAMABLE HTTP 端點')), el('div', { class: 'endpoint-url-row' }, mono(mcpUrl), btn([icon('copy'), L('Copy MCP URL', '複製 MCP 網址')], () => copy(mcpUrl), { id: 'copy-keys-mcp', class: 'compact' }), badge(mcpOn ? L('Enabled', '已啟用') : L('Disabled', '已停用'), mcpOn ? 'teal' : 'amber', false, { id: 'keys-mcp-status' })))),
-    el('div', { class: 'endpoint-strip-aside' }, el('span', { class: 'help' }, L('Bearer keys authenticate both /v1/* and /mcp client requests and can be copied or revoked here anytime.', 'Bearer 金鑰同時驗證 /v1/* 與 /mcp 客戶端請求，可隨時在此複製或撤銷。')), link('models', L('Client setup →', '客戶端設定 →'), { class: 'button compact quiet' }))));
+      endpointItem(L('OPENAI (/v1)', 'OPENAI（/v1）', 'OPENAI（/v1）'), base, L('Copy Base URL', '複製 Base URL', '复制 Base URL'), 'copy-keys-base', L('Bearer · /v1/chat/completions & /v1/responses', 'Bearer · /v1/chat/completions 與 /v1/responses', 'Bearer · /v1/chat/completions 与 /v1/responses')),
+      endpointItem(L('ANTHROPIC (/v1/messages)', 'ANTHROPIC（/v1/messages）', 'ANTHROPIC（/v1/messages）'), origin, L('Copy Anthropic URL', '複製 Anthropic 網址', '复制 Anthropic 地址'), 'copy-keys-anthropic', L('x-api-key or Bearer · omit /v1 in ANTHROPIC_BASE_URL', 'x-api-key 或 Bearer · ANTHROPIC_BASE_URL 切勿加 /v1', 'x-api-key 或 Bearer · ANTHROPIC_BASE_URL 切勿加 /v1')),
+      endpointItem(L('GOOGLE GEMINI (/v1beta)', 'GOOGLE GEMINI（/v1beta）', 'GOOGLE GEMINI（/v1beta）'), origin, L('Copy Gemini URL', '複製 Gemini 網址', '复制 Gemini 地址'), 'copy-keys-gemini', L('x-goog-api-key / Bearer · omit /v1beta in GOOGLE_GEMINI_BASE_URL', 'x-goog-api-key／Bearer · GOOGLE_GEMINI_BASE_URL 切勿加 /v1beta', 'x-goog-api-key / Bearer · GOOGLE_GEMINI_BASE_URL 切勿加 /v1beta')),
+      endpointItem(L('MCP STREAMABLE HTTP (/mcp)', 'MCP STREAMABLE HTTP（/mcp）', 'MCP STREAMABLE HTTP（/mcp）'), mcpUrl, L('Copy MCP URL', '複製 MCP 網址', '复制 MCP 地址'), 'copy-keys-mcp', L('Bearer · Streamable HTTP JSON-RPC', 'Bearer · Streamable HTTP JSON-RPC', 'Bearer · Streamable HTTP JSON-RPC'), badge(mcpOn ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用'), mcpOn ? 'teal' : 'amber', false, { id: 'keys-mcp-status' }))),
+    el('div', { class: 'endpoint-strip-aside' }, el('p', { class: 'help' }, L('A single Gateway client key authenticates OpenAI /v1/*, Anthropic /v1/messages, Google Gemini /v1beta/*, and /mcp requests, and can be copied or revoked here anytime.', '單一閘道客戶端金鑰可同時驗證 OpenAI /v1/*、Anthropic /v1/messages、Google Gemini /v1beta/* 與 /mcp 請求，可隨時在此複製或撤銷。', '单一网关客户端密钥可同时验证 OpenAI /v1/*、Anthropic /v1/messages、Google Gemini /v1beta/* 与 /mcp 请求，可随时在此复制或撤销。')), link('models', L('Client setup →', '客戶端設定 →', '客户端配置 →'), { class: 'button compact quiet' }))));
   return [endpointStrip,
     panel(L('Gateway API keys', '閘道 API 金鑰'), L('Only active keys are listed. Revoked keys stop working immediately and are removed from this list.', '只列出有效金鑰。撤銷後會即時失效並從清單移除。'), keys === null ? (S.loading ? el('div', { class: 'loading' }, t('loading')) : empty(L('Keys not loaded', '尚未讀取金鑰'), L('Refresh to retry. No credentials are assumed.', '請重新整理以重試，不會假定任何憑證。'))) : keys.length ? table([t('label'), L('API key', 'API 金鑰'), L('Created', '建立時間'), L('Last used', '上次使用'), L('Actions', '操作')], keys.map(k => {
       const shown = revealedKeys.get(k.id);

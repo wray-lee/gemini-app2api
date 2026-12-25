@@ -19,7 +19,17 @@ export function createGeminiAppOpenCodePlugin(deps = {}) {
 
     return {
       async config(cfg) {
-        mergeOpenCodeConfig(cfg);
+        mergeOpenCodeConfig(cfg, {
+          env: deps.env,
+          depsOptions: {
+            outputLimit: deps.outputLimit,
+            modelOutputLimits: deps.modelOutputLimits,
+          },
+          pluginOptions: {
+            outputLimit: options?.outputLimit,
+            modelOutputLimits: options?.modelOutputLimits,
+          },
+        });
       },
       auth,
       provider: {

@@ -51,7 +51,7 @@ test('OpenCode auth.loader returns in-process fetch supporting SSE streaming, JS
             cancel() { upstreamCancelled = true; },
             getSafeStatus: () => ({ httpStatus: 200, grpcStatus: null, ended: false }),
             events: (async function* () {
-              yield { type: 'frame', bytes: makeFrame('part 1') };
+              yield { type: 'frame', bytes: makeFrame(`part 1 ${'x'.repeat(2100)}`, { complete: false }) };
               await new Promise((resolve) => {
                 opts.signal?.addEventListener('abort', () => { upstreamCancelled = true; resolve(); }, { once: true });
               });
@@ -454,9 +454,10 @@ test('OpenCode SSE holds soft-error prefixes before validation, retries once wit
     assert.equal(sseText(wire), reply);
   }
 
-  // 3. Ordinary text streams immediately BEFORE upstream closes (zero added latency).
+  // 3. Ordinary text streams immediately BEFORE upstream closes once past the pre-commit prefix gate.
   let releaseStreamEnd;
   const holdEnd = new Promise((r) => { releaseStreamEnd = r; });
+  const liveChunk1 = `Streaming chunk 1 ${'x'.repeat(2050)}`;
   const liveFetch = createOpenCodeFetch({
     resolveAccessToken: async () => 'tok-live-stream',
     getSubscriptionTier: () => 'pro',
@@ -465,9 +466,9 @@ test('OpenCode SSE holds soft-error prefixes before validation, retries once wit
       cancel() {},
       events: (async function* () {
         if (opts.emitHeaders) yield { type: 'headers' };
-        yield { type: 'frame', bytes: makeFrame('Streaming chunk 1', { complete: false }) };
+        yield { type: 'frame', bytes: makeFrame(liveChunk1, { complete: false }) };
         await holdEnd;
-        yield { type: 'frame', bytes: makeFrame('Streaming chunk 1 + 2', { complete: true }) };
+        yield { type: 'frame', bytes: makeFrame(`${liveChunk1} + 2`, { complete: true }) };
         yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
       })(),
     }),
@@ -487,7 +488,7 @@ test('OpenCode SSE holds soft-error prefixes before validation, retries once wit
     if (done) break;
     seenBeforeEnd += dec.decode(value, { stream: true });
   }
-  assert.equal(sseText(seenBeforeEnd), 'Streaming chunk 1 + 2');
+  assert.equal(sseText(seenBeforeEnd), `${liveChunk1} + 2`);
 
   // 4. Previously emitted reasoning prevents replay (opens === 1) while still withholding soft-error boilerplate.
   let thoughtOpens = 0;

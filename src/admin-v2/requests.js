@@ -28,11 +28,14 @@ import {
   restoreFocus,
   accountName,
   KNOWN_REQUEST_PATHS,
+  normalizeKnownRequestPath,
   closeDialog,
   openDialog,
   hooks,
 } from './state.js';
 import { upstreamErrorView } from './accounts.js';
+
+const ANTHROPIC_MESSAGE_PATHS = ['/v1/messages', '/v1/messages/count_tokens'];
 
 function isSafeCommitRejectionEntry([reason, count]) {
   return (
@@ -134,7 +137,7 @@ function requestMetadata(r) {
     if (['number', 'boolean'].includes(typeof value) || value === null) result[key] = value;
     else if (typeof value === 'string') {
       if (key === 'path') {
-        const cleanPath = value.split(/[?#]/, 1)[0];
+        const cleanPath = normalizeKnownRequestPath(value);
         result[key] = KNOWN_REQUEST_PATHS.includes(cleanPath) ? cleanPath : '[other endpoint]';
       }
       else if (key === 'errorCode') result[key] = /^[A-Z0-9_]{1,64}$/.test(value) ? value : '[redacted]';
@@ -182,6 +185,13 @@ function matchesPrefixCacheFilter(r, filter) {
   return r.prefixCacheStatus === filter;
 }
 
+function matchesEndpointFilter(r, filter) {
+  if (!filter) return true;
+  if (filter === 'messages' || filter === '/v1/messages') return ANTHROPIC_MESSAGE_PATHS.includes(r.path);
+  if (filter === 'v1beta' || filter === '/v1beta/models') return typeof r.path === 'string' && r.path.startsWith('/v1beta/models');
+  return r.path === filter;
+}
+
 function filteredRequests() {
   const f = S.filters, q = (f.query || '').trim().toLowerCase();
   const rows = (S.overview?.requests || []).map((raw, index) => ({ r: requestMetadata(raw), index })).filter(({ r }) => {
@@ -192,7 +202,7 @@ function filteredRequests() {
     if (!matchesStatusFilter(r, f.status)) return false;
     if (f.model && r.model !== f.model) return false;
     if (f.account && r.accountId !== f.account) return false;
-    if (f.endpoint && r.path !== f.endpoint) return false;
+    if (!matchesEndpointFilter(r, f.endpoint)) return false;
     if (!matchesPrefixCacheFilter(r, f.prefixCache)) return false;
     return true;
   });
@@ -256,7 +266,19 @@ function announceRequestCount(text) {
 function requestsPage() {
   const f = S.filters, o = S.overview;
   const changed = (key, value) => { f[key] = value; f.page = 1; $('request-results').replaceChildren(requestResults()); };
-  const observedPaths = [...new Set([...(o.requests || []).map(r => requestMetadata(r).path).filter(Boolean), ...KNOWN_REQUEST_PATHS])];
+  const baseEndpoints = [
+    ['/v1/models', '/v1/models'],
+    ['/v1/chat/completions', '/v1/chat/completions'],
+    ['/v1/responses', '/v1/responses'],
+    ['messages', '/v1/messages'],
+    ['v1beta', '/v1beta/models'],
+    ['/v1/images/generations', '/v1/images/generations'],
+    ['/v1/music/generations', '/v1/music/generations'],
+    ['/v1/videos/generations', '/v1/videos/generations'],
+    ['/mcp', '/mcp'],
+  ];
+  const baseLabels = new Set(baseEndpoints.map(([, label]) => label));
+  const extraEndpoints = [...new Set((o.requests || []).map(r => requestMetadata(r).path).filter(p => p && !baseLabels.has(p)))].map(p => [p, p]);
   return [panel(L('Request explorer', '請求檢視器'), L('Latest returned sample only. Export includes all matching rows, not just this page.', '只顯示最近回傳的樣本。匯出包含所有符合的紀錄，並非只有此頁。'), [el('search', { class: 'filterbar' },
     el('label', { for: 'request-search', class: 'search' }, L('Search metadata', '搜尋中繼資料'), el('input', { type: 'search', id: 'request-search', autocorrect: 'off', autocapitalize: 'none', spellcheck: 'false', value: f.query, placeholder: L('Request ID, account, path, error…', '請求識別碼、帳戶、路徑、錯誤…', '请求 ID、账号、路径、错误…'), onInput: e => changed('query', e.target.value) })),
     el('label', { for: 'request-status' }, t('status'), select('request-status', [
@@ -269,7 +291,7 @@ function requestsPage() {
     ], f.status, value => changed('status', value))),
     el('label', { for: 'request-model' }, t('model'), select('request-model', [['', L('All models', '所有模型')], ...[...new Set([...(o.models || []), ...o.requests.map(r => r.model).filter(Boolean)])].map(m => [m, m])], f.model, value => changed('model', value))),
     el('label', { for: 'request-account' }, t('account'), select('request-account', [['', L('All accounts', '所有帳戶')], ...(S.accounts || []).map(a => [a.id, a.label || a.id])], f.account, value => changed('account', value))),
-    el('label', { for: 'request-endpoint' }, L('Endpoint', '端點', '端点'), select('request-endpoint', [['', L('All endpoints', '所有端點', '所有端点')], ...observedPaths.map(p => [p, p])], f.endpoint || '', value => changed('endpoint', value))),
+    el('label', { for: 'request-endpoint' }, L('Endpoint', '端點', '端点'), select('request-endpoint', [['', L('All endpoints', '所有端點', '所有端点')], ...baseEndpoints, ...extraEndpoints], f.endpoint === '/v1/messages' ? 'messages' : f.endpoint === '/v1beta/models' ? 'v1beta' : (f.endpoint || ''), value => changed('endpoint', value))),
     el('label', { for: 'request-prefix-cache' }, L('Prefix cache', '前綴重用', '前缀复用'), select('request-prefix-cache', [
       ['', L('All prefix states', '所有前綴狀態', '所有前缀状态')],
       ['hit', L('Prefix hit', '前綴命中', '前缀命中')],
@@ -352,6 +374,8 @@ function requestResults() {
   };
   const chipValue = key => key === 'account' ? accountName(f.account)
     : key === 'status' ? (statusLabels[f.status] || f.status)
+    : key === 'endpoint' && f.endpoint === 'messages' ? '/v1/messages'
+    : key === 'endpoint' && f.endpoint === 'v1beta' ? '/v1beta/models'
     : key === 'prefixCache' ? (cacheLabels[f.prefixCache] || f.prefixCache)
     : key === 'sort' ? (sortLabels[f.sort] || f.sort)
     : f[key];

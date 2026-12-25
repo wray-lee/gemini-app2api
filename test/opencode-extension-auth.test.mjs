@@ -616,3 +616,71 @@ test('OpenCode runtime rotation & tier authority (P2): verified rotation preserv
   const rotIds = new Set(modes.map((m) => m.clientInstanceId));
   assert.equal(rotIds.size, 1, 'same-account turns and verified refresh rotations must keep one stable clientInstanceId');
 });
+
+test('OpenCode auth.usage() (#70): coalesces concurrent quota/tier reads, caches 30s snapshots, honors asked:true without stale overwrite, decouples waiter aborts, and isolates accounts/signIn/logout', async () => {
+  let fakeNow = 1_750_000_000_000, quotaRpcs = 0, tierRpcs = 0, nextPct = 0.2, holdBg = null, markBg = null, failOnce = false;
+  const aborted = { quota: 0, tier: 0 }, gates = new Map();
+  let activeAuth = makeOAuthCred({ refresh: 'r-70-pro', access: 'a-70-pro', expires: fakeNow + 600_000, accountId: 'burst@example.com' });
+  const freeAuth = makeOAuthCred({ refresh: 'r-70-free', access: 'a-70-free', expires: fakeNow + 600_000, accountId: 'free@example.com' });
+  let renewAuth = makeOAuthCred({ refresh: 'r-70-ren-1', access: 'expired', expires: fakeNow - 1 });
+  const rowPayload = (pct) => ({ payload: usagePayload([{ label: 'Current usage', percent: pct, resetsAtSeconds: 1_800_000_000 }]) });
+  const hooks = await createGeminiAppOpenCodePlugin({
+    now: () => fakeNow,
+    refreshNativeCredential: async (_cfg, r) => (r === 'r-70-ren-1' ? { accessToken: 'a-70-ren-fresh', refreshToken: 'r-70-ren-2', expiresInSeconds: 3600 } : { accessToken: 'a-70-rot-free', refreshToken: 'r-70-ren-3', expiresInSeconds: 3600 }),
+    fetchGoogleQuota: async (tok, opts) => {
+      quotaRpcs++; opts?.signal?.addEventListener('abort', () => { aborted.quota++; }, { once: true });
+      if (gates.has(tok)) { gates.get(tok).onQuota?.(); await gates.get(tok).quota; }
+      if (failOnce) { failOnce = false; throw Object.assign(new Error('QUOTA_TIMEOUT'), { code: 'QUOTA_TIMEOUT' }); }
+      if (holdBg) { const wait = holdBg; holdBg = null; markBg?.(); return rowPayload(await wait); }
+      return rowPayload(tok === 'a-70-free' ? 0.8 : nextPct);
+    },
+    fetchGoogleSubscription: async (tok, opts) => {
+      tierRpcs++; opts?.signal?.addEventListener('abort', () => { aborted.tier++; }, { once: true });
+      if (gates.has(tok)) { gates.get(tok).onTier?.(); await gates.get(tok).tier; }
+      return { payload: Buffer.from(tok === 'a-70-free' || tok === 'a-70-rot-free' ? 'free' : 'pro') };
+    },
+    decodeSubscription: (buf) => ({ tier: buf.toString('utf8') }),
+  })({ client: { auth: { set: async (p) => { renewAuth = { ...p.body }; } } } });
+  // 1. Burst repro (3 concurrent + 1 immediate) => 1 quota RPC + 1 tier RPC; returned snapshots are cloned
+  const [u1, u2, u3] = await Promise.all([hooks.auth.usage(async () => activeAuth), hooks.auth.usage(async () => activeAuth), hooks.auth.usage(async () => activeAuth)]);
+  u1.windows[0].used = 99; const u4 = await hooks.auth.usage(async () => activeAuth);
+  assert.deepEqual({ quotaRpcs, tierRpcs, u2: u2.windows[0].used, u3: u3.windows[0].used, u4: u4.windows[0].used, plan: u4.plan }, { quotaRpcs: 1, tierRpcs: 1, u2: 20, u3: 20, u4: 20, plan: 'AI Pro' });
+  // 2. 30s snapshot TTL + warm tier cache (0 extra subscription lookups) + asked:true stale-overwrite guard
+  fakeNow += 29_999; await hooks.auth.usage(async () => activeAuth); assert.deepEqual({ quotaRpcs, tierRpcs }, { quotaRpcs: 1, tierRpcs: 1 });
+  fakeNow += 2; nextPct = 0.35; assert.deepEqual({ used: (await hooks.auth.usage(async () => activeAuth)).windows[0].used, quotaRpcs, tierRpcs }, { used: 35, quotaRpcs: 2, tierRpcs: 1 });
+  fakeNow += 31_000; let releaseStaleBg; const bgStarted = new Promise((r) => { markBg = r; });
+  holdBg = new Promise((r) => { releaseStaleBg = () => r(0.15); });
+  const staleBgPromise = hooks.auth.usage(async () => activeAuth);
+  await bgStarted; nextPct = 0.65; assert.equal((await hooks.auth.usage(async () => activeAuth, { asked: true })).windows[0].used, 65);
+  releaseStaleBg(); await staleBgPromise;
+  assert.deepEqual({ used: (await hooks.auth.usage(async () => activeAuth)).windows[0].used, quotaRpcs, tierRpcs }, { used: 65, quotaRpcs: 4, tierRpcs: 1 });
+  // 3. Independent waiter cancellation (caller A abort leaves caller B succeeding; all-abort cancels underlying RPCs)
+  const makeGate = () => {
+    let relQ, relT, onQuota, onTier; const ready = Promise.all([new Promise((r) => { onQuota = r; }), new Promise((r) => { onTier = r; })]);
+    return { quota: new Promise((r) => { relQ = r; }), tier: new Promise((r) => { relT = r; }), onQuota, onTier, ready, release: () => { relQ(); relT(); } };
+  };
+  const g1 = makeGate(), g2 = makeGate(); gates.set('a-cancel-1', g1); gates.set('a-cancel-all', g2);
+  const cancelCred = makeOAuthCred({ refresh: 'r-cancel-70', access: 'a-cancel-1', expires: fakeNow + 600_000 }), acA = new AbortController(), acB = new AbortController();
+  const pA = hooks.auth.usage(async () => cancelCred, { signal: acA.signal }), pB = hooks.auth.usage(async () => cancelCred, { signal: acB.signal });
+  await g1.ready; acA.abort(new Error('caller A closed'));
+  assert.deepEqual({ resA: await pA, aborted: { ...aborted } }, { resA: { error: 'QUOTA_CANCELLED', signIn: 'kept' }, aborted: { quota: 0, tier: 0 } });
+  g1.release(); assert.equal((await pB).plan, 'AI Pro');
+  const allCred = makeOAuthCred({ refresh: 'r-cancel-all', access: 'a-cancel-all', expires: fakeNow + 600_000 }), ac1 = new AbortController(), ac2 = new AbortController();
+  const pAll = Promise.all([hooks.auth.usage(async () => allCred, { signal: ac1.signal }), hooks.auth.usage(async () => allCred, { signal: ac2.signal })]);
+  await g2.ready; ac1.abort(); ac2.abort(); await pAll; assert.deepEqual(aborted, { quota: 1, tier: 1 });
+  // 4. Multi-account isolation, non-cached errors, per-caller signIn, late rotated-tier preservation, and logout invalidation
+  failOnce = true; assert.equal((await hooks.auth.usage(async () => freeAuth)).error, 'QUOTA_TIMEOUT');
+  assert.deepEqual(await hooks.auth.usage(async () => freeAuth), { plan: 'Free', user: 'free@example.com', windows: [{ name: 'Current usage', used: 80, resetsAt: new Date(1_800_000_000 * 1000).toISOString() }], signIn: 'kept' });
+  assert.equal((await hooks.auth.usage(async () => activeAuth)).windows[0].used, 65);
+  assert.deepEqual([(await hooks.auth.usage(async () => renewAuth)).signIn, (await hooks.auth.usage(async () => renewAuth)).signIn], ['renewed', 'kept']);
+  fakeNow += 31_000; let relRotBg; const rotBgStarted = new Promise((r) => { markBg = r; });
+  holdBg = new Promise((r) => { relRotBg = () => r(0.4); });
+  const lateUsage = hooks.auth.usage(async () => renewAuth);
+  await rotBgStarted; renewAuth = { ...renewAuth, expires: fakeNow - 1 };
+  assert.equal((await hooks.auth.usage(async () => renewAuth, { asked: true })).plan, 'Free');
+  relRotBg(); assert.equal((await lateUsage).plan, 'Free');
+  assert.deepEqual([Object.keys(await hooks.provider.models({ models: OPENCODE_MODELS }, { auth: renewAuth })), Object.keys(await hooks.provider.models({ models: OPENCODE_MODELS }))], [['gemini-auto'], ['gemini-auto']]);
+  const rpcsBeforeLogout = quotaRpcs; activeAuth = null; assert.equal((await hooks.auth.usage(async () => activeAuth)).error, 'not signed in');
+  activeAuth = makeOAuthCred({ refresh: 'r-70-pro', access: 'a-70-pro', expires: fakeNow + 600_000 }); await hooks.auth.usage(async () => activeAuth);
+  assert.equal(quotaRpcs, rpcsBeforeLogout + 1, 'logout must invalidate cached quota snapshot');
+});

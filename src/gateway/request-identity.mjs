@@ -33,6 +33,11 @@ export function resolveSessionIdentity(headers, canonical = null) {
     const digest = crypto.createHash('sha256').update(cacheKey, 'utf8').update('\0').update(JSON.stringify(anchor), 'utf8').digest('hex');
     return { sessionId: `pi_cache_${digest}`, source: 'pi_prompt_cache_key' };
   }
+  const anthropicUserId = canonical?.anthropicUserId;
+  if (typeof anthropicUserId === 'string' && anthropicUserId.length > 0 && Buffer.byteLength(anthropicUserId, 'utf8') <= 1024) {
+    const digest = crypto.createHash('sha256').update(anthropicUserId, 'utf8').digest('hex');
+    return { sessionId: `anth_user_${digest}`, source: 'anthropic_metadata_user_id' };
+  }
   return { sessionId: undefined, source: 'generated' };
 }
 

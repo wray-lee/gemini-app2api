@@ -317,6 +317,7 @@ export class NativeDirectProvider {
     const liveStream = createLiveStreamBuffer({
       incremental,
       deferToolCalls: context.deferToolCalls === true,
+      rejectParallelCallSalvage: context.rejectParallelCallSalvage === true,
       holdSoftErrorPrefix: incremental && context.holdSoftErrorPrefix === true,
       isSoftErrorText: (text, callCount) => !outputShape.nativeStructuredOutputPresent && Boolean(softErrorReason(text, body, callCount)),
       parallelToolCalls: body.parallel_tool_calls,
@@ -904,9 +905,9 @@ export class NativeDirectProvider {
       if (incremental && !isSoftError && !liveStream.toolError && modeVerified && !sinkFailed) {
         try { await liveStream.flush({ interrupted: true, final: releaseHeld, releaseSoftErrorHold: releaseSoftErrorMode }); }
         catch (flushError) {
-          if (sinkFailed) error = flushError;
+          if (sinkFailed || flushError?.code === 'PARALLEL_TOOL_CALLS_DISABLED') error = flushError;
           else if (releaseHeld && liveStream.deferCalls) {
-            try { await liveStream.publish([], { final: true, releaseSoftErrorHold: releaseSoftErrorMode }); } catch (releaseError) { if (sinkFailed) error = releaseError; }
+            try { await liveStream.publish([], { final: true, releaseSoftErrorHold: releaseSoftErrorMode }); } catch (releaseError) { if (sinkFailed || releaseError?.code === 'PARALLEL_TOOL_CALLS_DISABLED') error = releaseError; }
           }
           /* Otherwise (e.g. TRUNCATED_TOOL_CALL / parse error): retain already-published text without releasing an invalid/incomplete tool body. */
         }
@@ -915,7 +916,7 @@ export class NativeDirectProvider {
       // earlier validated calls from the same accepted snapshot eligible for salvage.
       if (liveStream.deferCalls && modeVerified && !sinkFailed && snapshotAccepted && liveStream.publishedCalls < liveStream.calls.length &&
           (TOOL_ERRORS.has(error?.code) || releaseHeld)) {
-        try { await liveStream.publish([], { final: true }); } catch (releaseError) { if (sinkFailed) error = releaseError; }
+        try { await liveStream.publish([], { final: true }); } catch (releaseError) { if (sinkFailed || releaseError?.code === 'PARALLEL_TOOL_CALLS_DISABLED') error = releaseError; }
       }
       if (incremental && error?.postToolIdleStall && liveStream.publishedCalls === 0) delete error.postToolIdleStall;
       if (incremental && error?.postOutputIdleStall && !liveStream.publishedContent.trim().length) delete error.postOutputIdleStall;

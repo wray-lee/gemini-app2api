@@ -1,15 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import http from "node:http";
 import http2 from "node:http2";
+import zlib from "node:zlib";
 import { EventEmitter } from "node:events";
 import {
   openDirectTurn,
   NATIVE_COMPATIBILITY_VERSION,
+  DEFAULT_HTTP2_CONNECT_TIMEOUT_MS,
   DEFAULT_HTTP2_PING_INTERVAL_MS,
   MAX_HTTP2_PING_INTERVAL_MS,
   HTTP2_PING_INTERVAL_ENV,
+  GZIP_MIN_FRAME_BYTES,
   parseHttp2PingIntervalEnv,
   resolveHttp2PingIntervalMs,
+  resolveConnectTimeoutMs,
+  resolveRequestGzip,
 } from "../src/gateway/native-transport.mjs";
 import { NativeDirectProvider } from "../src/native-provider.mjs";
 import { automaticRecoveryKind } from "../src/gateway/automatic-recovery.mjs";
@@ -18,7 +25,7 @@ import {
   frameGrpcMessage,
   NATIVE_VERSION,
 } from "../native-wire/robin-current.mjs";
-import { DEFAULT_OUTBOUND_USER_AGENT } from "../src/gateway/outbound-proxy.mjs";
+import { DEFAULT_OUTBOUND_USER_AGENT, connectHttp2 } from "../src/gateway/outbound-proxy.mjs";
 import { lengthDelimited as m, varintField as v } from "../native-wire/protobuf.mjs";
 import { buildConsumerToolInitial } from "../native-wire/consumer-tool-codec.mjs";
 import { field, scalar, serverFor, makeFakeH2Client } from "./helpers/gateway-core-helpers.mjs";
@@ -504,4 +511,147 @@ test("openDirectTurn uses caller-supplied clientInstanceId deterministically on 
   assert.ok(wires[0].includes(Buffer.from(fixedId, "utf8")));
   assert.equal(wires[2].includes(Buffer.from("bad\nid", "utf8")), false, "invalid clientInstanceId must fall back to a fresh UUID");
   assert.notEqual(Buffer.compare(wires[0], wires[2]), 0);
+});
+
+function parseRawGrpcWire(wire) {
+  const frames = [];
+  for (let off = 0; off < wire.length; ) {
+    const flag = wire[off], len = wire.readUInt32BE(off + 1);
+    frames.push({ flag, len, payload: wire.subarray(off + 5, off + 5 + len) });
+    off += 5 + len;
+  }
+  return frames;
+}
+
+test("opt-in requestGzip compresses >=1 KiB frames, keeps <1 KiB/incompressible frames flag 0, and aborts pre-connect (#69)", async (t) => {
+  assert.equal(GZIP_MIN_FRAME_BYTES, 1024);
+  assert.equal(resolveRequestGzip(undefined, {}), false);
+  assert.equal(resolveRequestGzip(undefined, { GEMINI_REQUEST_GZIP: "1" }), true);
+  assert.equal(resolveRequestGzip(undefined, { OPENCODE_GEMINI_REQUEST_GZIP: "true" }), true);
+  assert.equal(resolveRequestGzip(undefined, { GEMINI_REQUEST_GZIP: "0", OPENCODE_GEMINI_REQUEST_GZIP: "1" }), false);
+  assert.equal(resolveRequestGzip(false, { GEMINI_REQUEST_GZIP: "1" }), false);
+  assert.throws(() => resolveRequestGzip("1", {}), { code: "INVALID_REQUEST_GZIP" });
+
+  const seen = [];
+  const connect = await serverFor(t, (stream, headers) => {
+    const chunks = [];
+    stream.on("data", (b) => chunks.push(b));
+    stream.on("end", () => {
+      const wire = Buffer.concat(chunks), reader = new GrpcMessageReader();
+      const decoded = reader.push(wire);
+      reader.finish();
+      seen.push({ encoding: headers["grpc-encoding"], wire, rawFrames: parseRawGrpcWire(wire), decoded });
+      stream.respond({ ":status": 200, "content-type": "application/grpc" }, { waitForTrailers: true });
+      stream.once("wantTrailers", () => stream.sendTrailers({ "grpc-status": "0" }));
+      stream.end(frameGrpcMessage(m(1003, m(1, Buffer.concat([v(9, 1), v(41, 3)])))));
+    });
+  });
+
+  const fixedId = "22222222-3333-4444-8555-666666666666";
+  const bigPrompt = "repetitive-native-gzip-line-0123456789\n".repeat(250);
+  const runTurn = async (prompt, opts = {}, deps = {}) => {
+    const turn = openDirectTurn("synthetic-token", { messages: [{ role: "user", content: prompt }], clientInstanceId: fixedId, ...opts }, { connect, ...deps });
+    for await (const ev of turn.events) if (ev.type === "end") break;
+    const status = turn.getSafeStatus();
+    turn.cancel();
+    return status;
+  };
+
+  const rawStatus = await runTurn(bigPrompt);
+  const gzStatus = await runTurn(bigPrompt, { requestGzip: true });
+  const smallStatus = await runTurn("tiny prompt", { requestGzip: true });
+  const incompressibleCont = Buffer.concat([m(1, Buffer.from("cid1")), m(2, crypto.randomBytes(16000))]);
+  await runTurn("x", { requestGzip: true, clientInstanceId: "a", continuation: incompressibleCont });
+  await runTurn(bigPrompt, {}, { env: { GEMINI_REQUEST_GZIP: "1" } });
+
+  assert.equal(seen[0].encoding, undefined);
+  assert.deepEqual(seen[0].rawFrames.map((f) => f.flag), [0, 0, 0]);
+  assert.equal(rawStatus.requestBytes, seen[0].wire.length);
+
+  assert.equal(seen[1].encoding, "gzip");
+  assert.deepEqual(seen[1].rawFrames.map((f) => f.flag), [1, 1, 0]);
+  assert.equal(gzStatus.requestBytes, seen[1].wire.length);
+  assert.ok(seen[1].wire.length < seen[0].wire.length * 0.2, `Expected >80% wire reduction: ${seen[1].wire.length} vs ${seen[0].wire.length}`);
+  assert.deepEqual(zlib.gunzipSync(seen[1].rawFrames[0].payload), seen[0].rawFrames[0].payload);
+  assert.deepEqual(zlib.gunzipSync(seen[1].rawFrames[1].payload), seen[0].rawFrames[1].payload);
+  assert.deepEqual(seen[1].decoded, seen[0].decoded);
+
+  assert.equal(seen[2].encoding, undefined);
+  assert.deepEqual(seen[2].rawFrames.map((f) => f.flag), [0, 0, 0]);
+  assert.equal(smallStatus.requestBytes, seen[2].wire.length);
+  assert.equal(seen[3].encoding, undefined, "incompressible >=1 KiB payload must omit grpc-encoding");
+  assert.deepEqual(seen[3].rawFrames.map((f) => f.flag), [0, 0, 0]);
+  assert.equal(seen[4].encoding, "gzip");
+
+  let abortedConnects = 0;
+  const ac = new AbortController();
+  const abortedTurn = openDirectTurn("synthetic-token", { messages: [{ role: "user", content: bigPrompt }], requestGzip: true, signal: ac.signal }, { connect: () => { abortedConnects++; return connect(); } });
+  ac.abort();
+  await assert.rejects(async () => { for await (const _ev of abortedTurn.events) {} }, (e) => e.code === "REQUEST_CANCELLED" && e.status === 499);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(abortedConnects, 0);
+  assert.equal(abortedTurn.getSafeStatus().requestBytes, 0);
+});
+
+test("connectTimeoutMs bounds stalled proxy CONNECT handshakes while preserving full timeoutMs after remoteSettings (#69)", async (t) => {
+  assert.equal(DEFAULT_HTTP2_CONNECT_TIMEOUT_MS, 10_000);
+  assert.equal(resolveConnectTimeoutMs(undefined, {}), 10_000);
+  assert.equal(resolveConnectTimeoutMs(0, { GEMINI_CONNECT_TIMEOUT_MS: "5000" }), 0);
+  assert.equal(resolveConnectTimeoutMs(undefined, { GEMINI_CONNECT_TIMEOUT_MS: "0" }), 0);
+  assert.equal(resolveConnectTimeoutMs(undefined, { OPENCODE_GEMINI_CONNECT_TIMEOUT_MS: "250" }), 250);
+  assert.throws(() => resolveConnectTimeoutMs(-1, {}), { code: "INVALID_CONNECT_TIMEOUT" });
+  assert.throws(() => resolveConnectTimeoutMs(undefined, { GEMINI_CONNECT_TIMEOUT_MS: "bad" }), { code: "INVALID_CONNECT_TIMEOUT" });
+
+  const proxySockets = [];
+  const proxy = http.createServer();
+  proxy.on("connect", (_req, clientSocket) => {
+    proxySockets.push(clientSocket);
+    clientSocket.on("error", () => {});
+    clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+  });
+  await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise((r) => { for (const s of proxySockets) s.destroy(); proxy.close(r); }));
+  const proxyUrl = `http://127.0.0.1:${proxy.address().port}`;
+  const proxyConnect = (...args) => { assert.equal(args.length, 1); return connectHttp2(args[0], {}, { env: { HTTPS_PROXY: proxyUrl } }); };
+
+  // Default connect === connectHttp2 forwards injected { env } (HTTPS_PROXY + OPENCODE_GEMINI_CONNECT_TIMEOUT_MS) without process.env leak.
+  const diagEvents = [], t0 = Date.now();
+  const stalledTurn = openDirectTurn("synthetic-token", { messages: [{ role: "user", content: "stalled proxy" }], timeoutMs: 2000, diagnostic: { event: (n) => diagEvents.push(n) } }, { env: { HTTPS_PROXY: proxyUrl, OPENCODE_GEMINI_CONNECT_TIMEOUT_MS: "70", NO_PROXY: "" } });
+  await assert.rejects(async () => { for await (const _ev of stalledTurn.events) {} }, (err) => err.code === "NATIVE_TRANSPORT_TIMEOUT" && err.status === 504);
+  assert.equal(proxySockets.length, 1, "default connectHttp2 must honor injected env.HTTPS_PROXY");
+  assert.ok(Date.now() - t0 < 600, "stalled handshake must fail at connectTimeoutMs well before 2000ms timeoutMs");
+  assert.ok(diagEvents.includes("transport_connect_timeout"));
+
+  // connectTimeoutMs: 0 disables separate connect timer and falls back to overall timeoutMs.
+  const disabledEvents = [];
+  const disabledTurn = openDirectTurn("synthetic-token", { messages: [{ role: "user", content: "disabled connect timer" }], connectTimeoutMs: 0, timeoutMs: 70, diagnostic: { event: (n) => disabledEvents.push(n) } }, { connect: proxyConnect });
+  await assert.rejects(async () => { for await (const _ev of disabledTurn.events) {} }, (err) => err.code === "NATIVE_TRANSPORT_TIMEOUT" && err.status === 504);
+  assert.equal(disabledEvents.includes("transport_connect_timeout"), false);
+  assert.ok(disabledEvents.includes("transport_deadline"));
+
+  const stalledProvider = new NativeDirectProvider({ getValidAccessToken: async () => "synthetic-token" }, { openTurn: (tok, opts) => openDirectTurn(tok, { ...opts, connectTimeoutMs: 60 }, { connect: proxyConnect }), timeoutMs: 2000 });
+  await assert.rejects(stalledProvider.runTurn("synthetic", { model: "gemini-neon", messages: [{ role: "user", content: "stalled" }] }), (err) => err.code === "NATIVE_TURN_TIMEOUT" && err.status === 504 && automaticRecoveryKind(err, "gemini-neon") === null);
+
+  const replyFrame = frameGrpcMessage(m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from("SlowOk")))), v(9, 1), m(30, Buffer.from("Used 4 Neon High model")), v(41, 3), v(42, 2)]))));
+  const slowConnect = await serverFor(t, (stream) => {
+    stream.resume();
+    setTimeout(() => {
+      if (stream.destroyed) return;
+      stream.respond({ ":status": 200, "content-type": "application/grpc" }, { waitForTrailers: true });
+      stream.once("wantTrailers", () => stream.sendTrailers({ "grpc-status": "0" }));
+      stream.end(replyFrame);
+    }, 200);
+  });
+  const okProvider = new NativeDirectProvider({ getValidAccessToken: async () => "synthetic-token" }, { openTurn: (tok, opts) => openDirectTurn(tok, { ...opts, connectTimeoutMs: 70 }, { connect: slowConnect }), timeoutMs: 2000 });
+  assert.equal((await okProvider.runTurn("synthetic", { model: "gemini-neon", messages: [{ role: "user", content: "slow generation" }] })).content, "SlowOk");
+
+  const preConnected = slowConnect();
+  t.after(() => preConnected.destroy());
+  await new Promise((r) => preConnected.once("remoteSettings", r));
+  assert.equal(preConnected.connecting, false);
+  const preTurn = openDirectTurn("synthetic-token", { messages: [{ role: "user", content: "pre-connected" }], connectTimeoutMs: 50, timeoutMs: 2000 }, { connect: () => preConnected });
+  const preEvents = [];
+  for await (const ev of preTurn.events) preEvents.push(ev);
+  assert.equal(preEvents.at(-1).type, "end");
+  preTurn.cancel();
 });
