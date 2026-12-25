@@ -38,6 +38,7 @@ export const productTests = Object.freeze([
   'test/gateway-long-context-limits.test.mjs',
   'test/gateway-long-context-streaming.test.mjs',
   'test/gateway-mcp-http.test.mjs',
+  'test/gateway-media-client-type.test.mjs',
   'test/gateway-native-diagnostic.test.mjs',
   'test/gateway-native-search-chat.test.mjs',
   'test/gateway-native-search-guards.test.mjs',

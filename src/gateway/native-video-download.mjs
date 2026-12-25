@@ -45,6 +45,7 @@ export async function downloadGeneratedGif(
     fetchImpl = fetch,
     downloadImage = downloadGeneratedImage,
     filename,
+    clientType = null,
   } = {},
 ) {
   const boundedMaxBytes = Math.max(1, Math.min(maxBytes, MAX_GENERATED_VIDEO_BYTES));
@@ -57,6 +58,7 @@ export async function downloadGeneratedGif(
       maxBytes: boundedMaxBytes,
       allowGgPath: true,
       fetchImpl,
+      ...(Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? { clientType } : {}),
     });
   } catch (err) {
     if (err?.code === 'GENERATED_IMAGE_DOWNLOAD_AUTH') {

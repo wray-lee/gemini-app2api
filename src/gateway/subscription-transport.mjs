@@ -7,7 +7,8 @@ export const SUBSCRIPTION_ORIGIN = ROBIN_ORIGIN;
 export const SUBSCRIPTION_RPC = '/assistant.mobile.robin.RobinService/GetUserStatus';
 const failure = (code, status = 502) => Object.assign(new Error(code), { code, status });
 export function fetchGoogleSubscription(accessToken, options) {
-  return accountRpc(accessToken, SUBSCRIPTION_RPC, buildSubscriptionRequest(), options);
+  const clientType = options?.clientType;
+  return accountRpc(accessToken, SUBSCRIPTION_RPC, buildSubscriptionRequest(clientType), options);
 }
 
 // Robin UserPreferences:
@@ -16,10 +17,16 @@ export function fetchGoogleSubscription(accessToken, options) {
 const HISTORY = { field: 5, path: 'bard_activity_enabled', code: 'HISTORY' };
 const MEMORY = { field: 78, path: 'enable_personal_context_gemini', code: 'MEMORY' };
 const preferenceMask = (pref) => message(1, Buffer.from(pref.path));
-const preferenceMetadata = () => buildRequestMetadata({ clientType: 21, clientVersion: NATIVE_VERSION, uiSource: 1, languageCode: 'en', interfaceLanguageCode: 'en' });
+const preferenceMetadata = (clientType = 21) => buildRequestMetadata({
+  clientType: Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? clientType : 21,
+  clientVersion: NATIVE_VERSION,
+  uiSource: 1,
+  languageCode: 'en',
+  interfaceLanguageCode: 'en',
+});
 
 async function readPreference(accessToken, pref, options) {
-  const request = Buffer.concat([message(1, preferenceMask(pref)), message(2, preferenceMetadata())]);
+  const request = Buffer.concat([message(1, preferenceMask(pref)), message(2, preferenceMetadata(options?.clientType))]);
   const { payload } = await accountRpc(accessToken, '/assistant.mobile.robin.RobinService/ReadUserPreferences', request, options);
   try {
     const preferences = parse(payload).filter(f => f.number === 1);
@@ -39,7 +46,7 @@ async function writePreference(accessToken, pref, enabled, options) {
   const request = Buffer.concat([
     message(1, varintField(pref.field, Number(enabled))),
     message(2, preferenceMask(pref)),
-    message(3, preferenceMetadata()),
+    message(3, preferenceMetadata(options?.clientType)),
   ]);
   const { payload } = await accountRpc(accessToken, '/assistant.mobile.robin.RobinService/UpdateUserPreferences', request, options);
   // updateResult: UNKNOWN=0, SUCCESS=1, FAILURE=2. Never expose displayMessage.

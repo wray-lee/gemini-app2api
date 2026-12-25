@@ -385,10 +385,12 @@ export function validateGeneratedImageUrl(rawUrl, { allowGgPath = false } = {}) 
 
 // ProcessQuery can serve a 1K preview even on Pro. Redeem the same asset's
 // opaque ticket, never regenerate or use an unvalidated alternate URL.
-async function resolveImageDownload(token, ticket, { signal, timeoutMs, connect }) {
+async function resolveImageDownload(token, ticket, { signal, timeoutMs, connect, clientType = null }) {
+  const effectiveClientType =
+    Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? clientType : 21;
   const request = Buffer.concat([
     message(1, ticket),
-    message(2, buildRequestMetadata({ clientType: 21, clientVersion: NATIVE_VERSION, uiSource: 1,
+    message(2, buildRequestMetadata({ clientType: effectiveClientType, clientVersion: NATIVE_VERSION, uiSource: 1,
       languageCode: 'en', interfaceLanguageCode: 'en', imageGenerationCapabilities: true })),
     varintField(3, 1), // isTemporaryChat: match the original image turn
   ]);
@@ -425,6 +427,7 @@ export async function downloadGeneratedImage(
     allowGgPath = false,
     asset, quality = 'standard', connect,
     fetchImpl = fetch,
+    clientType = null,
   } = {},
 ) {
   if (typeof accessToken !== 'string' || !accessToken || /\s/.test(accessToken)) {
@@ -454,7 +457,7 @@ export async function downloadGeneratedImage(
     if (asset && !allowGgPath && quality !== 'standard' && Math.max(asset.width || 0, asset.height || 0) < 2048) {
       const ticket = imageDownloadTicket(asset);
       const fullSize = ticket ? await resolveImageDownload(accessToken, ticket, {
-        signal: controller.signal, timeoutMs: Math.max(1, Math.floor(boundedTimeoutMs / 2)), connect,
+        signal: controller.signal, timeoutMs: Math.max(1, Math.floor(boundedTimeoutMs / 2)), connect, clientType,
       }) : { source: 'preview-no-ticket' };
       downloadSource = fullSize.source;
       if (fullSize.url) targetUrl = fullSize.url;
@@ -621,6 +624,7 @@ export async function generateNativeImageAsset(
     accountId = null,
     blobCache = null,
     clientInstanceId = null,
+    clientType = null,
     postCompleteGraceMs = DEFAULT_MEDIA_POST_COMPLETE_GRACE_MS,
     postAssetIdleMs = DEFAULT_MEDIA_POST_ASSET_IDLE_MS,
     uploadImages = defaultUploadNativeImages,
@@ -678,6 +682,7 @@ export async function generateNativeImageAsset(
     allowNativeTools: true,
     nativeToolMode: 'image_generation',
     ...(clientInstanceId ? { clientInstanceId } : {}),
+    ...(Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? { clientType } : {}),
     timeoutMs: Math.max(1, Math.min(turnRemaining, 600_000)),
     signal,
     onHeaders: () => diagnostics?.recordHeaders?.(),
@@ -847,6 +852,7 @@ export async function runNativeImageGeneration(
     accountId = null,
     blobCache = null,
     clientInstanceId = null,
+    clientType = null,
     postCompleteGraceMs = DEFAULT_MEDIA_POST_COMPLETE_GRACE_MS,
     postAssetIdleMs = DEFAULT_MEDIA_POST_ASSET_IDLE_MS,
     refreshAccessToken,
@@ -866,6 +872,7 @@ export async function runNativeImageGeneration(
     accountId,
     blobCache,
     clientInstanceId,
+    clientType,
     postCompleteGraceMs,
     postAssetIdleMs,
     uploadImages,
@@ -896,6 +903,7 @@ export async function runNativeImageGeneration(
         asset: selected, quality: normalizedRequest.quality, signal,
         timeoutMs: computeDownloadBudget(),
         maxBytes,
+        ...(Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? { clientType } : {}),
       });
     } catch (err) {
       const isDownloadAuth =
@@ -923,6 +931,7 @@ export async function runNativeImageGeneration(
             asset: selected, quality: normalizedRequest.quality, signal,
             timeoutMs: computeDownloadBudget(),
             maxBytes,
+            ...(Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? { clientType } : {}),
           });
         } catch (retryErr) {
           if (retryErr?.code === 'GENERATED_IMAGE_DOWNLOAD_AUTH') {

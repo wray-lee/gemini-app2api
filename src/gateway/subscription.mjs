@@ -48,10 +48,10 @@ const timestamp = value => {
 };
 export const subscriptionFailureCode = error => CODES.has(error?.code) ? error.code : 'SUBSCRIPTION_FETCH_FAILED';
 // Read-only GetUserStatus request with RequestMetadata (field 1) advertising ENABLE_USER_SUBSCRIPTION_TIER (529).
-export const buildSubscriptionRequest = () => lengthDelimited(
+export const buildSubscriptionRequest = (clientType = 21) => lengthDelimited(
   1,
   buildRequestMetadata({
-    clientType: 21,
+    clientType: Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? clientType : 21,
     uiSource: 1,
     languageCode: 'en',
     interfaceLanguageCode: 'en',

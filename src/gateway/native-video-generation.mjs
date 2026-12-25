@@ -109,6 +109,7 @@ export async function runNativeVideoGeneration(
     thumbnailTimeoutMs = MAX_SUPPLEMENTAL_THUMBNAIL_TIMEOUT_MS,
     maxBytes,
     clientInstanceId = null,
+    clientType = null,
     refreshAccessToken,
     uploadImages = defaultUploadNativeImages,
     openTurn = defaultOpenDirectTurn,
@@ -128,6 +129,8 @@ export async function runNativeVideoGeneration(
     typeof clientInstanceId === 'string' && clientInstanceId.trim()
       ? clientInstanceId.trim()
       : crypto.randomUUID();
+  const effectiveClientType =
+    Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? clientType : null;
   let activeToken = accessToken;
   let createdConversationId = null;
 
@@ -138,6 +141,7 @@ export async function runNativeVideoGeneration(
       deadlineAt: effectiveDeadlineAt,
       timeoutMs,
       clientInstanceId: effectiveClientInstanceId,
+      ...(effectiveClientType !== null ? { clientType: effectiveClientType } : {}),
       uploadImages,
       openTurn,
       onGenerationCommitted,
@@ -249,6 +253,7 @@ export async function runNativeVideoGeneration(
             {
               signal,
               timeoutMs: Math.min(30_000, rem),
+              ...(effectiveClientType !== null ? { clientType: effectiveClientType } : {}),
             },
           );
           consecutiveTransient = 0;
@@ -347,6 +352,7 @@ export async function runNativeVideoGeneration(
         signal,
         timeoutMs: computeDownloadBudget(),
         ...(maxBytes !== undefined ? { maxBytes } : {}),
+        ...(effectiveClientType !== null ? { clientType: effectiveClientType } : {}),
       };
       if (targetFormat === 'gif') {
         if (typeof downloadGif === 'function') {
@@ -413,6 +419,7 @@ export async function runNativeVideoGeneration(
             signal: thumbAbort.signal,
             timeoutMs: supplementalBudget,
             allowGgPath: true,
+            ...(effectiveClientType !== null ? { clientType: effectiveClientType } : {}),
           });
         } finally {
           clearTimeout(thumbTimer);

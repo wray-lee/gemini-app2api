@@ -804,7 +804,7 @@ export class Accounts {
     try {
       const token = await this.#raceShutdown(this.getValidAccessToken(id), cancelled, stop);
       if (!valid()) throw cancelled();
-      const enabled = await bounded(this.historyFetch(token, { signal: stop }));
+      const enabled = await bounded(this.historyFetch(token, { signal: stop, clientType: this.clientTypeFor(id) }));
       if (!valid()) throw cancelled();
       return { enabled: typeof enabled === 'boolean' ? enabled : null, checkedAt: new Date(this.now()).toISOString() };
     } catch (error) {
@@ -835,7 +835,7 @@ export class Accounts {
     try {
       const token = await this.#raceShutdown(this.getValidAccessToken(id), cancelled, stop);
       if (!valid()) throw cancelled();
-      const enabled = await bounded(this.memoryFetch(token, { signal: stop }));
+      const enabled = await bounded(this.memoryFetch(token, { signal: stop, clientType: this.clientTypeFor(id) }));
       if (!valid()) throw cancelled();
       return { enabled: typeof enabled === 'boolean' ? enabled : null, checkedAt: new Date(this.now()).toISOString() };
     } catch (error) {
@@ -890,9 +890,9 @@ export class Accounts {
       if (!valid()) throw cancelled();
       onDispatch?.();
       dispatched = true;
-      await bounded(updateFn(token, enabled, { signal: stop }));
+      await bounded(updateFn(token, enabled, { signal: stop, clientType: this.clientTypeFor(id) }));
       if (!valid()) throw cancelled();
-      const verified = await bounded(fetchFn(token, { signal: stop }));
+      const verified = await bounded(fetchFn(token, { signal: stop, clientType: this.clientTypeFor(id) }));
       if (!valid()) throw cancelled();
       if (verified !== enabled) throw fault(`${code}_UPDATE_UNCONFIRMED`, 502);
       const checkedAt = new Date(this.now()).toISOString();
@@ -936,7 +936,7 @@ export class Accounts {
       try {
         const token = await bounded(this.getValidAccessToken(id));
         if (controller.signal.aborted || this.subscriptionClosed || this.closed || !this.store.data.accounts.includes(account)) throw abortError();
-        const response = await bounded(this.subscriptionFetch(token, { signal: controller.signal }));
+        const response = await bounded(this.subscriptionFetch(token, { signal: controller.signal, clientType: this.clientTypeFor(id) }));
         if (controller.signal.aborted || this.subscriptionClosed || this.closed || !this.store.data.accounts.includes(account)) throw abortError();
         const decoded = decodeSubscription(response.payload);
         const observedAt = typeof response.observedAt === "string" ? response.observedAt : new Date(this.now()).toISOString();

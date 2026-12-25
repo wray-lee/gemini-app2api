@@ -240,6 +240,7 @@ export async function generateNativeMusicAsset(
     deadlineAt,
     timeoutMs = DEFAULT_MUSIC_GEN_TIMEOUT_MS,
     clientInstanceId = null,
+    clientType = null,
     postCompleteGraceMs = DEFAULT_MEDIA_POST_COMPLETE_GRACE_MS,
     postAssetIdleMs = DEFAULT_MEDIA_POST_ASSET_IDLE_MS,
     openTurn = defaultOpenDirectTurn,
@@ -271,6 +272,7 @@ export async function generateNativeMusicAsset(
     allowNativeTools: true,
     nativeToolMode: 'music_generation',
     ...(clientInstanceId ? { clientInstanceId } : {}),
+    ...(Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? { clientType } : {}),
     timeoutMs: Math.max(1, Math.min(remainingMs(), 600_000)),
     signal,
     onHeaders: () => diagnostics?.recordHeaders?.(),
@@ -426,6 +428,7 @@ export async function runNativeMusicGeneration(
     postAssetIdleMs = DEFAULT_MEDIA_POST_ASSET_IDLE_MS,
     maxBytes,
     clientInstanceId = null,
+    clientType = null,
     refreshAccessToken,
     openTurn = defaultOpenDirectTurn,
     downloadMusic = downloadGeneratedMusic,
@@ -441,6 +444,7 @@ export async function runNativeMusicGeneration(
     deadlineAt: effectiveDeadlineAt,
     timeoutMs,
     clientInstanceId,
+    clientType,
     postCompleteGraceMs,
     postAssetIdleMs,
     openTurn,
@@ -506,6 +510,7 @@ export async function runNativeMusicGeneration(
         signal,
         timeoutMs: computeDownloadBudget(),
         ...(maxBytes !== undefined ? { maxBytes } : {}),
+        ...(Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? { clientType } : {}),
       });
     } catch (err) {
       const isDownloadAuth =
@@ -528,6 +533,7 @@ export async function runNativeMusicGeneration(
             signal,
             timeoutMs: computeDownloadBudget(),
             ...(maxBytes !== undefined ? { maxBytes } : {}),
+            ...(Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? { clientType } : {}),
           });
         } catch (retryErr) {
           if (retryErr?.code === 'GENERATED_MUSIC_DOWNLOAD_AUTH') {
@@ -563,6 +569,7 @@ export async function runNativeMusicGeneration(
           return await downloadCover(selected.coverUrl, token, {
             signal: coverAbort.signal,
             timeoutMs: supplementalBudget,
+            ...(Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? { clientType } : {}),
           });
         } finally {
           clearTimeout(coverTimer);
