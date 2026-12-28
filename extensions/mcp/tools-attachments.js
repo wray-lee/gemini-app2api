@@ -12,6 +12,30 @@ import {
 } from '../../src/image-input.mjs';
 import { MAX_MCP_TOOL_IMAGES } from '../../src/gateway/mcp-core.mjs';
 
+export function detectVideoMime(bytes, filePath) {
+  if (bytes.length >= 12 && bytes.toString('latin1', 4, 8) === 'ftyp') {
+    const brand = bytes.toString('latin1', 8, 12);
+    return brand === 'qt  ' ? 'video/quicktime' : 'video/mp4';
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return 'video/webm';
+  }
+  if (
+    (bytes.length >= 4 && bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0x01 && (bytes[3] === 0xba || bytes[3] === 0xb3 || bytes[3] === 0xbb)) ||
+    (bytes.length >= 192 && bytes[0] === 0x47 && bytes[188] === 0x47)
+  ) {
+    return 'video/mpeg';
+  }
+  const ext = path.extname(filePath || '').toLowerCase();
+  if (ext === '.mp4') return 'video/mp4';
+  if (ext === '.webm') return 'video/webm';
+  if (ext === '.mov') return 'video/quicktime';
+  if (ext === '.mpeg' || ext === '.mpg') return 'video/mpeg';
+  throw Object.assign(new Error('Unsupported video format; only MP4, WebM, MOV, and MPEG are supported.'), {
+    code: 'UNSUPPORTED_VIDEO_FORMAT',
+  });
+}
+
 export function detectImageMime(bytes, filePath) {
   if (bytes.length >= 8 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) {
     return 'image/png';
@@ -338,10 +362,10 @@ export async function loadLocalOrInlineDocumentPartsAsync(documents, { imageCach
   return parts;
 }
 
-export async function loadReferenceImagesAsync(rawImages, maxImages) {
+export async function loadReferenceImagesAsync(rawImages, maxImages, byteBudget = null) {
   if (rawImages === undefined) return undefined;
   const list = validateImageEntryList(rawImages, { maxImages });
-  const budget = createAttachmentByteBudget();
+  const budget = byteBudget ?? createAttachmentByteBudget();
   const loaded = [];
   for (const item of list) {
     const entry = parseImageEntry(item);
@@ -351,6 +375,33 @@ export async function loadReferenceImagesAsync(rawImages, maxImages) {
       const bytes = await readLocalImageBoundedAsync(entry.value, budget);
       consumeAttachmentBytes(budget, bytes.length);
       const mimeType = detectImageMime(bytes, entry.value);
+      loaded.push({ data: bytes, mimeType });
+    }
+  }
+  return loaded;
+}
+
+export async function loadReferenceVideosAsync(rawVideos, maxVideos = 1, byteBudget = null) {
+  if (rawVideos === undefined) return undefined;
+  if (!Array.isArray(rawVideos)) {
+    throw Object.assign(new Error('`videos` must be an array'), { code: 'INVALID_ARGUMENTS' });
+  }
+  if (rawVideos.length > maxVideos) {
+    throw Object.assign(new Error(`Too many reference videos (max ${maxVideos})`), {
+      code: 'VIDEO_COUNT_EXCEEDED',
+      status: 413,
+    });
+  }
+  const budget = byteBudget ?? createAttachmentByteBudget();
+  const loaded = [];
+  for (const item of rawVideos) {
+    const entry = parseImageEntry(item);
+    if (entry.kind === 'url') {
+      loaded.push(entry.value);
+    } else {
+      const bytes = await readLocalImageBoundedAsync(entry.value, budget);
+      consumeAttachmentBytes(budget, bytes.length);
+      const mimeType = detectVideoMime(bytes, entry.value);
       loaded.push({ data: bytes, mimeType });
     }
   }

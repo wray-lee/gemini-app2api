@@ -222,6 +222,9 @@ export function createGeminiDelivery(
     'X-Requested-Thinking-Level': String(meta.requestedThinkingLevel ?? ''),
     ...(Number.isSafeInteger(meta.thinkingLevel) ? { 'X-Thinking-Level': String(meta.thinkingLevel) } : {}),
     ...(Number.isSafeInteger(meta.resolvedModeCategory) ? { 'X-Native-Mode': String(meta.resolvedModeCategory) } : {}),
+    ...(typeof meta.nativeSearch?.grounding_verified === 'boolean'
+      ? { 'X-Gemini-Grounding-Verified': String(meta.nativeSearch.grounding_verified) }
+      : {}),
     ...(meta.requestedReasoningEffort === undefined ? {} : { 'X-Reasoning-Effort': meta.requestedReasoningEffort }),
     ...(meta.ignoredTokenParameters?.length
       ? { 'X-Gemini-Token-Limit': 'not-enforced', 'X-Gemini-Ignored-Parameters': meta.ignoredTokenParameters.join(', ') }
@@ -413,6 +416,7 @@ export function createGeminiDelivery(
       if (resultCalls.length > 32 || outputBytes > MAX) throw fault('RESPONSE_TOO_LARGE', 502);
       if (result.thinkingLevel !== undefined) meta.thinkingLevel = result.thinkingLevel;
       if (result.resolvedModeCategory !== undefined) meta.resolvedModeCategory = result.resolvedModeCategory;
+      if (result.nativeSearch !== undefined) meta.nativeSearch = result.nativeSearch;
       wirePhase = 'settled'; stopKeepalive();
       json(res, buildGeminiGenerateContentPayload({
         responseId: respId, model: displayModel, content: resultContent, reasoning: resultReasoning,

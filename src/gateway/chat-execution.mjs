@@ -424,6 +424,9 @@ export function createChatExecutor({
         }
         if (Number.isSafeInteger(result.resolvedModeCategory)) res.setHeader("X-Native-Mode", String(result.resolvedModeCategory));
         if (result.thinkingLevel !== null && result.thinkingLevel !== undefined) res.setHeader("X-Thinking-Level", String(result.thinkingLevel));
+        if (typeof result.nativeSearch?.grounding_verified === "boolean") {
+          res.setHeader("X-Gemini-Grounding-Verified", String(result.nativeSearch.grounding_verified));
+        }
       }
       await delivery.complete(result);
       continuationTurn.commit(result, { incomplete: outputIncomplete });

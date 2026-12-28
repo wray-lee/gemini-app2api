@@ -230,35 +230,51 @@ test('Review P1 Gateway regressions: early turn IDs / malformed field 38 block f
   }
 });
 
-test('Gateway Veo Image-to-Video (I2V / R2V) and animated GIF generation on HTTP + /mcp', async (t) => {
+test('Gateway Veo / Omni 1.2 Image-to-Video & Video-to-Video and animated GIF generation on HTTP + /mcp', async (t) => {
   const mp4 = makeValidMp4Bytes();
+  const mp4DataUrl = `data:video/mp4;base64,${mp4.toString('base64')}`;
   const gwUploads = [];
   const { postJson, callMcp } = await setupMediaGateway(t, {
     prefix: 'gw-video-i2v-',
     accountList: [{ id: 'acc-pro', enabled: true, status: 'ready', subscription: { source: 'official', provider: 'google-robin', rpc: 'GetUserStatus', status: 'ok', nativeTier: 2, tier: 'pro' } }],
     uploadImages: async (_tok, imgs) => {
-      gwUploads.push(imgs.length);
+      gwUploads.push(imgs.map((i) => i.mimeType));
       return imgs.map((img, i) => ({ blobId: `gw-ref-${i}`, mimeType: img.mimeType }));
     },
     openTurn: (_tok, opts) => {
-      assert.equal(opts.images?.length, 1);
+      assert.ok(opts.images?.length >= 1);
       return makeFakeTurn([makeVideoProcessQueryFrame({ mode: 'available' })]);
     },
     downloadGeneratedVideo: async () => ({ data: mp4, mimeType: 'video/mp4', filename: 'gw-i2v.mp4' }),
     deleteConversation: async () => ({ ok: true }),
   });
 
-  const rHttp = await postJson('/v1/videos/generations', { prompt: 'Animate clouds moving slowly', images: [TINY_PNG_DATA_URL] });
+  const rHttp = await postJson('/v1/videos/generations', {
+    model: 'omni-1.2',
+    prompt: 'Pan across all five objects next to the reference video',
+    images: Array(5).fill(TINY_PNG_DATA_URL),
+    videos: [mp4DataUrl],
+  });
   assert.equal(rHttp.status, 200);
-  assert.deepEqual(gwUploads, [1]);
+  assert.equal(gwUploads.length, 1);
+  assert.equal(gwUploads[0].length, 6);
+  assert.equal(gwUploads[0][5], 'video/mp4');
 
-  const rMcpOk = await callMcp(1, 'gemini_generate_video', { prompt: 'Animate frame', images: [{ url: TINY_PNG_DATA_URL }] });
+  const rMcpOk = await callMcp(1, 'gemini_generate_video', {
+    prompt: 'Animate frame and reference clip',
+    images: [{ url: TINY_PNG_DATA_URL }],
+    videos: [{ url: mp4DataUrl }],
+  });
   assert.notEqual(rMcpOk.body.result?.isError, true);
-  assert.deepEqual(gwUploads, [1, 1]);
+  assert.deepEqual(gwUploads[1], ['image/png', 'video/mp4']);
 
   const rMcpLfi = await callMcp(2, 'gemini_generate_video', { prompt: 'Block LFI', images: [{ path: '/etc/passwd' }] });
   assert.equal(rMcpLfi.body.result?.isError, true);
   assert.match(rMcpLfi.body.result?.content?.[0]?.text || '', /disabled on HTTP \/mcp/i);
+
+  const rMcpVidLfi = await callMcp(3, 'gemini_generate_video', { prompt: 'Block video LFI', videos: [{ path: '/etc/passwd' }] });
+  assert.equal(rMcpVidLfi.body.result?.isError, true);
+  assert.match(rMcpVidLfi.body.result?.content?.[0]?.text || '', /LOCAL_VIDEO_PATH_DISABLED|disabled on HTTP \/mcp/i);
 
   // GIF on Gateway HTTP + /mcp
   const gifImageBlock = m(21, m(1, Buffer.concat([

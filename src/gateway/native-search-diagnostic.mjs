@@ -601,6 +601,7 @@ export async function runNativeToolTurn({ provider, accountId, body, onDelta, co
             provider: "gemini",
             mode: isAutoSearch ? "auto" : "required",
             evidence: searchObserved ? "upstream_final_tool_invocation" : "google_final_invocation_not_reported",
+            grounding_verified: searchObserved,
             googleToolReported: searchObserved,
             googleToolStatusCount: report.googleToolStatusCount,
             googleFinalInvocationCount: report.googleFinalInvocationCount,

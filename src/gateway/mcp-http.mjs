@@ -5,6 +5,7 @@ import {
   json,
   readJson,
   effectiveImageGenMaxRefs,
+  effectiveMaxImages,
   effectiveVideoGenMaxRefs,
 } from "./http-utils.mjs";
 import {
@@ -163,6 +164,7 @@ export function createMcpHttpHandler({
         content: typeof msg?.content === "string" ? msg.content : "",
         model: parsed?.model || chatPayload.model,
         annotations: Array.isArray(msg?.annotations) ? msg.annotations : [],
+        nativeSearch: parsed?.native_search ?? null,
         nativeYoutube: parsed?.native_youtube ?? null,
         usage: parsed?.usage ?? null,
         incomplete,
@@ -222,6 +224,9 @@ export function createMcpHttpHandler({
               _meta: {
                 model: result.model,
                 citations: result.annotations.length,
+                ...(typeof result.nativeSearch?.grounding_verified === "boolean"
+                  ? { grounding_verified: result.nativeSearch.grounding_verified }
+                  : {}),
                 ...(result.usage ? { usage: result.usage } : {}),
               },
             };
@@ -401,6 +406,7 @@ export function createMcpHttpHandler({
               allowModel: false,
               maxPromptBytes,
               maxReferenceImages: effectiveVideoGenMaxRefs(settings),
+              maxTotalAttachments: effectiveMaxImages(settings),
             });
             const result = await executeVideoGeneration(req, res, null, {
               owner,

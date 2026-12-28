@@ -201,6 +201,7 @@ test('Gateway POST /mcp enforces API key auth, Streamable HTTP lifecycle, LFI bl
   assert.equal(seenSearchOpts.smartModelSelection, true);
   assert.equal(seenSearchOpts.temporaryChat, true);
   assert.equal(searchBody.result._meta.model, 'gemini-auto');
+  assert.equal(searchBody.result._meta.grounding_verified, true);
   assert.equal(seenSearchOpts.allowNativeTools, true);
   assert.match(searchBody.result.content[0].text, /Grounded gateway answer\./);
   assert.match(searchBody.result.content[0].text, /### Sources/);

@@ -38,6 +38,7 @@ import { startNativeVideoGeneration } from './native-video-start.mjs';
 export {
   MAX_VIDEO_GEN_PROMPT_BYTES,
   MAX_VIDEO_GEN_REFERENCE_IMAGES,
+  MAX_VIDEO_GEN_REFERENCE_VIDEOS,
   MAX_GENERATED_VIDEO_BYTES,
   MAX_HTTP_JSON_VIDEO_BYTES,
   MAX_HTTP_MCP_INLINE_VIDEO_BYTES,
@@ -54,6 +55,7 @@ export {
   resolveVideoGenModelSpec,
   normalizeVideoAspectRatio,
   normalizeVideoFormat,
+  normalizeReferenceVideos,
   sanitizeVideoFilename,
   normalizeVideoGenerationRequest,
 } from './native-video-contract.mjs';

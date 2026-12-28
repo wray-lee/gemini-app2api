@@ -11,6 +11,7 @@ import {
 } from '../../src/gateway/native-music-generation.mjs';
 import {
   MAX_VIDEO_GEN_REFERENCE_IMAGES,
+  MAX_VIDEO_GEN_REFERENCE_VIDEOS,
   VIDEO_GEN_FORMATS,
   normalizeVideoAspectRatio,
   resolveVideoGenModelSpec,
@@ -128,10 +129,11 @@ Options for \`music\`:
 
 Options for \`video\`:
       --format <mp4|gif>      Output format: mp4 (default, video with audio) or gif (animated GIF)
-  -r, --reference <path|url>  Attach a reference image for image-to-video (repeatable, max 3; alias: -i/--image)
+  -r, --reference <path|url>  Attach a reference image for image-to-video (repeatable, max 5; alias: -i/--image)
+      --reference-video <path|url>  Attach a reference video for Omni 1.2 conditioning (max 1)
   -a, --aspect-ratio <ratio>  Aspect ratio: 16:9 (default, or landscape) or 9:16 (or portrait)
       --thumbnail <path>      Optional create-only file path to save the video thumbnail image
-  -m, --model <id>            veo (default), veo-3
+  -m, --model <id>            veo (default), veo-3, omni, omni-1.2
   -o, --output <path>         Save MP4/GIF to file (create-only; use \`-o -\` to pipe raw bytes to stdout)
       --json                  Emit structured JSON metadata (path, format, mimeType, width, height, durationMs, bytes)
       --timeout <seconds>     Overall timeout in seconds (1..600, default: 300)
@@ -217,6 +219,7 @@ export function parseCommandArgs(command, rawArgs) {
     timeoutMs: undefined,
     files: [],
     images: [],
+    videos: [],
     documents: [],
     positionals: [],
   };
@@ -237,6 +240,7 @@ export function parseCommandArgs(command, rawArgs) {
     ['--document', 'pdf'],
     ['-r', 'reference'],
     ['--reference', 'reference'],
+    ['--reference-video', 'referenceVideo'],
     ['-a', 'aspectRatio'],
     ['--aspect-ratio', 'aspectRatio'],
     ['--schema', 'schema'],
@@ -261,7 +265,7 @@ export function parseCommandArgs(command, rawArgs) {
     search: new Set(['help', 'json', 'noSources', 'system', 'systemFile', 'output', 'timeout']),
     image: new Set(['help', 'json', 'model', 'reference', 'image', 'aspectRatio', 'output', 'timeout']),
     music: new Set(['help', 'json', 'model', 'format', 'cover', 'output', 'timeout']),
-    video: new Set(['help', 'json', 'model', 'format', 'reference', 'image', 'aspectRatio', 'thumbnail', 'output', 'timeout']),
+    video: new Set(['help', 'json', 'model', 'format', 'reference', 'image', 'referenceVideo', 'aspectRatio', 'thumbnail', 'output', 'timeout']),
     youtube: new Set(['help', 'json', 'model', 'thinking', 'system', 'systemFile', 'output', 'timeout']),
     quota: new Set(['help', 'json', 'timeout']),
     history: new Set(['help', 'json', 'timeout']),
@@ -303,6 +307,14 @@ export function parseCommandArgs(command, rawArgs) {
       }
       if (command === 'ask' && opts.images.length + opts.documents.length > MAX_MCP_TOOL_IMAGES) {
         throw usageError(`Too many image/PDF attachments (max ${MAX_MCP_TOOL_IMAGES} combined)`);
+      }
+      return;
+    }
+    if (key === 'referenceVideo') {
+      if (!value.trim()) throw usageError(`Option ${rawFlag} requires a non-empty video file path or data: URL`);
+      opts.videos.push(value.trim());
+      if (opts.videos.length > MAX_VIDEO_GEN_REFERENCE_VIDEOS) {
+        throw usageError(`Too many ${rawFlag} flags (max ${MAX_VIDEO_GEN_REFERENCE_VIDEOS})`);
       }
       return;
     }

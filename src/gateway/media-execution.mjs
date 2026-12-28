@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { fault } from "./state.mjs";
-import { errorPayload, effectiveImageGenMaxRefs, effectiveVideoGenMaxRefs } from "./http-utils.mjs";
+import { errorPayload, effectiveImageGenMaxRefs, effectiveMaxImages, effectiveVideoGenMaxRefs } from "./http-utils.mjs";
 import {
   normalizeImageGenerationRequest,
   resolveImageQualityRouting,
@@ -379,6 +379,7 @@ export function createMediaExecutor({
     const normalized = preNormalized ?? normalizeVideoGenerationRequest(body, {
       maxPromptBytes,
       maxReferenceImages: effectiveVideoGenMaxRefs(settings),
+      maxTotalAttachments: effectiveMaxImages(settings),
     });
     return await executeCommittedNativeMedia(req, res, {
       owner,
@@ -390,7 +391,7 @@ export function createMediaExecutor({
       routingModel: normalized.modelSpec.routingModel,
       excludeConfirmedFree: true,
       preferTierOrder: "lowest_first",
-      imageCount: normalized.images.length,
+      imageCount: normalized.images.length + (normalized.videos?.length ?? 0),
       runAccount: ({ acc, accessToken, signal, deadlineAt, onGenerationCommitted, diagnostics }) => {
         diagnostics?.setPhase?.("generating");
         return runNativeVideoGeneration(accessToken, normalized, {

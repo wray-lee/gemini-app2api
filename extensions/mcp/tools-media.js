@@ -13,6 +13,7 @@ import {
   downloadGeneratedVideo as defaultDownloadGeneratedVideo,
   DEFAULT_VIDEO_GEN_TIMEOUT_MS,
   MAX_VIDEO_GEN_REFERENCE_IMAGES,
+  MAX_VIDEO_GEN_REFERENCE_VIDEOS,
 } from '../../src/gateway/native-video-generation.mjs';
 import {
   isStandardImageTier,
@@ -25,7 +26,9 @@ import {
 } from '../../src/gateway/mcp-core.mjs';
 import { CONNECTION_MODE_GATEWAY } from './settings.js';
 import {
+  createAttachmentByteBudget,
   loadReferenceImagesAsync,
+  loadReferenceVideosAsync,
   preflightGeneratedImageOutputPath,
   saveGeneratedMediaFile,
   saveGeneratedImageFile,
@@ -437,18 +440,26 @@ export function createMediaToolHandlers({
     const deadlineAt = Date.now() + effectiveTimeoutMs;
     if (route.mode === CONNECTION_MODE_GATEWAY) {
       const gw = route.gateway;
-      const loadedImages = await loadReferenceImagesAsync(args?.images, MAX_VIDEO_GEN_REFERENCE_IMAGES);
-      if (args?.images !== undefined) assertRouteUnchanged(route);
+      const byteBudget = createAttachmentByteBudget();
+      const loadedImages = await loadReferenceImagesAsync(args?.images, MAX_VIDEO_GEN_REFERENCE_IMAGES, byteBudget);
+      const loadedVideos = await loadReferenceVideosAsync(args?.videos, MAX_VIDEO_GEN_REFERENCE_VIDEOS, byteBudget);
+      if (args?.images !== undefined || args?.videos !== undefined) assertRouteUnchanged(route);
       const normalized = normalizeGeminiGenerateVideoArgs(
-        { ...args, ...(loadedImages !== undefined ? { images: loadedImages } : {}) },
+        {
+          ...args,
+          ...(loadedImages !== undefined ? { images: loadedImages } : {}),
+          ...(loadedVideos !== undefined ? { videos: loadedVideos } : {}),
+        },
         {
           allowOutputPath: true,
           allowModel,
           defaultModel: 'veo',
           loadReferenceImages: (items) => items,
+          loadReferenceVideos: (items) => items,
         },
       );
       const refDataUrls = toDataUrlList(normalized.images);
+      const refVideoDataUrls = toDataUrlList(normalized.videos);
       const generated = await gatewayClient.runVideoGeneration({
         url: gw.url,
         apiKey: gw.apiKey,
@@ -459,6 +470,7 @@ export function createMediaToolHandlers({
           format: normalized.format,
           include_thumbnail: normalized.includeThumbnail,
           ...(refDataUrls.length ? { images: refDataUrls } : {}),
+          ...(refVideoDataUrls.length ? { videos: refVideoDataUrls } : {}),
         },
         signal,
         timeoutMs: Math.max(1, deadlineAt - Date.now()),
@@ -469,16 +481,23 @@ export function createMediaToolHandlers({
         thumbnailOutputPath: normalized.thumbnailOutputPath,
       };
     }
-    const loadedImages = await loadReferenceImagesAsync(args?.images, MAX_VIDEO_GEN_REFERENCE_IMAGES);
-    if (args?.images !== undefined) assertRouteUnchanged(route);
+    const byteBudget = createAttachmentByteBudget();
+    const loadedImages = await loadReferenceImagesAsync(args?.images, MAX_VIDEO_GEN_REFERENCE_IMAGES, byteBudget);
+    const loadedVideos = await loadReferenceVideosAsync(args?.videos, MAX_VIDEO_GEN_REFERENCE_VIDEOS, byteBudget);
+    if (args?.images !== undefined || args?.videos !== undefined) assertRouteUnchanged(route);
     const cred = await authManager.getValidCredential({ signal });
     const normalized = normalizeGeminiGenerateVideoArgs(
-      { ...args, ...(loadedImages !== undefined ? { images: loadedImages } : {}) },
+      {
+        ...args,
+        ...(loadedImages !== undefined ? { images: loadedImages } : {}),
+        ...(loadedVideos !== undefined ? { videos: loadedVideos } : {}),
+      },
       {
         allowOutputPath: true,
         allowModel,
         defaultModel: 'veo',
         loadReferenceImages: (items) => items,
+        loadReferenceVideos: (items) => items,
       },
     );
 

@@ -424,11 +424,15 @@ test('Review P2 core regressions: bounded HTTP/2 pollNativeVideoTurn, post-deadl
   assert.ok(chunksPulled <= 3);
 });
 
-test('Veo Image-to-Video (I2V / R2V) core: wire codec, normalization, and upload pre-commit boundary', async () => {
+test('Veo / Omni 1.2 Image-to-Video & Video-to-Video core: wire codec, normalization, and upload pre-commit boundary', async () => {
   const mp4 = makeValidMp4Bytes();
-  const initialWithImage = buildConsumerToolInitial({
-    userText: 'Generate a video based on the attached reference image(s): zoom in',
-    images: [{ blobId: 'blob-ref-1', mimeType: 'image/png' }],
+  const mp4DataUrl = `data:video/mp4;base64,${mp4.toString('base64')}`;
+  const initialWithMedia = buildConsumerToolInitial({
+    userText: 'Generate a video based on the attached reference image(s) and reference video: zoom in',
+    images: [
+      { blobId: 'blob-ref-1', mimeType: 'image/png' },
+      { blobId: 'blob-vid-1', mimeType: 'video/mp4' },
+    ],
     temporaryChat: false,
     allowNativeTools: true,
     nativeToolMode: 'video_generation',
@@ -437,33 +441,61 @@ test('Veo Image-to-Video (I2V / R2V) core: wire codec, normalization, and upload
     smartModelSelection: true,
     videoAspectRatio: '16:9',
   });
-  const outerFields = parse(parse(initialWithImage).find((f) => f.number === 1000).payload);
+  const outerFields = parse(parse(initialWithMedia).find((f) => f.number === 1000).payload);
   const clientGen = parse(parse(outerFields.find((f) => f.number === 1001).payload).find((f) => f.number === 1).payload);
   const attachments = parse(clientGen.find((f) => f.number === 1).payload).filter((f) => f.number === 3);
-  assert.equal(attachments.length, 1);
+  assert.equal(attachments.length, 2);
   assert.equal(parse(attachments[0].payload).find((f) => f.number === 2).payload.toString('utf8'), 'image-1.png');
+  assert.equal(parse(attachments[1].payload).find((f) => f.number === 2).payload.toString('utf8'), 'video-2.mp4');
 
+  for (const badMime of ['audio/mpeg', 'application/pdf']) {
+    assert.throws(
+      () => buildConsumerToolInitial({ userText: 'bad media', images: [{ blobId: 'blob-bad-1', mimeType: badMime }], temporaryChat: false, allowNativeTools: true, nativeToolMode: 'video_generation', modeCategory: 6, thinkingLevel: 1, smartModelSelection: true }),
+      (e) => e?.code === 'NATIVE_VIDEO_GENERATION_MEDIA_UNSUPPORTED',
+    );
+  }
   assert.throws(
-    () => buildConsumerToolInitial({ userText: 'bad media', images: [{ blobId: 'blob-aud-1', mimeType: 'audio/mpeg' }], temporaryChat: false, allowNativeTools: true, nativeToolMode: 'video_generation', modeCategory: 6, thinkingLevel: 1, smartModelSelection: true }),
-    (e) => e?.code === 'NATIVE_VIDEO_GENERATION_MEDIA_UNSUPPORTED',
+    () => buildConsumerToolInitial({ userText: 'bad media', images: [{ blobId: 'blob-vid-1', mimeType: 'video/mp4' }], temporaryChat: true, allowNativeTools: true, nativeToolMode: 'image_generation', modeCategory: 6, thinkingLevel: 1, smartModelSelection: true }),
+    (e) => e?.code === 'NATIVE_IMAGE_GENERATION_MEDIA_UNSUPPORTED',
   );
 
-  const norm = normalizeVideoGenerationRequest({ prompt: 'Gentle camera push-in with drifting fog', images: [TINY_PNG_DATA_URL, TINY_PNG_DATA_URL] });
-  assert.equal(norm.images.length, 2);
-  assert.match(norm.effectivePrompt, /^Generate a video based on the attached reference image\(s\):/);
-  assert.throws(() => normalizeVideoGenerationRequest({ prompt: 'too many', images: Array(4).fill(TINY_PNG_DATA_URL) }), (e) => e?.code === 'IMAGE_COUNT_EXCEEDED' && e?.status === 413);
+  // Supports up to 5 reference images + 1 reference video and omni / omni-1.2 aliases
+  const norm = normalizeVideoGenerationRequest({
+    model: 'omni-1.2',
+    prompt: 'Gentle camera push-in with drifting fog',
+    images: Array(5).fill(TINY_PNG_DATA_URL),
+    videos: [mp4DataUrl],
+  });
+  assert.equal(norm.model, 'omni-1.2');
+  assert.equal(norm.images.length, 5);
+  assert.equal(norm.videos.length, 1);
+  assert.equal(norm.videos[0].mimeType, 'video/mp4');
+  assert.match(norm.effectivePrompt, /^Generate a video based on the attached reference image\(s\) and reference video:/);
+
+  const normOmniOnlyVideo = normalizeVideoGenerationRequest({ model: 'omni', prompt: 'Continue shot', videos: [mp4DataUrl] });
+  assert.equal(normOmniOnlyVideo.model, 'omni');
+  assert.match(normOmniOnlyVideo.effectivePrompt, /^Generate a video based on the attached reference video:/);
+
+  assert.throws(() => normalizeVideoGenerationRequest({ prompt: 'too many', images: Array(6).fill(TINY_PNG_DATA_URL) }), (e) => e?.code === 'IMAGE_COUNT_EXCEEDED' && e?.status === 413);
+  assert.throws(() => normalizeVideoGenerationRequest({ prompt: 'too many vids', videos: [mp4DataUrl, mp4DataUrl] }), (e) => e?.code === 'VIDEO_COUNT_EXCEEDED' && e?.status === 413);
+  assert.throws(
+    () => normalizeVideoGenerationRequest({ prompt: 'combined cap', images: Array(3).fill(TINY_PNG_DATA_URL), videos: [mp4DataUrl] }, { maxReferenceImages: 3, maxTotalAttachments: 3 }),
+    (e) => e?.code === 'IMAGE_COUNT_EXCEEDED' && e?.status === 413,
+  );
 
   const uploadedLog = [];
   let openTurnReceivedImages = null;
   const runOk = await runNativeVideoGeneration('tok-i2v', norm, {
-    uploadImages: async (tok, imgs) => { uploadedLog.push({ tok, count: imgs.length, mime: imgs[0].mimeType }); return imgs.map((img, i) => ({ blobId: `ref-blob-${i + 1}`, mimeType: img.mimeType })); },
+    uploadImages: async (tok, imgs) => { uploadedLog.push({ tok, count: imgs.length, mimes: imgs.map((i) => i.mimeType) }); return imgs.map((img, i) => ({ blobId: `ref-blob-${i + 1}`, mimeType: img.mimeType })); },
     openTurn: (_tok, opts) => { openTurnReceivedImages = opts.images; return makeFakeTurn([makeVideoProcessQueryFrame({ mode: 'available' })]); },
     downloadVideo: async () => ({ data: mp4, mimeType: 'video/mp4', filename: 'i2v.mp4' }),
     deleteConversation: async () => ({ ok: true }),
   });
   assert.equal(runOk.videos.length, 1);
-  assert.equal(uploadedLog[0].count, 2);
-  assert.equal(openTurnReceivedImages[0].blobId, 'ref-blob-1');
+  assert.equal(uploadedLog[0].count, 6);
+  assert.equal(uploadedLog[0].mimes[5], 'video/mp4');
+  assert.equal(openTurnReceivedImages.length, 6);
+  assert.equal(openTurnReceivedImages[5].mimeType, 'video/mp4');
 
   await assert.rejects(
     () => runNativeVideoGeneration('tok-i2v', norm, {

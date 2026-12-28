@@ -128,10 +128,14 @@ export async function startNativeVideoGeneration(
     reject('NATIVE_TURN_TIMEOUT', 'Video generation deadline expired before starting.', 504);
   }
 
-  let uploadedImages = [];
-  if (Array.isArray(normalizedRequest.images) && normalizedRequest.images.length > 0) {
+  const referenceAttachments = [
+    ...(Array.isArray(normalizedRequest.images) ? normalizedRequest.images : []),
+    ...(Array.isArray(normalizedRequest.videos) ? normalizedRequest.videos : []),
+  ];
+  let uploadedAttachments = [];
+  if (referenceAttachments.length > 0) {
     const uploadTimeoutMs = Math.max(1, Math.min(remainingMs(), 60_000));
-    uploadedImages = await uploadImages(accessToken, normalizedRequest.images, {
+    uploadedAttachments = await uploadImages(accessToken, referenceAttachments, {
       ...(signal ? { signal } : {}),
       timeoutMs: uploadTimeoutMs,
     });
@@ -139,13 +143,13 @@ export async function startNativeVideoGeneration(
 
   const turnRemaining = remainingMs();
   if (turnRemaining <= 0) {
-    reject('NATIVE_TURN_TIMEOUT', 'Video generation deadline expired after uploading reference images.', 504);
+    reject('NATIVE_TURN_TIMEOUT', 'Video generation deadline expired after uploading reference media.', 504);
   }
 
   const { modeCategory, thinkingLevel, smartModelSelection } = normalizedRequest.modelSpec;
   const turn = openTurn(accessToken, {
     messages: [{ role: 'user', content: normalizedRequest.effectivePrompt }],
-    images: uploadedImages,
+    images: uploadedAttachments,
     modeCategory,
     thinkingLevel,
     smartModelSelection,

@@ -293,12 +293,14 @@ test("Issue #41: native_search: 'auto' supports searched 200, cleanly unsearched
   ]) {
     const res = await f.request(apiKind, bodyPayload);
     assert.equal(res.status, 200, `${apiKind} stream=${stream}`);
+    assert.equal(res.headers.get("x-gemini-grounding-verified"), "false", `${apiKind} stream=${stream} header`);
     if (!stream) {
       const json = await res.json();
       assert.deepEqual(json.native_search, {
         provider: "gemini",
         mode: "auto",
         evidence: "google_final_invocation_not_reported",
+        grounding_verified: false,
         googleToolReported: false,
         googleToolStatusCount: 0,
         googleFinalInvocationCount: 0,
@@ -314,6 +316,7 @@ test("Issue #41: native_search: 'auto' supports searched 200, cleanly unsearched
     } else {
       const raw = await res.text();
       assert.match(raw, /"mode":"auto"/);
+      assert.match(raw, /"grounding_verified":false/);
       assert.match(raw, /"googleToolReported":false/);
       assert.match(raw, /"sourceFormat":"answer_text; search_not_invoked"/);
     }
@@ -340,13 +343,33 @@ test("Issue #41: native_search: 'auto' supports searched 200, cleanly unsearched
   for (const [val, expectedMode] of [["auto", "auto"], [true, "required"]]) {
     const res = await f.request("chat", { model: "gemini-neon", thinking_level: 1, native_search: val, messages: [{ role: "user", content: "Search docs" }] });
     assert.equal(res.status, 200);
+    assert.equal(res.headers.get("x-gemini-grounding-verified"), "true");
     const json = await res.json();
     assert.equal(json.native_search.mode, expectedMode);
+    assert.equal(json.native_search.grounding_verified, true);
     assert.equal(json.native_search.googleToolReported, true);
     assert.equal(json.native_search.evidence, "upstream_final_tool_invocation");
     assert.equal(json.native_search.sourceFormat, "url_citation_annotations");
     assert.equal(json.choices[0].message.annotations.length, 1);
   }
+
+  // Verify >2 KiB SSE search response emits X-Gemini-Grounding-Verified: true before streaming headers commit
+  f.setEvents([
+    frame({
+      text: "See Example Docs " + "a".repeat(2400),
+      tool: "google",
+      thinking: 1,
+      modelExtra: [
+        citationMsg({ url: "https://example.org/docs", start: 4, end: 16, title: "Example Docs" }),
+        webSourceMsg({ url: "https://example.org/docs", sourceTitle: "Example Docs" }),
+      ],
+    }),
+    end,
+  ]);
+  const longSse = await f.request("chat", { model: "gemini-neon", thinking_level: 1, native_search: true, stream: true, messages: [{ role: "user", content: "Search docs" }] });
+  assert.equal(longSse.status, 200);
+  assert.equal(longSse.headers.get("x-gemini-grounding-verified"), "true");
+  assert.match(await longSse.text(), /"grounding_verified":true/);
 
   // Ambiguous Google traces without finalToolInvocations fail closed with 502 NATIVE_SEARCH_NOT_OBSERVED under 'auto'
   const googleRunningStatus = m(6, m(2, Buffer.concat([str(1, "google"), v(3, 1)])));

@@ -449,6 +449,7 @@ test(':streamGenerateContent (?alt=sse CRLF SSE & default/?alt=json JSON array),
     },
   });
   assert.equal(searchRes.status, 200);
+  assert.equal(searchRes.headers.get('x-gemini-grounding-verified'), 'true');
   const searchJson = await searchRes.json();
   assert.equal(searchJson.candidates[0].content.parts[0].text, 'Node.js 22 is an active LTS release.');
   assert.deepEqual(searchJson.candidates[0].groundingMetadata.groundingChunks, [

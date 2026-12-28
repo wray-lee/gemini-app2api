@@ -1,8 +1,12 @@
 import { MODEL_SPECS, REASONING_EFFORT_LEVELS, canonicalModel, ignoresThinkingInput, isNativeYoutubeModeAllowed, isSynchronousThinkingLevel, extractPublicYouTubeVideoId } from '../openai-contract.mjs';
-import { decodeDocumentDataUrl, decodeImageDataUrl } from '../image-input.mjs';
+import { decodeDocumentDataUrl, decodeImageDataUrl, decodeVideoDataUrl } from '../image-input.mjs';
 import { MAX_IMAGE_GEN_REFERENCE_IMAGES, normalizeImageGenerationRequest } from './native-image-generation.mjs';
 import { normalizeMusicGenerationRequest } from './native-music-generation.mjs';
-import { MAX_VIDEO_GEN_REFERENCE_IMAGES, normalizeVideoGenerationRequest } from './native-video-generation.mjs';
+import {
+  MAX_VIDEO_GEN_REFERENCE_IMAGES,
+  MAX_VIDEO_GEN_REFERENCE_VIDEOS,
+  normalizeVideoGenerationRequest,
+} from './native-video-generation.mjs';
 import { MAX_MCP_TOOL_IMAGES } from './mcp-tools-schema.mjs';
 
 export const MCP_THINKING_LEVEL_MAP = Object.freeze({
@@ -310,8 +314,11 @@ export function normalizeGeminiGenerateVideoArgs(
     allowModel = false,
     maxPromptBytes,
     maxReferenceImages = MAX_VIDEO_GEN_REFERENCE_IMAGES,
+    maxReferenceVideos = MAX_VIDEO_GEN_REFERENCE_VIDEOS,
+    maxTotalAttachments = undefined,
     defaultModel = 'veo',
     loadReferenceImages,
+    loadReferenceVideos,
   } = {},
 ) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
@@ -334,6 +341,10 @@ export function normalizeGeminiGenerateVideoArgs(
     Number.isSafeInteger(maxReferenceImages) && maxReferenceImages > 0
       ? Math.min(maxReferenceImages, MAX_VIDEO_GEN_REFERENCE_IMAGES)
       : MAX_VIDEO_GEN_REFERENCE_IMAGES;
+  const effectiveMaxRefVideos =
+    Number.isSafeInteger(maxReferenceVideos) && maxReferenceVideos > 0
+      ? Math.min(maxReferenceVideos, MAX_VIDEO_GEN_REFERENCE_VIDEOS)
+      : MAX_VIDEO_GEN_REFERENCE_VIDEOS;
   const nativeBody = { ...args };
   delete nativeBody.output_path;
   delete nativeBody.thumbnail_output_path;
@@ -354,6 +365,20 @@ export function normalizeGeminiGenerateVideoArgs(
       ? loadReferenceImages(nativeBody.images)
       : loadInlineOnlyImageParts(nativeBody.images, { validate: false }).map((part) => part.image_url.url);
   }
+  if (nativeBody.videos !== undefined) {
+    if (!Array.isArray(nativeBody.videos)) {
+      throw Object.assign(new Error('`videos` must be an array'), { code: 'INVALID_ARGUMENTS' });
+    }
+    if (nativeBody.videos.length > effectiveMaxRefVideos) {
+      throw Object.assign(
+        new Error(`Too many reference videos (max ${effectiveMaxRefVideos})`),
+        { code: 'VIDEO_COUNT_EXCEEDED' },
+      );
+    }
+    nativeBody.videos = loadReferenceVideos
+      ? loadReferenceVideos(nativeBody.videos)
+      : loadInlineOnlyVideoParts(nativeBody.videos, { validate: false });
+  }
   if (thumbnailOutputPath) {
     if (nativeBody.include_thumbnail === false) {
       throw Object.assign(
@@ -368,9 +393,48 @@ export function normalizeGeminiGenerateVideoArgs(
   const normalized = normalizeVideoGenerationRequest(nativeBody, {
     defaultModel,
     maxReferenceImages: effectiveMaxRefs,
+    maxReferenceVideos: effectiveMaxRefVideos,
+    ...(maxTotalAttachments !== undefined ? { maxTotalAttachments } : {}),
     ...(maxPromptBytes !== undefined ? { maxPromptBytes } : {}),
   });
   return { ...normalized, outputPath, thumbnailOutputPath };
+}
+
+export function loadInlineOnlyVideoParts(videos, { validate = true } = {}) {
+  if (videos === undefined) return [];
+  if (!Array.isArray(videos)) {
+    throw Object.assign(new Error('`videos` must be an array'), { code: 'INVALID_ARGUMENTS' });
+  }
+  if (videos.length > MAX_VIDEO_GEN_REFERENCE_VIDEOS) {
+    throw Object.assign(new Error(`Too many reference videos (max ${MAX_VIDEO_GEN_REFERENCE_VIDEOS})`), {
+      code: 'VIDEO_COUNT_EXCEEDED',
+    });
+  }
+  const urls = [];
+  for (const item of videos) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw Object.assign(new Error('Each video entry must be an object with `url`'), { code: 'INVALID_ARGUMENTS' });
+    }
+    if (item.path !== undefined) {
+      throw Object.assign(
+        new Error('Local filesystem `videos[].path` is disabled on HTTP /mcp; pass inline `data:video/...` in `url` instead.'),
+        { code: 'LOCAL_VIDEO_PATH_DISABLED' },
+      );
+    }
+    if (typeof item.url !== 'string' || !item.url.trim()) {
+      throw Object.assign(new Error('Each video entry must specify an inline `data:video/...` `url`'), {
+        code: 'INVALID_ARGUMENTS',
+      });
+    }
+    const rawUrl = item.url.trim();
+    if (!validate && !rawUrl.startsWith('data:')) {
+      throw Object.assign(new Error('Each video entry must specify an inline `data:video/...` `url`'), {
+        code: 'UNSUPPORTED_VIDEO_URL',
+      });
+    }
+    urls.push(validate ? decodeVideoDataUrl(rawUrl).url : rawUrl);
+  }
+  return urls;
 }
 
 export function loadInlineOnlyImageParts(images, { validate = true } = {}) {

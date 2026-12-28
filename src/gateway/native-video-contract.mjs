@@ -2,12 +2,19 @@
  * for native Gemini App (Veo) video generation.
  */
 import { PROMPT_MAX_BYTES } from '../openai-contract.mjs';
+import {
+  MAX_TOTAL_IMAGE_BYTES,
+  VIDEO_MIME_ALIASES,
+  decodeMediaBytes,
+  decodeVideoDataUrl,
+} from '../image-input.mjs';
 import { fault } from './oauth-client-defaults.mjs';
 import { sanitizeUpstreamMessage } from './native-evidence.mjs';
 import { normalizeReferenceImages } from './native-image-generation.mjs';
 
 export const MAX_VIDEO_GEN_PROMPT_BYTES = 32 * 1024;
-export const MAX_VIDEO_GEN_REFERENCE_IMAGES = 3;
+export const MAX_VIDEO_GEN_REFERENCE_IMAGES = 5;
+export const MAX_VIDEO_GEN_REFERENCE_VIDEOS = 1;
 export const MAX_GENERATED_VIDEO_BYTES = 100 * 1024 * 1024;
 // Bounded Base64 JSON delivery ceiling for Gateway POST /v1/videos/generations (keeps peak
 // JSON serialization memory bounded while fitting typical 10s 720p Veo clips ~4.5-10 MiB;
@@ -26,7 +33,8 @@ export const MAX_SUPPLEMENTAL_THUMBNAIL_TIMEOUT_MS = 15_000;
 export const VIDEO_GEN_ASPECT_RATIOS = Object.freeze(['16:9', '9:16']);
 export const VIDEO_GEN_FORMATS = Object.freeze(['mp4', 'gif']);
 
-// Both aliases map to the verified mobile Veo Auto routing policy (modeCategory 6, thinkingLevel 1).
+// All aliases map to the verified mobile Auto video-generation routing policy (modeCategory 6, thinkingLevel 1;
+// Google upgraded this route from Veo 3 to Omni 1.2 supporting up to 5 reference images + 1 reference video).
 export const VIDEO_GEN_MODEL_SPECS = Object.freeze({
   veo: Object.freeze({
     id: 'veo',
@@ -37,6 +45,20 @@ export const VIDEO_GEN_MODEL_SPECS = Object.freeze({
   }),
   'veo-3': Object.freeze({
     id: 'veo-3',
+    routingModel: 'gemini-helium',
+    modeCategory: 6,
+    thinkingLevel: 1,
+    smartModelSelection: true,
+  }),
+  omni: Object.freeze({
+    id: 'omni',
+    routingModel: 'gemini-helium',
+    modeCategory: 6,
+    thinkingLevel: 1,
+    smartModelSelection: true,
+  }),
+  'omni-1.2': Object.freeze({
+    id: 'omni-1.2',
     routingModel: 'gemini-helium',
     modeCategory: 6,
     thinkingLevel: 1,
@@ -176,18 +198,63 @@ export function sanitizeVideoFilename(rawName, format = 'mp4') {
   return `${stem}${ext}`;
 }
 
+export function normalizeReferenceVideos(
+  rawVideos,
+  maxReferenceVideos = MAX_VIDEO_GEN_REFERENCE_VIDEOS,
+  { mediaLabel = 'video generation' } = {},
+) {
+  if (rawVideos === undefined || rawVideos === null) return [];
+  if (!Array.isArray(rawVideos)) {
+    reject('INVALID_VIDEO_INPUT', '`videos` must be an array of reference videos.');
+  }
+  if (rawVideos.length > maxReferenceVideos) {
+    reject(
+      'VIDEO_COUNT_EXCEEDED',
+      `At most ${maxReferenceVideos} reference video${maxReferenceVideos === 1 ? ' is' : 's are'} supported for ${mediaLabel}.`,
+      413,
+    );
+  }
+  let totalBytes = 0;
+  const decoded = [];
+  for (const item of rawVideos) {
+    let vid;
+    if (typeof item === 'string') {
+      vid = decodeVideoDataUrl(item.trim());
+    } else if (isPlainObject(item) && Buffer.isBuffer(item.data) && typeof item.mimeType === 'string') {
+      const rawMime = item.mimeType.trim().toLowerCase();
+      const canonicalMime = Object.hasOwn(VIDEO_MIME_ALIASES, rawMime) ? VIDEO_MIME_ALIASES[rawMime] : null;
+      if (!canonicalMime) {
+        reject('UNSUPPORTED_VIDEO_FORMAT', 'Unsupported reference video format; only MP4, WebM, MOV, and MPEG are supported.');
+      }
+      vid = decodeMediaBytes(item.data, canonicalMime);
+    } else if (isPlainObject(item) && typeof item.url === 'string') {
+      vid = decodeVideoDataUrl(item.url.trim());
+    } else {
+      reject('INVALID_VIDEO_INPUT', 'Each reference video must be a data:video/... URL or decoded video buffer.');
+    }
+    totalBytes += vid.data.length;
+    if (totalBytes > MAX_TOTAL_IMAGE_BYTES) {
+      reject('IMAGES_TOO_LARGE', 'Total reference media bytes exceed the request limit.', 413);
+    }
+    decoded.push({ data: vid.data, mimeType: vid.mimeType });
+  }
+  return decoded;
+}
+
 export function normalizeVideoGenerationRequest(
   body,
   {
     maxPromptBytes = MAX_VIDEO_GEN_PROMPT_BYTES,
     maxReferenceImages = MAX_VIDEO_GEN_REFERENCE_IMAGES,
+    maxReferenceVideos = MAX_VIDEO_GEN_REFERENCE_VIDEOS,
+    maxTotalAttachments = undefined,
     defaultModel = 'veo',
   } = {},
 ) {
   if (!isPlainObject(body)) {
     reject('INVALID_REQUEST', 'Request body must be a JSON object.');
   }
-  const allowedKeys = new Set(['prompt', 'model', 'aspect_ratio', 'format', 'include_thumbnail', 'images']);
+  const allowedKeys = new Set(['prompt', 'model', 'aspect_ratio', 'format', 'include_thumbnail', 'images', 'videos']);
   for (const key of Object.keys(body)) {
     if (!allowedKeys.has(key)) {
       reject('UNSUPPORTED_PARAMETER', `Unsupported parameter "${key}" for video generation.`);
@@ -231,20 +298,48 @@ export function normalizeVideoGenerationRequest(
   const referenceImages = normalizeReferenceImages(body.images, effectiveMaxRefs, {
     mediaLabel: 'video generation',
   });
+  const effectiveMaxRefVideos =
+    Number.isSafeInteger(maxReferenceVideos) && maxReferenceVideos > 0
+      ? Math.min(maxReferenceVideos, MAX_VIDEO_GEN_REFERENCE_VIDEOS)
+      : MAX_VIDEO_GEN_REFERENCE_VIDEOS;
+  const referenceVideos = normalizeReferenceVideos(body.videos, effectiveMaxRefVideos, {
+    mediaLabel: 'video generation',
+  });
+  if (
+    Number.isSafeInteger(maxTotalAttachments) &&
+    maxTotalAttachments > 0 &&
+    referenceImages.length + referenceVideos.length > maxTotalAttachments
+  ) {
+    reject(
+      'IMAGE_COUNT_EXCEEDED',
+      `At most ${maxTotalAttachments} combined reference attachment(s) are supported for video generation.`,
+      413,
+    );
+  }
+  let totalMediaBytes = 0;
+  for (const img of referenceImages) totalMediaBytes += img.data.length;
+  for (const vid of referenceVideos) totalMediaBytes += vid.data.length;
+  if (totalMediaBytes > MAX_TOTAL_IMAGE_BYTES) {
+    reject('IMAGES_TOO_LARGE', 'Total reference media bytes exceed the request limit.', 413);
+  }
 
   // Deterministic framing ensures Auto mode invokes the video_generation tool reliably
   // without relying on localized keyword heuristics.
+  const refClause =
+    referenceImages.length > 0 && referenceVideos.length > 0
+      ? ' based on the attached reference image(s) and reference video'
+      : referenceVideos.length > 0
+        ? ' based on the attached reference video'
+        : referenceImages.length > 0
+          ? ' based on the attached reference image(s)'
+          : '';
   const effectivePrompt = format === 'gif'
     ? (/^generate (?:an animated )?gif\b/i.test(prompt)
       ? prompt
-      : referenceImages.length > 0
-        ? `Generate an animated GIF based on the attached reference image(s): ${prompt}`
-        : `Generate an animated GIF: ${prompt}`)
+      : `Generate an animated GIF${refClause}: ${prompt}`)
     : (/^generate a video\b/i.test(prompt)
       ? prompt
-      : referenceImages.length > 0
-        ? `Generate a video based on the attached reference image(s): ${prompt}`
-        : `Generate a video: ${prompt}`);
+      : `Generate a video${refClause}: ${prompt}`);
   if (Buffer.byteLength(effectivePrompt, 'utf8') > PROMPT_MAX_BYTES) {
     reject('PROMPT_TOO_LARGE', 'Encoded video generation prompt exceeds native wire input budget.', 413);
   }
@@ -259,5 +354,6 @@ export function normalizeVideoGenerationRequest(
     mimeType,
     includeThumbnail,
     images: referenceImages,
+    videos: referenceVideos,
   };
 }

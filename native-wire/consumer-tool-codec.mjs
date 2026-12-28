@@ -228,7 +228,13 @@ export function buildConsumerToolInitial({ userText, images = [], systemText, to
               : 'NATIVE_SEARCH_IMAGES_UNSUPPORTED',
         );
       }
-      if (images.some(img => attachmentKindForMime(img?.mimeType) !== 'image')) {
+      const invalidMedia = nativeToolMode === 'video_generation'
+        ? images.some(img => {
+            const kind = attachmentKindForMime(img?.mimeType);
+            return kind !== 'image' && kind !== 'video';
+          })
+        : images.some(img => attachmentKindForMime(img?.mimeType) !== 'image');
+      if (invalidMedia) {
         rejectTool(
           nativeToolMode === 'image_generation'
             ? 'NATIVE_IMAGE_GENERATION_MEDIA_UNSUPPORTED'

@@ -225,6 +225,7 @@ export async function handleVideo({ parsed, handlers, cwd, stdin, stdout, stderr
       ...(parsed.aspectRatio !== undefined ? { aspect_ratio: parsed.aspectRatio } : {}),
       ...(parsed.model !== undefined ? { model: parsed.model } : {}),
       ...(parsed.images.length ? { images: buildImageArgs(parsed.images) } : {}),
+      ...(parsed.videos.length ? { videos: buildImageArgs(parsed.videos) } : {}),
       ...(parsed.thumbnail ? { include_thumbnail: true } : {}),
     },
     {

@@ -12,6 +12,7 @@ import {
 import { MUSIC_GEN_FORMATS } from './native-music-generation.mjs';
 import {
   MAX_VIDEO_GEN_REFERENCE_IMAGES,
+  MAX_VIDEO_GEN_REFERENCE_VIDEOS,
   VIDEO_GEN_ASPECT_RATIOS,
   VIDEO_GEN_FORMATS,
 } from './native-video-generation.mjs';
@@ -40,6 +41,21 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
           path: {
             type: 'string',
             description: 'Local PNG/JPEG/WebP/GIF path (max 20 MiB).',
+          },
+        }
+      : {}),
+  };
+
+  const videoItemProperties = {
+    url: {
+      type: 'string',
+      description: 'data:video/(mp4|webm|quicktime|mpeg);base64,... URL.',
+    },
+    ...(allowLocalImagePaths
+      ? {
+          path: {
+            type: 'string',
+            description: 'Local MP4/WebM/MOV/MPEG path (max 20 MiB).',
           },
         }
       : {}),
@@ -260,8 +276,8 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
     {
       name: 'gemini_generate_video',
       description: allowOutputPath
-        ? 'Generate a 16:9/9:16 MP4 video or animated GIF via Veo (optional reference images; AI Plus/Pro/Ultra; non-temporary chat with best-effort cleanup).'
-        : 'Generate a 16:9/9:16 MP4 video or animated GIF via Veo (optional reference images; AI Plus/Pro/Ultra; non-temporary chat with best-effort cleanup; HTTP /mcp 5.5 MiB inline cap).',
+        ? `Generate a 16:9/9:16 MP4 video or animated GIF via Veo / Omni 1.2 (optional up to ${MAX_VIDEO_GEN_REFERENCE_IMAGES} reference images + ${MAX_VIDEO_GEN_REFERENCE_VIDEOS} reference video; AI Plus/Pro/Ultra; non-temporary chat with best-effort cleanup).`
+        : `Generate a 16:9/9:16 MP4 video or animated GIF via Veo / Omni 1.2 (optional up to ${MAX_VIDEO_GEN_REFERENCE_IMAGES} reference images + ${MAX_VIDEO_GEN_REFERENCE_VIDEOS} reference video; AI Plus/Pro/Ultra; non-temporary chat with best-effort cleanup; HTTP /mcp 5.5 MiB inline cap).`,
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -291,6 +307,18 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
               type: 'object',
               additionalProperties: false,
               properties: imageItemProperties,
+            },
+          },
+          videos: {
+            type: 'array',
+            maxItems: MAX_VIDEO_GEN_REFERENCE_VIDEOS,
+            description: allowLocalImagePaths
+              ? `Optional reference video for Omni 1.2 video-to-video conditioning (max ${MAX_VIDEO_GEN_REFERENCE_VIDEOS}).`
+              : `Optional inline reference data:video/... URL for Omni 1.2 video-to-video conditioning (max ${MAX_VIDEO_GEN_REFERENCE_VIDEOS}).`,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: videoItemProperties,
             },
           },
           include_thumbnail: {

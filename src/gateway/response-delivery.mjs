@@ -177,6 +177,9 @@ export function createResponseDelivery(res, { route = 'chat', stream = false, in
         'X-Accel-Buffering': 'no',
         'X-Gemini-Usage': 'estimated',
         'X-Requested-Thinking-Level': String(meta.requestedThinkingLevel ?? ''),
+        ...(typeof meta.nativeSearch?.grounding_verified === 'boolean'
+          ? { 'X-Gemini-Grounding-Verified': String(meta.nativeSearch.grounding_verified) }
+          : {}),
         ...(meta.requestedReasoningEffort === undefined ? {} : { 'X-Reasoning-Effort': meta.requestedReasoningEffort }),
         ...(meta.ignoredTokenParameters?.length ? { 'X-Gemini-Token-Limit': 'not-enforced', 'X-Gemini-Ignored-Parameters': meta.ignoredTokenParameters.join(', ') } : {}),
         ...extraHeaders,

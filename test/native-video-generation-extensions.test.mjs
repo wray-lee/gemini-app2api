@@ -165,23 +165,38 @@ test('Standalone MCP & CLI preserve retryable: false + generationCommitted: true
   assert.equal(cliErrJson.retryable, false);
   assert.equal(cliErrJson.generationCommitted, true);
 
-  // 2. CLI -r local image file (I2V)
+  // 2. CLI -r local image files (up to 5) + --reference-video local MP4 + -m omni-1.2
   const refPath = path.join(tmpDir, 'first-frame.png');
+  const refVidPath = path.join(tmpDir, 'ref-clip.mp4');
   fs.writeFileSync(refPath, TINY_PNG);
+  fs.writeFileSync(refVidPath, mp4);
   const outPath = path.join(tmpDir, 'out-i2v.mp4');
-  let cliUploadedCount = 0;
+  const cliUploadedMimes = [];
   const i2vHandlers = createIsolatedMcpHandlers(t, tmpDir, {
     authManager,
     defaultVideoOutputDir: tmpDir,
-    uploadImages: async (_tok, imgs) => { cliUploadedCount += imgs.length; return imgs.map((img, i) => ({ blobId: `cli-ref-${i}`, mimeType: img.mimeType })); },
-    openTurn: (_tok, opts) => { assert.equal(opts.images?.length, 1); return makeFakeTurn([makeVideoProcessQueryFrame({ mode: 'available' })]); },
+    uploadImages: async (_tok, imgs) => { cliUploadedMimes.push(imgs.map((i) => i.mimeType)); return imgs.map((img, i) => ({ blobId: `cli-ref-${i}`, mimeType: img.mimeType })); },
+    openTurn: (_tok, opts) => { assert.ok(opts.images?.length >= 1); return makeFakeTurn([makeVideoProcessQueryFrame({ mode: 'available' })]); },
     downloadGeneratedVideo: async () => ({ data: mp4, mimeType: 'video/mp4', filename: 'cli-i2v.mp4' }),
     deleteConversation: async () => ({ ok: true }),
   });
-  const cI2v = await runCliCapture(['video', '-r', refPath, '-o', outPath, '--json', 'Pan right smoothly'], { cwd: tmpDir, stdinIsTTY: true, authManager, toolHandlers: i2vHandlers, env });
+  const cI2v = await runCliCapture(
+    ['video', '-m', 'omni-1.2', '-r', refPath, '-r', refPath, '-r', refPath, '-r', refPath, '-r', refPath, '--reference-video', refVidPath, '-o', outPath, '--json', 'Pan right smoothly'],
+    { cwd: tmpDir, stdinIsTTY: true, authManager, toolHandlers: i2vHandlers, env },
+  );
   assert.equal(cI2v.code, 0);
-  assert.equal(cliUploadedCount, 1);
+  assert.equal(cliUploadedMimes[0].length, 6);
+  assert.equal(cliUploadedMimes[0][5], 'video/mp4');
+  assert.equal(JSON.parse(cI2v.stdoutText).model, 'omni-1.2');
   assert.equal(fs.existsSync(outPath), true);
+
+  const mcpLocalVid = await i2vHandlers.callTool('gemini_generate_video', {
+    prompt: 'Standalone MCP with local ref video',
+    images: [{ path: refPath }],
+    videos: [{ path: refVidPath }],
+  });
+  assert.equal(mcpLocalVid.isError, undefined);
+  assert.deepEqual(cliUploadedMimes[1], ['image/png', 'video/mp4']);
 
   // 3. Standalone MCP & CLI --format gif
   const gifImageBlock = m(21, m(1, Buffer.concat([
