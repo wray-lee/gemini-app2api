@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createOpenCodeFetch } from '../extensions/opencode/fetch.js';
+import { measurePromptChars } from '../extensions/opencode/fetch-http.js';
 import {
   installIsolatedOpenCodeHome,
   loadV1PluginFetch,
   makeFrame,
   makeOAuthCred,
   makeOkTurn,
+  makeThoughtFrame,
   makeTurnFromFrames,
+  parseSseChunks,
   postChat,
 } from './helpers/opencode-extension-helpers.mjs';
 
@@ -52,7 +55,7 @@ test('OpenCode auth.loader emits streaming SSE tool_calls cleanly', async () => 
   assert.match(toolSse, /"finish_reason":"tool_calls"/);
 });
 
-test('OpenCode fetch: post_tool stall delivers validated tool_calls cleanly, salvages valid Call #1 on Call #2 INVALID_TOOL_JSON, and caps uncommitted tool_protocol recovery at 2 retries', async () => {
+test('OpenCode fetch: post_tool stall delivers validated tool_calls cleanly, rejects partial multi-call INVALID_TOOL_JSON atomically (#81), and caps uncommitted tool_protocol recovery at 2 retries', async () => {
   const validCall = '```tool_call\n{"name":"lookup","arguments":{"key":"ok"}}\n```\n';
   const badCall = '```tool_call\n{"name":"lookup","arguments":{"key":"line1\nline2"}}\n```\n';
   const validAuth = makeOAuthCred({ refresh: 'r-tool', access: 'a-tool' });
@@ -85,31 +88,77 @@ test('OpenCode fetch: post_tool stall delivers validated tool_calls cleanly, sal
   assert.match(stallWire, /"finish_reason":"tool_calls"/);
   assert.doesNotMatch(stallWire, /NATIVE_TURN_TIMEOUT/);
 
-  // 2. Multi-call tail salvage: Frame 1 commits valid Call #1, Frame 2 appends broken Call #2 (INVALID_TOOL_JSON)
-  const { loaded: salvageLoaded } = await loadV1PluginFetch(
-    {
-      refreshNativeCredential: async () => ({ accessToken: 'a-tool', expiresInSeconds: 3600 }),
-      fetchGoogleUsageInfo: async () => ({ payload: Buffer.alloc(0) }),
-      decodeSubscription: () => ({ tier: 'pro' }),
-      openTurn: () =>
-        makeTurnFromFrames([
-          { type: 'frame', bytes: makeFrame(validCall) },
-          { type: 'frame', bytes: makeFrame(validCall + badCall) },
-        ]),
-    },
-    validAuth,
-  );
-  const salvageRes = await postChat(salvageLoaded.fetch, {
-    model: 'gemini-neon',
-    stream: true,
-    tools: LOOKUP_TOOL,
-    messages: [{ role: 'user', content: 'Run two lookups' }],
-  });
-  assert.equal(salvageRes.status, 200);
-  const salvageWire = await salvageRes.text();
-  assert.match(salvageWire, /"name":"lookup"/);
-  assert.match(salvageWire, /"finish_reason":"tool_calls"/);
-  assert.doesNotMatch(salvageWire, /INVALID_TOOL_JSON/);
+  // 2. Multi-call batch atomicity (#81): Frame 1 valid Call #1 + Frame 2 broken Call #2 (INVALID_TOOL_JSON)
+  // fails all 3 attempts -> 502 INVALID_TOOL_JSON with 0 published calls in both JSON and SSE; recovery on attempt 2 -> 200 (1 call).
+  for (const stream of [false, true]) {
+    let failAttempts = 0;
+    const { loaded: failLoaded } = await loadV1PluginFetch(
+      {
+        refreshNativeCredential: async () => ({ accessToken: 'a-tool', expiresInSeconds: 3600 }),
+        fetchGoogleUsageInfo: async () => ({ payload: Buffer.alloc(0) }),
+        decodeSubscription: () => ({ tier: 'pro' }),
+        openTurn: () => {
+          failAttempts++;
+          return makeTurnFromFrames([
+            { type: 'frame', bytes: makeFrame(validCall) },
+            { type: 'frame', bytes: makeFrame(validCall + badCall) },
+          ]);
+        },
+      },
+      validAuth,
+    );
+    const failRes = await postChat(failLoaded.fetch, {
+      model: 'gemini-neon',
+      stream,
+      tools: LOOKUP_TOOL,
+      messages: [{ role: 'user', content: 'Run two lookups' }],
+    });
+    assert.equal(failAttempts, 3, `stream=${stream}: must exhaust 2 retries (3 attempts)`);
+    assert.equal(failRes.status, 502, `stream=${stream}: broken multi-call batch must return 502`);
+    assert.equal(failRes.headers.get('x-should-retry'), 'false');
+    assert.equal(failRes.headers.get('x-gemini-provider-attempts'), '3');
+    const failBody = await failRes.json();
+    assert.equal(failBody.error.code, 'INVALID_TOOL_JSON');
+    assert.equal(failBody.choices, undefined);
+
+    let recoverAttempt = 0;
+    const { loaded: retryLoaded } = await loadV1PluginFetch(
+      {
+        refreshNativeCredential: async () => ({ accessToken: 'a-tool', expiresInSeconds: 3600 }),
+        fetchGoogleUsageInfo: async () => ({ payload: Buffer.alloc(0) }),
+        decodeSubscription: () => ({ tier: 'pro' }),
+        openTurn: () => {
+          recoverAttempt++;
+          return recoverAttempt === 1
+            ? makeTurnFromFrames([
+                { type: 'frame', bytes: makeFrame(validCall) },
+                { type: 'frame', bytes: makeFrame(validCall + badCall) },
+              ])
+            : makeOkTurn(validCall);
+        },
+      },
+      validAuth,
+    );
+    const okRes = await postChat(retryLoaded.fetch, {
+      model: 'gemini-neon',
+      stream,
+      tools: LOOKUP_TOOL,
+      messages: [{ role: 'user', content: 'Run two lookups' }],
+    });
+    assert.equal(recoverAttempt, 2, `stream=${stream}: should recover on attempt 2`);
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get('x-gemini-provider-attempts'), '2');
+    if (!stream) {
+      const json = await okRes.json();
+      assert.equal(json.choices[0].message.tool_calls.length, 1);
+      assert.equal(json.choices[0].message.tool_calls[0].function.name, 'lookup');
+    } else {
+      const chunks = parseSseChunks(await okRes.text());
+      const calls = chunks.flatMap((c) => c.choices?.[0]?.delta?.tool_calls || []);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].function.name, 'lookup');
+    }
+  }
 
   // 3. Uncommitted INVALID_TOOL_JSON retries up to 2 times (3 attempts total) and injects targeted reason hint
   let attempts = 0;
@@ -244,4 +293,142 @@ test('OpenCode media normalization: uploads 5-modality mixed attachments in orde
   }
   assert.equal(turns.length, 6);
   assert.equal(uploads.length, 1);
+});
+
+test('OpenCode tool batch atomicity (#81): [valid deliver, undeclared missing] never salvages deliver across pre-commit JSON/SSE and post-commit streamThoughts / >2 KiB prose', async () => {
+  const deliverTools = [{
+    type: 'function',
+    function: {
+      name: 'deliver',
+      description: 'Deliver payload',
+      parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
+    },
+  }];
+  const batch =
+    '```tool_call\n{"name":"deliver","arguments":{"id":"1"}}\n```\n' +
+    '```tool_call\n{"name":"missing","arguments":{}}\n```\n';
+
+  // 1. Pre-commit JSON & SSE: 3 failed attempts -> 502 UNDECLARED_TOOL, x-should-retry: false, 0 published calls
+  for (const stream of [false, true]) {
+    let attempts = 0;
+    const fn = createOpenCodeFetch({
+      resolveAccessToken: async () => 'tok-81-pre',
+      autoDeleteConversations: false,
+      openTurn: () => {
+        attempts++;
+        return makeOkTurn(batch);
+      },
+    });
+    const res = await postChat(fn, {
+      model: 'gemini-neon',
+      stream,
+      tools: deliverTools,
+      messages: [{ role: 'user', content: 'Deliver item 1' }],
+    });
+    assert.equal(attempts, 3, `stream=${stream}: must exhaust 3 attempts`);
+    assert.equal(res.status, 502, `stream=${stream}: must return 502`);
+    assert.equal(res.headers.get('x-should-retry'), 'false');
+    assert.equal(res.headers.get('x-gemini-provider-attempts'), '3');
+    const body = await res.json();
+    assert.equal(body.error.code, 'UNDECLARED_TOOL');
+  }
+
+  // 2. Post-commit SSE with streamThoughts: true -> 0 published calls, trailing UNDECLARED_TOOL error
+  let thoughtAttempts = 0;
+  const thoughtFn = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-81-thought',
+    streamThoughts: true,
+    autoDeleteConversations: false,
+    openTurn: () => {
+      thoughtAttempts++;
+      return makeTurnFromFrames([
+        { type: 'frame', bytes: makeThoughtFrame({ thought: 'Planning delivery...', complete: false }) },
+        { type: 'frame', bytes: makeThoughtFrame({ thought: 'Planning delivery...', text: batch, complete: true }) },
+      ]);
+    },
+  });
+  const thoughtRes = await postChat(thoughtFn, {
+    model: 'gemini-neon',
+    stream: true,
+    tools: deliverTools,
+    messages: [{ role: 'user', content: 'Think then deliver' }],
+  });
+  assert.equal(thoughtRes.status, 200);
+  assert.equal(thoughtRes.headers.get('x-gemini-provider-attempts'), '1');
+  const thoughtWire = await thoughtRes.text();
+  assert.equal(thoughtAttempts, 1);
+  assert.doesNotMatch(thoughtWire, /"tool_calls"/, 'streamThoughts post-commit must not salvage deliver');
+  assert.match(thoughtWire, /"code":"UNDECLARED_TOOL"[\s\S]*"incomplete":true/);
+
+  // 3. Post-commit SSE with >2048 bytes prose already flushed -> 0 published calls, trailing UNDECLARED_TOOL error
+  const longProse = `${'P'.repeat(2100)}\n`;
+  let proseAttempts = 0;
+  const proseFn = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-81-prose',
+    autoDeleteConversations: false,
+    openTurn: () => {
+      proseAttempts++;
+      return makeTurnFromFrames([
+        { type: 'frame', bytes: makeFrame(longProse, { id: 'r-81-prose', complete: false }) },
+        { type: 'frame', bytes: makeFrame(longProse + batch, { id: 'r-81-prose', complete: true }) },
+      ]);
+    },
+  });
+  const proseRes = await postChat(proseFn, {
+    model: 'gemini-neon',
+    stream: true,
+    tools: deliverTools,
+    messages: [{ role: 'user', content: 'Explain then deliver' }],
+  });
+  assert.equal(proseRes.status, 200);
+  assert.equal(proseRes.headers.get('x-gemini-provider-attempts'), '1');
+  const proseWire = await proseRes.text();
+  assert.equal(proseAttempts, 1);
+  assert.doesNotMatch(proseWire, /"tool_calls"/, '>2 KiB prose post-commit must not salvage deliver');
+  assert.match(proseWire, /"code":"UNDECLARED_TOOL"[\s\S]*"incomplete":true/);
+});
+
+test('OpenCode usage sizing (#72): UTF-8 byte parity on prompts and exact JSON vs SSE tool_call completion_tokens', async () => {
+  const utf8Text = '你好🚀'; // 4 UTF-16 code units, 10 UTF-8 bytes
+  assert.equal(utf8Text.length, 4);
+  assert.equal(Buffer.byteLength(utf8Text, 'utf8'), 10);
+  assert.equal(
+    measurePromptChars({
+      messages: [
+        { role: 'user', content: utf8Text },
+        { role: 'user', content: [{ type: 'text', text: utf8Text }] },
+        { role: 'assistant', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'lookup', arguments: `{"key":"${utf8Text}"}` } }] },
+      ],
+      tools: LOOKUP_TOOL,
+    }),
+    10 +
+      10 +
+      Buffer.byteLength(JSON.stringify([{ id: 'c1', type: 'function', function: { name: 'lookup', arguments: `{"key":"${utf8Text}"}` } }]), 'utf8') +
+      Buffer.byteLength(JSON.stringify(LOOKUP_TOOL), 'utf8'),
+  );
+
+  // Use a 132-byte single tool call where JSON.stringify(calls) (+2 bytes for []) previously caused 34 vs 33 token drift
+  const callReply = '```tool_call\n{"name":"lookup","arguments":{"key":"1234567890123456789012345678901234567890123456789012345"}}\n```';
+  const reqBody = {
+    model: 'gemini-auto',
+    tools: LOOKUP_TOOL,
+    messages: [{ role: 'user', content: '你好世界🚀'.repeat(40) }],
+  };
+  const fn = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-72',
+    prefixCache: false,
+    autoDeleteConversations: false,
+    openTurn: () => makeOkTurn(callReply, { mode: 6, thinking: 0, attribution: 'Used auto model selection' }),
+  });
+
+  const jsonRes = await postChat(fn, { ...reqBody, stream: false });
+  assert.equal(jsonRes.status, 200);
+  const jsonUsage = (await jsonRes.json()).usage;
+
+  const sseRes = await postChat(fn, { ...reqBody, stream: true, stream_options: { include_usage: true } });
+  assert.equal(sseRes.status, 200);
+  const sseUsage = parseSseChunks(await sseRes.text()).find((c) => c.usage)?.usage;
+
+  assert.deepEqual(jsonUsage, sseUsage, 'JSON and SSE usage must match identically for UTF-8 prompts and tool_calls');
+  assert.ok(jsonUsage.prompt_tokens > Math.ceil(('你好世界🚀'.repeat(40).length) / 4), 'prompt_tokens must reflect UTF-8 bytes, not UTF-16 .length');
 });

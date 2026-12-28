@@ -39,7 +39,10 @@ export function classifyInterruptEnding({ route, wirePhase, publishedBytes, call
     message: isTerminalNoOutput
       ? 'Generation ended without output. Gateway recovery is exhausted; this turn has failed.'
       : isUnsupportedNativeTool
-        ? `${code}: ${formatUnsupportedNativeToolGuidance(errorSurface, { nativeToolTurn: error?.nativeToolTurn === true })}`
+        ? `${code}: ${formatUnsupportedNativeToolGuidance(errorSurface, {
+            nativeToolTurn: error?.nativeToolTurn === true,
+            reportReason: code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' ? error?.nativeToolReportReason : null,
+          })}`
         : directBridgeHardQuota && typeof error?.publicMessage === 'string' && error.publicMessage
           ? error.publicMessage
           : code === 'SERVER_SHUTDOWN'

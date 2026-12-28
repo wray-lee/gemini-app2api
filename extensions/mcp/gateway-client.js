@@ -4,6 +4,7 @@
  * gemini-app2api POST /mcp (gemini_quota) for multi-account pool status.
  */
 import { DEFAULT_MCP_PROTOCOL_VERSION, formatGatewayPoolQuotaText } from '../../src/gateway/mcp-core.mjs';
+import { normalizeNativeToolReportReason } from '../../src/gateway/native-tool-guidance.mjs';
 import {
   SAFE_GATEWAY_MODEL_RE,
   canonicalizeGatewayBaseUrl,
@@ -22,13 +23,14 @@ const MAX_ATTRIBUTION_CHARS = 200;
 const MAX_DISCOVERED_MODELS = 200;
 const SAFE_BASENAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
-function createGatewayError(message, { code, status, retryable, generationCommitted = false, cause } = {}) {
+function createGatewayError(message, { code, status, retryable, generationCommitted = false, nativeToolReportReason = null, cause } = {}) {
   const err = new Error(message);
   err.fromGateway = true;
   if (code) err.code = code;
   if (status !== undefined) err.status = status;
   if (retryable === false) err.retryable = false;
   if (generationCommitted) err.generationCommitted = true;
+  if (nativeToolReportReason) err.nativeToolReportReason = nativeToolReportReason;
   if (cause !== undefined) err.cause = cause;
   return err;
 }
@@ -168,9 +170,13 @@ function extractGatewayError(parsed, status, endpointPath, apiKey) {
     );
   }
   const code = /^[A-Z0-9_]{2,64}$/.test(rawCode) ? rawCode : `GATEWAY_HTTP_${status}`;
+  const nativeToolReportReason =
+    code === 'UNSUPPORTED_NATIVE_TOOL_REPORT'
+      ? normalizeNativeToolReportReason(parsed?.error?.native_tool_report_reason)
+      : null;
   return createGatewayError(
     cleanMsg || `Gateway returned HTTP ${status} for ${endpointPath}.`,
-    { code, status },
+    { code, status, nativeToolReportReason },
   );
 }
 

@@ -249,7 +249,7 @@ export const MAX_NATIVE_TOOL_STATUS_REPORTS = 256;
 export function inspectNativeToolReports(fields, mode = null, remaining = MAX_NATIVE_TOOL_STATUS_REPORTS, { saved = false, hasImage = false } = {}) {
   const progressField = saved ? 5 : 6, finalField = saved ? 6 : 8;
   const events = [];
-  let count = 0, unexpected = 0;
+  let count = 0, unexpected = 0, unexpectedToolInvocations = 0;
   const invalid = () => { throw Object.assign(new Error(), { code: 'INVALID_NATIVE_RESPONSE' }); };
   const unique = (list, n, wire = 2) => {
     const matches = list.filter(f => f.number === n);
@@ -264,7 +264,10 @@ export function inspectNativeToolReports(fields, mode = null, remaining = MAX_NA
     const final = status.number === finalField;
     const parts = parse(status.payload);
     const mutation = unique(parts, 4, 0); // LAMDAStatusUpdateResponse.mutatingOpStarted
-    if (mutation && (mutation.payload.length !== 1 || mutation.payload[0] !== 0)) unexpected++;
+    if (mutation && (mutation.payload.length !== 1 || mutation.payload[0] !== 0)) {
+      unexpected++;
+      if (mutation.payload.length === 1 && mutation.payload[0] === 1) unexpectedToolInvocations++;
+    }
     const invocation = unique(parts, 2);
     if (!invocation) {
       // Nano Banana 3 ends its asset frame with an empty text marker (8.1).
@@ -277,15 +280,17 @@ export function inspectNativeToolReports(fields, mode = null, remaining = MAX_NA
     const tool = parse(invocation.payload), id = unique(tool, 1), state = unique(tool, 3, 0);
     if (id?.payload.length > 128) invalid();
     const toolId = id ? utf8.decode(id.payload) : null;
-    if (!toolId || !Buffer.from(toolId, 'utf8').equals(id.payload) || !expectedInvocation(mode, toolId, final)) {
+    const validToolId = Boolean(toolId && Buffer.from(toolId, 'utf8').equals(id.payload));
+    if (!validToolId || !expectedInvocation(mode, toolId, final)) {
       unexpected++;
+      if (validToolId) unexpectedToolInvocations++;
       continue;
     }
     const stateEnum = state ? scalar(tool, 3) : null;
     if (state && (!Number.isSafeInteger(stateEnum) || stateEnum > 0x7fffffff)) invalid();
     events.push({ channel: final ? 'finalToolInvocations' : 'statusUpdate', stateEnum });
   }
-  return { count, unexpected, events };
+  return { count, unexpected, unexpectedToolInvocations, events };
 }
 
 /** Decode already-parsed ClientGenerateResponse fields (single-pass helper). */

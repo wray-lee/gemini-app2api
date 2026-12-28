@@ -1,4 +1,3 @@
-import { TOOL_ERRORS } from '../../src/gateway/automatic-recovery.mjs';
 import { canCompleteInterruptedOutput } from '../../src/gateway/output-recovery.mjs';
 import { estimateUsage } from '../../src/openai-usage.mjs';
 import { toChatAnnotations } from '../../src/openai-contract.mjs';
@@ -336,6 +335,7 @@ export async function createOpenCodeSseResponse({
   let effectiveStreamPromptChars = promptChars;
   const observedStreamConversations = new Set();
   let latestStreamCred = null;
+  let streamProviderAttempts = 0;
 
   (async () => {
     try {
@@ -353,6 +353,7 @@ export async function createOpenCodeSseResponse({
         },
         onObservedConversation: (convId) => { observedStreamConversations.add(convId); },
         onResolvedCredential: (credSnap) => { latestStreamCred = credSnap; },
+        onProviderAttempt: (count) => { streamProviderAttempts = count; },
         onDelta: async (ev) => {
           if (!ev || typeof ev !== 'object') return;
           if (ev.reset) {
@@ -451,8 +452,7 @@ export async function createOpenCodeSseResponse({
         prefixBytes: prefixBufferBytes,
         aborted: isClientAborted,
         allowPrefixPartialOnTransport: false,
-        salvageToolErrors: err?.code !== 'PARALLEL_TOOL_CALLS_DISABLED',
-        toolErrors: TOOL_ERRORS,
+        salvageToolErrors: false,
       });
       if (canSalvage) {
         try {
@@ -518,6 +518,9 @@ export async function createOpenCodeSseResponse({
   try {
     await startGate;
   } catch (err) {
+    if (err && typeof err === 'object' && !err.providerAttempts && streamProviderAttempts > 0) {
+      err.providerAttempts = streamProviderAttempts;
+    }
     return jsonErrorResponse(err);
   }
 
@@ -557,6 +560,9 @@ export async function createOpenCodeSseResponse({
     'content-type': 'text/event-stream',
     'cache-control': 'no-cache',
   };
+  if (Number.isSafeInteger(streamProviderAttempts) && streamProviderAttempts > 0) {
+    sseHeaders['x-gemini-provider-attempts'] = String(streamProviderAttempts);
+  }
   if (ignoredTokenParameters.length) {
     sseHeaders['x-gemini-token-limit'] = 'not-enforced';
     sseHeaders['x-gemini-ignored-parameters'] = ignoredTokenParameters.join(', ');

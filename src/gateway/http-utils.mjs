@@ -9,6 +9,7 @@ import {
   formatUnsupportedNativeToolGuidance,
   isNonRetryableGatewayHttpError,
   isUnsupportedNativeToolCode,
+  normalizeNativeToolReportReason,
 } from "./native-tool-guidance.mjs";
 
 export function hasDuplicateHostHeader(rawHeaders) {
@@ -190,6 +191,10 @@ export function errorPayload(error) {
     ['opening_fence', 'closing_fence', 'hallucinated_caller_result'].includes(toolReason) ? toolReason : null;
   const terminal = code === 'GENERATION_FAILED' && error?.terminalNoOutput === true;
   const unsupportedNativeTool = isUnsupportedNativeToolCode(code);
+  const nativeToolReportReason =
+    code === 'UNSUPPORTED_NATIVE_TOOL_REPORT'
+      ? normalizeNativeToolReportReason(error?.nativeToolReportReason)
+      : null;
   const param =
     typeof error?.param === "string" &&
     /^[A-Za-z0-9_.\[\]-]{1,160}$/.test(error.param)
@@ -211,7 +216,11 @@ export function errorPayload(error) {
         : code === 'REQUEST_TOO_LARGE' ? 'REQUEST_TOO_LARGE: Request exceeds the context window payload limit (context_length_exceeded). Compact conversation history or reduce request size.'
         : code === 'MODEL_DOWNGRADE_REJECTED' ? 'MODEL_DOWNGRADE_REJECTED: upstream downgraded the requested model (check account plan eligibility and ensure Gemini Apps Activity / History is enabled on the Google account).'
         : code === 'QUOTA_AUTH_REJECTED' ? 'QUOTA_AUTH_REJECTED: Google rejected the consumer quota lookup (GetUsageInfo). Google Workspace or managed accounts may not expose consumer quota windows, so chat may still work; if sign-in expired or chat also fails, reconnect the account.'
-        : unsupportedNativeTool ? `${code}: ${formatUnsupportedNativeToolGuidance('gateway', { nativeToolTurn: error?.nativeToolTurn === true })}`
+        : unsupportedNativeTool
+          ? `${code}: ${formatUnsupportedNativeToolGuidance('gateway', {
+              nativeToolTurn: error?.nativeToolTurn === true,
+              reportReason: nativeToolReportReason,
+            })}`
         : code === 'NATIVE_YOUTUBE_DISABLED' ? 'NATIVE_YOUTUBE_DISABLED: Native YouTube analysis is disabled in gateway settings. Enable nativeYoutubeEnabled in Admin Settings, set GATEWAY_NATIVE_YOUTUBE=1, or run gemini-gateway native-youtube on.'
         : code === 'NATIVE_YOUTUBE_URL_REQUIRED' ? 'NATIVE_YOUTUBE_URL_REQUIRED: native_youtube requests must include a public YouTube video URL (youtube.com/watch?v=..., youtu.be/..., youtube.com/shorts/..., or youtube.com/live/...).'
         : typeof error?.publicMessage === 'string' && error.publicMessage.length > 0 ? `${code}: ${error.publicMessage}`
@@ -233,6 +242,7 @@ export function errorPayload(error) {
       ...(previousRequestId ? { previous_request_id: previousRequestId } : {}),
       ...(quotaReason ? { quota_fallback: true, quota_reason: quotaReason } : {}),
       ...(toolProtocolReason ? { tool_protocol_reason: toolProtocolReason } : {}),
+      ...(nativeToolReportReason ? { native_tool_report_reason: nativeToolReportReason } : {}),
     },
   };
 }

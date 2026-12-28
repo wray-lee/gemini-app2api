@@ -127,7 +127,8 @@ export async function runNativeSearchDiagnostic({
   const metadataFrames = [];
   const matchedToolEvents = [];
   let toolStatusCount = 0,
-    otherToolStatusCount = 0;
+    otherToolStatusCount = 0,
+    otherToolInvocationCount = 0;
   let frameCount = 0;
   let lastTextFrameIndex = 0;
   let lastRawTextPayload = null;
@@ -147,6 +148,7 @@ export async function runNativeSearchDiagnostic({
     matchedToolEvents.length = 0;
     toolStatusCount = 0;
     otherToolStatusCount = 0;
+    otherToolInvocationCount = 0;
     frameCount = 0;
     lastTextFrameIndex = 0;
     lastRawTextPayload = null;
@@ -237,9 +239,14 @@ export async function runNativeSearchDiagnostic({
                 const reports = inspectNativeToolReports(fields, toolMode, MAX_NATIVE_TOOL_STATUS_REPORTS - toolStatusCount);
                 toolStatusCount += reports.count;
                 otherToolStatusCount += reports.unexpected;
+                otherToolInvocationCount += reports.unexpectedToolInvocations;
                 if (failFastUnexpectedTool && reports.unexpected > 0) {
                   try { turn.cancel?.(); } catch {}
-                  throw Object.assign(new Error(), { code: "UNSUPPORTED_NATIVE_TOOL_REPORT", nativeToolTurn: true });
+                  throw Object.assign(new Error(), {
+                    code: "UNSUPPORTED_NATIVE_TOOL_REPORT",
+                    nativeToolTurn: true,
+                    nativeToolReportReason: otherToolInvocationCount > 0 ? "unexpected_tool" : "unverified_report",
+                  });
                 }
                 for (const event of reports.events) matchedToolEvents.push({ frameIndex: frameCount, ...event });
                 const model = one(fields, 1);
@@ -362,6 +369,9 @@ export async function runNativeSearchDiagnostic({
             }
           : {}),
         otherToolStatusCount,
+        ...(otherToolStatusCount > 0
+          ? { nativeToolReportReason: otherToolInvocationCount > 0 ? "unexpected_tool" : "unverified_report" }
+          : {}),
         toolEvidenceKind:
           "validated-upstream-tool-report; state-enum-semantics-unmapped",
         lastTextFrameIndex,
@@ -416,9 +426,16 @@ export async function runNativeSearchDiagnostic({
         ? error.status
         : null;
     const evidence = foreignToolSticky ? null : error?.nativeEvidence;
+    const nativeToolReportReason =
+      code === "UNSUPPORTED_NATIVE_TOOL_REPORT"
+        ? (foreignToolSticky
+            ? (otherToolInvocationCount > 0 ? "unexpected_tool" : "unverified_report")
+            : (error?.nativeToolReportReason ?? null))
+        : null;
     report = fail(code, {
       ...(errorStatus !== null ? { errorStatus } : {}),
       ...(evidence ? { nativeEvidence: evidence } : {}),
+      ...(nativeToolReportReason ? { nativeToolReportReason } : {}),
     });
   } finally {
     if (isYoutubeMode) {
@@ -525,12 +542,20 @@ export async function runNativeToolTurn({ provider, accountId, body, onDelta, co
     const error = protocolError(report.errorCode, status);
     if (report.errorCode === "UNSUPPORTED_NATIVE_TOOL_REPORT" || report.errorCode === "UNSUPPORTED_NATIVE_TOOL_EVENT") {
       error.nativeToolTurn = true;
+      if (report.errorCode === "UNSUPPORTED_NATIVE_TOOL_REPORT" && report.nativeToolReportReason) {
+        error.nativeToolReportReason = report.nativeToolReportReason;
+      }
     }
     if (report.nativeEvidence) error.nativeEvidence = report.nativeEvidence;
     throw attachYoutubeCleanupEvidence(error);
   }
   if (report.otherToolStatusCount) {
-    throw attachYoutubeCleanupEvidence(Object.assign(protocolError("UNSUPPORTED_NATIVE_TOOL_REPORT", 502), { nativeToolTurn: true }));
+    throw attachYoutubeCleanupEvidence(
+      Object.assign(protocolError("UNSUPPORTED_NATIVE_TOOL_REPORT", 502), {
+        nativeToolTurn: true,
+        ...(report.nativeToolReportReason ? { nativeToolReportReason: report.nativeToolReportReason } : {}),
+      }),
+    );
   }
   const isAutoSearch = !isYoutube && body.native_search === "auto";
   const hasAmbiguousGoogleTrace =

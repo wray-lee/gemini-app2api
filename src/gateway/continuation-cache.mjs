@@ -287,7 +287,9 @@ export function buildContinuationPlan(body, { compiledPolicy } = {}) {
   })).digest("hex");
 
   const normalizedAll = body.messages.map(normalizeMessageForPrefixKey);
-  const fullPromptChars = built?.messages?.[0]?.content?.length ?? 0;
+  const fullPromptChars = typeof built?.messages?.[0]?.content === "string"
+    ? Buffer.byteLength(built.messages[0].content, "utf8")
+    : 0;
 
   let canHit = false;
   let prefixHash = null;
@@ -321,7 +323,7 @@ export function buildContinuationPlan(body, { compiledPolicy } = {}) {
     deltaImages,
     deltaWire: canHit ? { messages: deltaMessages, images: deltaImages } : null,
     fullPromptChars,
-    deltaPromptChars: deltaPrompt ? deltaPrompt.length : 0,
+    deltaPromptChars: deltaPrompt ? Buffer.byteLength(deltaPrompt, "utf8") : 0,
     computeNextPrefixHash(assistantMessage) {
       if (!assistantMessage || assistantMessage.role !== "assistant") return null;
       return hashContinuationPrefix(policyHash, [...normalizedAll, normalizeMessageForPrefixKey(assistantMessage)]);

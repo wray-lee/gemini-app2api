@@ -2,6 +2,26 @@
 
 Release notes for Gemini App2API.
 
+## Extension Patches — 2026-12-27
+
+### Native Status Report Reason Classification & Accurate Guidance (#82) (`opencode-gemini-app@0.1.33`)
+
+- **Accurate `UNSUPPORTED_NATIVE_TOOL_REPORT` Guidance Without False Built-In Tool Claims (Fixes #82 — thanks `@WhiCCX0`)** (`native-wire/robin-current.mjs`, `src/gateway/{native-frame,native-tool-guidance,http-utils,response-delivery,mcp-http,native-search-diagnostic,native-media-turn}.mjs`, `src/admin-v2/state.js`, `extensions/mcp/{gateway-client,direct-bridge,tools-definitions}.js`, `extensions/opencode/fetch-http.js`, `extensions/pi/stream-support.js`):
+  - Separated established native tool invocations / mutations (`unexpected_tool`) from unverified status reports (`unverified_report`), exceeded report budgets (`report_limit`), and invalid wire reports (`invalid_report`) while preserving fail-closed validation, `UNSUPPORTED_NATIVE_TOOL_REPORT`, HTTP `422`/`502`, `x-should-retry: false`, and zero leaked tool calls across all surfaces.
+  - Replaced misleading built-in native-tool / media-endpoint copy on unverified, invalid, and over-limit reports with neutral guidance across OpenCode (JSON + SSE), Gateway (OpenAI / Anthropic / Gemini / `/mcp` / Admin Playground), Direct Bridge, MCP, CLI, Pi, and OpenClaw.
+
+## Extension Patches — 2026-12-25
+
+### OpenCode SSE Tool-Batch Atomicity (#81), UTF-8 CJK Usage Parity (#72), and Hard-Quota / Recovery HTTP Signaling (#74, #73) (`opencode-gemini-app@0.1.32`, `pi-gemini-app@0.1.39`)
+
+- **OpenCode SSE Tool-Batch Atomicity (Fixes #81 — thanks `@WhiCCX0`)** (`extensions/opencode/{fetch-sse,fetch}.js`):
+  - Disabled `salvageToolErrors` unconditionally in OpenCode SSE delivery so failed tool-validation batches (`UNDECLARED_TOOL`, `INVALID_TOOL_JSON`, etc.) never leak unpublished staged tool calls after retries are exhausted — both pre-commit (`502` matching JSON) and post-commit (mid-stream SSE error frame) — while preserving timeout salvage and `rejectParallelCallSalvage: true`.
+- **UTF-8 Byte Usage Parity Across Core, OpenCode & Pi (Fixes #72 — thanks `@WhiCCX0`)** (`src/{openai-usage,openai-contract}.mjs`, `src/gateway/continuation-cache.mjs`, `extensions/opencode/fetch-http.js`, `extensions/pi/{stream-support,stream}.js`):
+  - Unified prompt, cached-prefix, image-URL, and completion estimators on UTF-8 bytes (`Buffer.byteLength(..., 'utf8')`) so identical ASCII or CJK prompts and replies produce equal token counts and CJK prefix-cache hits never clamp uncached input tokens to `0`; aligned OpenCode JSON per-call tool sizing with SSE.
+- **OpenCode Stateless Hard-Quota & Bounded-Recovery HTTP Signaling (Fixes #74, #73 — thanks `@WhiCCX0`)** (`extensions/opencode/{fetch-http,fetch,fetch-sse,account-state,auth,v2}.js`):
+  - `NATIVE_QUOTA_EXHAUSTED` (429) now emits `x-should-retry: false`, `error.quota_reason` (reusing `src/gateway/quota-failover.mjs`), and trustworthy `retry-after` strictly from mode-matched / confirmed-exhausted passive `quotaObservation` or pinned runtime cached `>= 100%` GXU windows (zero extra RPCs; `NATIVE_QUOTA_INSUFFICIENT` and `NATIVE_RATE_LIMITED` stay retryable without synthetic fallbacks).
+  - Emits `x-should-retry: false` on exhausted bounded non-transport recovery (`tool_protocol`, `structured_output`, `empty_response`, `provider_soft_error`, `incomplete_response`) and Gateway's `x-gemini-provider-attempts` header across JSON, SSE, and `REQUEST_DEADLINE` responses.
+
 ## 1.21.0 — 2026-12-25
 
 ### 4-Protocol Universal Gateway (Anthropic `/v1/messages` + Google Gemini `/v1beta/models/*` + OpenAI `/v1` + MCP `/mcp`), Zero-Clone `npx gemini-app2api`, Official MCP Registry Listing, Quota-Aware Pool Routing, OpenCode SSE Pre-Commit Tool/Prefix Holding (#67, #68), HTTP/2 Handshake Deadline & Opt-In Request Gzip (#69), and Magpie `auth.usage()` Coalescing (#70) (`gemini-app2api@1.21.0`, `pi-gemini-app@0.1.38`, `openclaw-gemini-app@0.1.34`, `opencode-gemini-app@0.1.31`, `mcp-gemini-app@0.2.6`, `gemini-app-cli@0.1.23`, `agy-gemini-app@0.3.4`)

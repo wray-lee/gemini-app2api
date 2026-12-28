@@ -362,6 +362,9 @@ export function createAccountStateRegistry({
       isActive() {
         return !revoked;
       },
+      getCachedUsage() {
+        return revoked ? null : getCachedUsage(runtime.accountKey);
+      },
       get continuationCache() {
         return revoked ? null : continuationCache;
       },

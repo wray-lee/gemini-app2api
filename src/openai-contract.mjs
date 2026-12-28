@@ -728,7 +728,7 @@ export function normalizeChatRequest(payload, { allowAutoModel = false, maxImage
     }
   }
   const built = buildCanonicalPrompt(body, undefined, imageCache, policy, imageLimit, nativeSearchMaxPromptBytes, resolvedToolLimits); // Validate budgets BEFORE any account reservation.
-  body[CANONICAL_PROMPT_CHARS] = built.messages.reduce((sum, m) => sum + (typeof m?.content === 'string' ? m.content.length : 0), 0);
+  body[CANONICAL_PROMPT_CHARS] = built.messages.reduce((sum, m) => sum + (typeof m?.content === 'string' ? Buffer.byteLength(m.content, 'utf8') : 0), 0);
   body[CANONICAL_IMAGE_COUNT] = built.images.filter(item => !item.kind || item.kind === 'image').length;
   Object.defineProperty(body, CANONICAL_BUILT, {
     value: Object.freeze({

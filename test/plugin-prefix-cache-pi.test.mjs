@@ -416,3 +416,46 @@ test('Pi: inline screenshot delta hits continuation (image-1.png), stale handle 
   assert.equal(t4.stopReason, 'error');
   assert.equal(calls.length - beforeGrpc9, 1, 'Pi must not silently retry gRPC 9 / 412 precondition error');
 });
+
+test('Pi: CJK prefix-cache hit accounts cached and uncached delta tokens in UTF-8 bytes without clamping input to 0', async () => {
+  const cjkSystem = '系統提示內容'.repeat(300); // 1,800 CJK chars = 5,400 UTF-8 bytes
+  const cjkDelta = '後續中文問題'.repeat(100);  // 600 CJK chars = 1,800 UTF-8 bytes
+  const cjkReply = '中文回覆內容'.repeat(100);  // 600 CJK chars = 1,800 UTF-8 bytes
+  const seen = [];
+  const handler = createGeminiStreamHandler({
+    prefixCache: true,
+    continuationCache: new ContinuationCache(),
+    openTurn: (_tok, opts) => {
+      seen.push({ isDelta: Buffer.isBuffer(opts.continuation) });
+      return okTurn(cjkReply, { convId: 'c_pi_cjk', token: `tok_cjk_${seen.length}` });
+    },
+  });
+
+  const m1 = await drainStream(handler.streamSimple(
+    PI_TEST_MODEL,
+    { systemPrompt: cjkSystem, messages: [{ role: 'user', content: '第一個中文問題' }] },
+    { apiKey: 'tok-pi-cjk', sessionId: 'sess-cjk' },
+  ));
+  assert.equal(m1.stopReason, 'stop');
+  assert.equal(m1.usage.cacheRead, 0);
+  assert.ok(m1.usage.input >= Math.ceil(Buffer.byteLength(cjkSystem, 'utf8') / 3.5));
+
+  const m2 = await drainStream(handler.streamSimple(
+    PI_TEST_MODEL,
+    {
+      systemPrompt: cjkSystem,
+      messages: [
+        { role: 'user', content: '第一個中文問題' },
+        { role: 'assistant', content: [{ type: 'text', text: cjkReply }] },
+        { role: 'user', content: cjkDelta },
+      ],
+    },
+    { apiKey: 'tok-pi-cjk', sessionId: 'sess-cjk' },
+  ));
+  assert.equal(m2.stopReason, 'stop');
+  assert.equal(seen[1].isDelta, true);
+  assert.ok(m2.usage.cacheRead > 1500, `Expected CJK cacheRead > 1500, got ${m2.usage.cacheRead}`);
+  assert.ok(m2.usage.input >= Math.floor(Buffer.byteLength(cjkDelta, 'utf8') / 3.5), `Expected uncached CJK input tokens >= 514, got ${m2.usage.input}`);
+  assert.equal(m2.usage.output, Math.ceil(Buffer.byteLength(cjkReply, 'utf8') / 3.5));
+  assert.equal(m2.usage.totalTokens, m2.usage.input + m2.usage.output + m2.usage.cacheRead);
+});

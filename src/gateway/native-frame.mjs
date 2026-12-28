@@ -75,8 +75,16 @@ export function frameInfo(bytes, { includeThoughts = false, preferWrappedThought
   if (!nativeToolTurn && fields.some(f => f.number === 6 || f.number === 8)) {
     let reports;
     try { reports = inspectNativeToolReports(fields, 'google', toolStatusRemaining); }
-    catch { fail('UNSUPPORTED_NATIVE_TOOL_REPORT'); }
-    if (reports.unexpected > 0) fail('UNSUPPORTED_NATIVE_TOOL_REPORT');
+    catch (reportErr) {
+      const err = protocolError('UNSUPPORTED_NATIVE_TOOL_REPORT', 502);
+      err.nativeToolReportReason = reportErr?.code === 'NATIVE_TOOL_STATUS_LIMIT' ? 'report_limit' : 'invalid_report';
+      throw err;
+    }
+    if (reports.unexpected > 0) {
+      const err = protocolError('UNSUPPORTED_NATIVE_TOOL_REPORT', 502);
+      err.nativeToolReportReason = reports.unexpectedToolInvocations > 0 ? 'unexpected_tool' : 'unverified_report';
+      throw err;
+    }
     toolStatusCount = reports.count;
     implicitGoogleReports = reports.events.length;
   }

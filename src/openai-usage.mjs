@@ -15,10 +15,10 @@ export function measurePromptImagePayload(body) {
       if (!part || typeof part !== 'object') continue;
       if (part.type === 'image_url' && typeof part.image_url?.url === 'string') {
         imageCount++;
-        imageUrlChars += part.image_url.url.length;
+        imageUrlChars += Buffer.byteLength(part.image_url.url, 'utf8');
       } else if (part.type === 'input_image' && typeof part.image_url === 'string') {
         imageCount++;
-        imageUrlChars += part.image_url.length;
+        imageUrlChars += Buffer.byteLength(part.image_url, 'utf8');
       }
     }
   };
@@ -29,7 +29,7 @@ export function measurePromptImagePayload(body) {
     for (const item of body.input) {
       if (item?.type === 'input_image' && typeof item.image_url === 'string') {
         imageCount++;
-        imageUrlChars += item.image_url.length;
+        imageUrlChars += Buffer.byteLength(item.image_url, 'utf8');
       } else {
         scanParts(item?.content);
         scanParts(item?.output);

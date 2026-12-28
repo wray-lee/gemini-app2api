@@ -18,10 +18,10 @@ import { CANONICAL_PROMPT_CHARS, normalizeChatRequest } from '../../src/openai-c
 import { buildChatPayload as defaultBuildChatPayload } from './transcript.js';
 import { estimateUsage as defaultEstimateUsage, measurePromptImagePayload } from '../../src/openai-usage.mjs';
 import {
-  contentChars,
   defaultCreateAssistantMessageEventStream,
   formatFriendlyError,
   formatPartialUsage,
+  promptPayloadChars,
 } from './stream-support.js';
 import {
   createDispatchAuthManager,
@@ -264,9 +264,7 @@ export function createGeminiStreamHandler({
           toToolDeclaration,
           simple,
         }));
-        promptChars = Array.isArray(body?.messages)
-          ? body.messages.reduce((n, m) => n + contentChars(m?.content), 0)
-          : 0;
+        promptChars = promptPayloadChars(body);
         ({ imageCount } = measurePromptImagePayload(body));
 
         let canonical = null;

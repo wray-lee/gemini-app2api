@@ -5,6 +5,8 @@ import {
   DEFAULT_CONTINUATION_IDLE_TTL_MS,
   DEFAULT_CONTINUATION_MAX_AGE_MS,
 } from "../src/gateway/continuation-cache.mjs";
+import { CANONICAL_BUILT, CANONICAL_PROMPT_CHARS, normalizeChatRequest } from "../src/openai-contract.mjs";
+import { estimateUsage, measurePromptImagePayload } from "../src/openai-usage.mjs";
 import {
   contFrame,
   responseFrame,
@@ -526,4 +528,117 @@ test("gemini-auto (and aliased gemini-helium-low / gemini-flash-lite) supports 1
   assert.equal(r5.status, 200);
   assert.equal(f.app.overview().requests[0].prefixCacheStatus, "disabled");
   assert.equal(f.app.overview().requests[0].prefixCacheBypassReason, undefined);
+});
+
+test("CJK UTF-8 byte usage parity across estimateUsage, CANONICAL_PROMPT_CHARS, continuation-cache, Chat, and Anthropic hits", async (t) => {
+  const cjk3500 = "漢".repeat(3500); // 10,500 UTF-8 bytes
+  const ascii3500 = "x".repeat(3500);
+  const cjkUsage = estimateUsage({
+    promptChars: Buffer.byteLength(cjk3500, "utf8"),
+    outputBytes: Buffer.byteLength(cjk3500, "utf8"),
+  });
+  assert.equal(cjkUsage.prompt_tokens, 3000);
+  assert.equal(cjkUsage.completion_tokens, 3000);
+  assert.equal(cjkUsage.estimated, true);
+
+  const asciiUsage = estimateUsage({
+    promptChars: Buffer.byteLength(ascii3500, "utf8"),
+    outputBytes: Buffer.byteLength(ascii3500, "utf8"),
+  });
+  assert.equal(asciiUsage.prompt_tokens, 1000);
+  assert.equal(asciiUsage.completion_tokens, 1000);
+
+  const unicodeUrl = "https://example.com/圖片.png";
+  assert.deepEqual(
+    measurePromptImagePayload({ messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: unicodeUrl } }] }] }),
+    { imageCount: 1, imageUrlChars: Buffer.byteLength(unicodeUrl, "utf8") },
+  );
+
+  const cjkSystem = "中文系統背景".repeat(400); // 2,400 CJK chars = 7,200 UTF-8 bytes
+  const cjkDelta = "新的中文提問".repeat(200);  // 1,200 CJK chars = 3,600 UTF-8 bytes
+  const cjkReply = "中文模型回覆".repeat(200);  // 1,200 CJK chars = 3,600 UTF-8 bytes
+  const canonical = normalizeChatRequest({
+    model: "gemini-neon",
+    messages: [
+      { role: "system", content: cjkSystem },
+      { role: "user", content: "第一題" },
+      { role: "assistant", content: cjkReply },
+      { role: "user", content: cjkDelta },
+    ],
+  });
+  const builtPrompt = canonical[CANONICAL_BUILT].messages[0].content;
+  assert.equal(canonical[CANONICAL_PROMPT_CHARS], Buffer.byteLength(builtPrompt, "utf8"));
+  assert.ok(canonical[CANONICAL_PROMPT_CHARS] > builtPrompt.length * 2);
+
+  const plan = buildContinuationPlan(canonical);
+  assert.equal(plan.canHit, true);
+  assert.equal(plan.fullPromptChars, Buffer.byteLength(builtPrompt, "utf8"));
+  assert.equal(plan.deltaPromptChars, Buffer.byteLength(plan.deltaPrompt, "utf8"));
+  assert.ok(plan.fullPromptChars > plan.deltaPromptChars && plan.deltaPromptChars > 3600);
+
+  const f = await setupPrefixCacheFixture(t, { accountCount: 1 });
+  let turnSeq = 0;
+  f.app.provider.openTurn = () => {
+    turnSeq++;
+    return turnFromFrames([
+      contFrame("c_cjk_hit", `tok_cjk_${turnSeq}`),
+      responseFrame(cjkReply, { convId: "c_cjk_hit" }),
+    ]);
+  };
+
+  // Chat seed -> CJK hit: cached_tokens < prompt_tokens (never clamped to prompt_tokens)
+  const chatSeed = await sendChat(f, {
+    model: "gemini-neon",
+    messages: [{ role: "system", content: cjkSystem }, { role: "user", content: "第一題" }],
+  });
+  assert.equal(chatSeed.status, 200);
+  assert.equal(chatSeed.headers.get("x-gemini-prefix-cache"), "seed");
+  const chatHit = await sendChat(f, {
+    model: "gemini-neon",
+    messages: [
+      { role: "system", content: cjkSystem },
+      { role: "user", content: "第一題" },
+      { role: "assistant", content: cjkReply },
+      { role: "user", content: cjkDelta },
+    ],
+  });
+  assert.equal(chatHit.status, 200);
+  assert.equal(chatHit.headers.get("x-gemini-prefix-cache"), "hit");
+  const chatJson = await chatHit.json();
+  assert.equal(chatJson.usage.prompt_tokens, Math.ceil(plan.fullPromptChars / 3.5));
+  assert.equal(chatJson.usage.completion_tokens, Math.ceil(Buffer.byteLength(cjkReply, "utf8") / 3.5));
+  assert.ok(chatJson.usage.prompt_tokens_details.cached_tokens > 2000);
+  assert.ok(chatJson.usage.prompt_tokens_details.cached_tokens < chatJson.usage.prompt_tokens);
+
+  // Anthropic /v1/messages CJK seed -> hit: input_tokens stays > 0 (never clamped to 0)
+  const sendAnth = (body) =>
+    fetch(`${f.base}/v1/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": f.key.key },
+      body: JSON.stringify(body),
+    });
+  const anthSeed = await sendAnth({
+    model: "claude-sonnet-4-5-20250929",
+    max_tokens: 1024,
+    system: cjkSystem,
+    messages: [{ role: "user", content: "第二對話第一題" }],
+  });
+  assert.equal(anthSeed.status, 200);
+  assert.equal(anthSeed.headers.get("x-gemini-prefix-cache"), "seed");
+  const anthHit = await sendAnth({
+    model: "claude-sonnet-4-5-20250929",
+    max_tokens: 1024,
+    system: cjkSystem,
+    messages: [
+      { role: "user", content: "第二對話第一題" },
+      { role: "assistant", content: cjkReply },
+      { role: "user", content: cjkDelta },
+    ],
+  });
+  assert.equal(anthHit.status, 200);
+  assert.equal(anthHit.headers.get("x-gemini-prefix-cache"), "hit");
+  const anthJson = await anthHit.json();
+  assert.ok(anthJson.usage.cache_read_input_tokens > 2000);
+  assert.ok(anthJson.usage.input_tokens >= Math.floor(Buffer.byteLength(cjkDelta, "utf8") / 3.5));
+  assert.equal(anthJson.usage.output_tokens, Math.ceil(Buffer.byteLength(cjkReply, "utf8") / 3.5));
 });

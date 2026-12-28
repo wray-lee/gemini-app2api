@@ -470,7 +470,12 @@ function safeError(error) {
     QUOTA_AUTH_REJECTED: L('Google rejected the quota lookup (GetUsageInfo). Google Workspace or managed accounts may not expose consumer quota windows, so chat may still work; if sign-in expired or chat also fails, reconnect this account.', 'Google 拒絕了配額查詢（GetUsageInfo）。Google Workspace 或受管帳戶可能不支援消費版配額視窗，對話仍可能正常；若登入已過期或對話亦失敗，請重新連接此帳戶。', 'Google 拒绝了配额查询（GetUsageInfo）。Google Workspace 或托管账号可能不支持消费版配额窗口，对话仍可能正常；若登录已过期或对话也失败，请重新连接此账号。'),
     INVALID_PREFIX_CACHE_CLEAR: L('Invalid prefix-cache clear request. Please refresh and try again.', '無效的前綴重用清理請求，請重新整理後重試。', '无效的前缀复用清理请求，请刷新后重试。'),
     ACCOUNT_NOT_FOUND: L('This account was not found. Refresh to view the latest pool.', '找不到此帳戶，請重新整理以檢視最新帳戶池。', '找不到此账户，请刷新以查看最新账户池。'),
-    UNSUPPORTED_NATIVE_TOOL_REPORT: L('Gemini tried to run a built-in tool (such as image, music, video, or code execution), which is disabled in text chat. Specify a text/code format (e.g. SVG or ASCII), or use /v1/images/generations, /v1/music/generations, or /v1/videos/generations.', 'Gemini 嘗試執行內建工具（例如生圖、音樂、影片或程式碼執行），純文字對話已停用此行為。請明確要求文字／程式碼格式（如 SVG 或 ASCII），或改用 /v1/images/generations、/v1/music/generations、/v1/videos/generations。', 'Gemini 尝试运行内置工具（如生图、音乐、视频或代码执行），纯文本对话已禁用此行为。请明确要求文本／代码格式（如 SVG 或 ASCII），或改用 /v1/images/generations、/v1/music/generations、/v1/videos/generations。'),
+    UNSUPPORTED_NATIVE_TOOL_REPORT:
+      error?.nativeToolReportReason === 'report_limit'
+        ? L('The native status report limit was exceeded and the response could not be verified. This turn was stopped. Do not retry the same request unchanged.', '原生狀態報告數量超出上限，無法驗證回應，已停止此次請求。請勿原樣重試同一請求。', '原生状态报告数量超出上限，无法验证响应，已停止此次请求。请勿原样重试同一请求。')
+        : (error?.nativeToolReportReason === 'unverified_report' || error?.nativeToolReportReason === 'invalid_report')
+          ? L('The native status report could not be verified. This turn was stopped. Do not retry the same request unchanged.', '無法驗證原生狀態報告，已停止此次請求。請勿原樣重試同一請求。', '无法验证原生状态报告，已停止此次请求。请勿原样重试同一请求。')
+          : L('Gemini tried to run a built-in tool (such as image, music, video, or code execution), which is disabled in text chat. Specify a text/code format (e.g. SVG or ASCII), or use /v1/images/generations, /v1/music/generations, or /v1/videos/generations.', 'Gemini 嘗試執行內建工具（例如生圖、音樂、影片或程式碼執行），純文字對話已停用此行為。請明確要求文字／程式碼格式（如 SVG 或 ASCII），或改用 /v1/images/generations、/v1/music/generations、/v1/videos/generations。', 'Gemini 尝试运行内置工具（如生图、音乐、视频或代码执行），纯文本对话已禁用此行为。请明确要求文本／代码格式（如 SVG 或 ASCII），或改用 /v1/images/generations、/v1/music/generations、/v1/videos/generations。'),
     UNSUPPORTED_NATIVE_TOOL_EVENT: L('Gemini tried to run a built-in tool (such as image, music, video, or code execution), which is disabled in text chat. Specify a text/code format (e.g. SVG or ASCII), or use /v1/images/generations, /v1/music/generations, or /v1/videos/generations.', 'Gemini 嘗試執行內建工具（例如生圖、音樂、影片或程式碼執行），純文字對話已停用此行為。請明確要求文字／程式碼格式（如 SVG 或 ASCII），或改用 /v1/images/generations、/v1/music/generations、/v1/videos/generations。', 'Gemini 尝试运行内置工具（如生图、音乐、视频或代码执行），纯文本对话已禁用此行为。请明确要求文本／代码格式（如 SVG 或 ASCII），或改用 /v1/images/generations、/v1/music/generations、/v1/videos/generations。'),
     DEMO_ONLY: L('Demo only: this action did not contact a provider.', '僅為示範，此操作沒有連接供應商。'),
   };
@@ -494,7 +499,13 @@ async function api(path, { method = 'GET', data, signal, onResponse } = {}) {
   try { if (response.status !== 204) result = await response.json(); } catch { if (response.ok) throw { code: 'INVALID_RESPONSE', status: response.status }; }
   if (!response.ok) {
     const payloadCode = result?.error?.code;
-    const error = { code: payloadCode || (response.status === 401 ? (path === '/login' ? 'INVALID_PASSWORD' : 'UNAUTHORIZED') : 'REQUEST_FAILED'), status: response.status };
+    const error = {
+      code: payloadCode || (response.status === 401 ? (path === '/login' ? 'INVALID_PASSWORD' : 'UNAUTHORIZED') : 'REQUEST_FAILED'),
+      status: response.status,
+      ...(typeof result?.error?.native_tool_report_reason === 'string'
+        ? { nativeToolReportReason: result.error.native_tool_report_reason }
+        : {}),
+    };
     if (response.status === 401 && path !== '/login' && payloadCode === 'ADMIN_LOGIN_REQUIRED') hooks.expireSession();
     throw error;
   }

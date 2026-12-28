@@ -240,6 +240,7 @@ export function formatFriendlyMcpError(
   if (isUnsupportedNativeToolCode(code)) {
     return `[${code}] ${formatUnsupportedNativeToolGuidance(surface, {
       nativeToolTurn: nativeToolTurn || err?.nativeToolTurn === true,
+      reportReason: code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' ? err?.nativeToolReportReason : null,
     })}`;
   }
   if (err?.fromGateway === true) {

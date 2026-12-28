@@ -622,6 +622,7 @@ export function createOpenCodeAuthHook({
         ...(autoDeleteConversations !== undefined ? { autoDeleteConversations } : {}),
         ...(deleteConversation !== undefined ? { deleteConversation } : {}),
         env,
+        now,
       }),
     };
   }

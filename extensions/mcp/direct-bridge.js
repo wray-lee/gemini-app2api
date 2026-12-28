@@ -133,7 +133,10 @@ function toOpenAiError(err, nowMs = Date.now()) {
             : 'server_error';
   const param = typeof err?.param === 'string' ? err.param : null;
   const message = unsupportedNativeTool
-    ? `[${code}] ${formatUnsupportedNativeToolGuidance('direct_bridge', { nativeToolTurn: err?.nativeToolTurn === true })}`
+    ? `[${code}] ${formatUnsupportedNativeToolGuidance('direct_bridge', {
+        nativeToolTurn: err?.nativeToolTurn === true,
+        reportReason: code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' ? err?.nativeToolReportReason : null,
+      })}`
     : hardQuotaExhausted || transientQuota
       ? formatDirectBridgeQuotaMessage(code, {
           model: err?.quotaModel,

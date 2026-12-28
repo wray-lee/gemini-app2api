@@ -23,18 +23,27 @@ export function autoMediaModel(id, routingModel) {
 // Stop before releasing any media or terminal text. A rejected generation may
 // already have consumed quota, so never replay it on a different account.
 export function checkMediaTools(fields, mode, markCommitted, hasImage = false) {
+  let reportReason = 'unexpected_tool';
   try {
     const reports = inspectNativeToolReports(fields, mode, 256, { hasImage });
-    if (!fields.some(f => f.number === 7) && !reports.unexpected) {
+    const hasField7 = fields.some(f => f.number === 7);
+    if (!hasField7 && !reports.unexpected) {
       // The only permitted typed image status is provisional analysis progress.
       // It commits this attempt but never authorizes returning analysis text.
       const requiresImage = mode === 'image_generation' && reports.events.length > 0;
       if (requiresImage) markCommitted();
       return requiresImage;
     }
-  } catch { /* malformed tool evidence is not a valid asset */ }
+    reportReason = hasField7 || reports.unexpectedToolInvocations > 0 ? 'unexpected_tool' : 'unverified_report';
+  } catch (err) {
+    // Malformed or over-limit tool evidence is not a valid asset.
+    reportReason = err?.code === 'NATIVE_TOOL_STATUS_LIMIT' ? 'report_limit' : 'invalid_report';
+  }
   markCommitted();
-  throw Object.assign(fault('UNSUPPORTED_NATIVE_TOOL_REPORT', 502), { nativeToolTurn: true });
+  throw Object.assign(fault('UNSUPPORTED_NATIVE_TOOL_REPORT', 502), {
+    nativeToolTurn: true,
+    nativeToolReportReason: reportReason,
+  });
 }
 
 export const DEFAULT_MEDIA_POST_COMPLETE_GRACE_MS = 2_000;

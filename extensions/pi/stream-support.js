@@ -58,6 +58,7 @@ export function formatFriendlyError(error, isAborted, modelId) {
   if (isUnsupportedNativeToolCode(code)) {
     return `${formatUnsupportedNativeToolGuidance('pi', {
       nativeToolTurn: error?.nativeToolTurn === true,
+      reportReason: code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' ? error?.nativeToolReportReason : null,
     })} [${code}]`;
   }
   const param = typeof error?.param === 'string' && error.param.length > 0 ? ` (param: ${error.param})` : '';
@@ -93,11 +94,34 @@ export function splitCompleteCodePoints(str) {
 }
 
 export function contentChars(content) {
-  if (typeof content === 'string') return content.length;
+  if (typeof content === 'string') return Buffer.byteLength(content, 'utf8');
   if (Array.isArray(content)) {
-    return content.reduce((n, p) => n + (typeof p?.text === 'string' ? p.text.length : 0), 0);
+    return content.reduce((n, p) => n + (typeof p?.text === 'string' ? Buffer.byteLength(p.text, 'utf8') : 0), 0);
   }
   return 0;
+}
+
+export function promptPayloadChars(body) {
+  let total = 0;
+  if (Array.isArray(body?.messages)) {
+    for (const m of body.messages) {
+      total += contentChars(m?.content);
+      if (Array.isArray(m?.tool_calls)) {
+        for (const call of m.tool_calls) {
+          if (typeof call?.function?.name === 'string') total += Buffer.byteLength(call.function.name, 'utf8');
+          if (typeof call?.function?.arguments === 'string') total += Buffer.byteLength(call.function.arguments, 'utf8');
+        }
+      }
+    }
+  }
+  if (Array.isArray(body?.tools) && body.tools.length > 0) {
+    try {
+      total += Buffer.byteLength(JSON.stringify(body.tools), 'utf8');
+    } catch {
+      // Ignore non-serializable test stubs in fallback accounting.
+    }
+  }
+  return total;
 }
 
 export class DefaultAssistantMessageEventStream {

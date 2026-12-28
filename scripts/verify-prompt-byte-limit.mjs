@@ -32,7 +32,7 @@ try {
     guard,
     maxRequests: cases.length,
     respond: (_req, _attempt, options) => {
-      lastPromptChars = options.messages.reduce((sum, m) => sum + (typeof m?.content === 'string' ? m.content.length : 0), 0);
+      lastPromptChars = options.messages.reduce((sum, m) => sum + (typeof m?.content === 'string' ? Buffer.byteLength(m.content, 'utf8') : 0), 0);
       return { text: 'OFFLINE_BYTE_OK' };
     },
   });

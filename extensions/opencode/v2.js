@@ -121,6 +121,7 @@ export function createGeminiAppOpenCodeV2Plugin(deps = {}) {
         ...(autoDeleteConversations !== undefined ? { autoDeleteConversations } : {}),
         ...(deleteConversation !== undefined ? { deleteConversation } : {}),
         env,
+        now,
         timeoutMs: effectiveTimeoutMs,
       });
 

@@ -10,6 +10,7 @@ import {
 import {
   formatUnsupportedNativeToolGuidance,
   isUnsupportedNativeToolError,
+  normalizeNativeToolReportReason,
 } from "./native-tool-guidance.mjs";
 import {
   SUPPORTED_MCP_PROTOCOL_VERSIONS,
@@ -146,7 +147,15 @@ export function createMcpHttpHandler({
       if (capture.statusCode >= 400) {
         const code = parsed?.error?.code || `GATEWAY_HTTP_${capture.statusCode}`;
         const msg = parsed?.error?.message || `Gateway returned HTTP ${capture.statusCode}`;
-        throw Object.assign(new Error(msg), { code, status: capture.statusCode });
+        const nativeToolReportReason =
+          code === "UNSUPPORTED_NATIVE_TOOL_REPORT"
+            ? normalizeNativeToolReportReason(parsed?.error?.native_tool_report_reason)
+            : null;
+        throw Object.assign(new Error(msg), {
+          code,
+          status: capture.statusCode,
+          ...(nativeToolReportReason ? { nativeToolReportReason } : {}),
+        });
       }
       const msg = parsed?.choices?.[0]?.message;
       const incomplete = parsed?.status === "incomplete" || Boolean(parsed?.error);
@@ -494,7 +503,10 @@ export function createMcpHttpHandler({
           }
           const code = err?.code || "";
           const text = unsupportedNativeTool
-            ? `[${code}] ${formatUnsupportedNativeToolGuidance("mcp", { nativeToolTurn: name !== "ask_gemini" || err?.nativeToolTurn === true })}`
+            ? `[${code}] ${formatUnsupportedNativeToolGuidance("mcp", {
+                nativeToolTurn: name !== "ask_gemini" || err?.nativeToolTurn === true,
+                reportReason: code === "UNSUPPORTED_NATIVE_TOOL_REPORT" ? err?.nativeToolReportReason : null,
+              })}`
             : (() => {
                 const msg = err?.publicMessage || err?.message || "Tool execution failed";
                 return code && !msg.includes(code) ? `[${code}] ${msg}` : msg;

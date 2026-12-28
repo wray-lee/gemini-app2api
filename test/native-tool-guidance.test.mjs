@@ -5,11 +5,17 @@ import {
   isNonRetryableGatewayHttpError,
   isTextChatUnsupportedNativeToolError,
   isUnsupportedNativeToolCode,
+  normalizeNativeToolReportReason,
 } from '../src/gateway/native-tool-guidance.mjs';
+import { frameInfo } from '../src/gateway/native-frame.mjs';
+import { checkMediaTools } from '../src/gateway/native-media-turn.mjs';
+import { parse } from '../native-wire/protobuf.mjs';
+import { createGatewayClient } from '../extensions/mcp/gateway-client.js';
 import { errorPayload, errorResponseHeaders } from '../src/gateway/http-utils.mjs';
 import { classifyInterruptEnding } from '../src/gateway/response-delivery.mjs';
 import { AccountPool, planRetry } from '../src/gateway/pool.mjs';
 import { formatOpenCodeErrorMessage, jsonErrorResponse } from '../extensions/opencode/fetch-http.js';
+import { createOpenCodeFetch } from '../extensions/opencode/fetch.js';
 import { formatFriendlyError } from '../extensions/pi/stream-support.js';
 import { formatFriendlyMcpError } from '../extensions/mcp/tools-definitions.js';
 import { emitCliError } from '../extensions/cli/cli-args.js';
@@ -281,4 +287,258 @@ test('MCP (including fromGateway), CLI, OpenCode, and Pi format surface-specific
   const piMsg = formatFriendlyError(gwErr, false, 'gemini-neon');
   assert.match(piMsg, /mcp-gemini-app/);
   assert.match(piMsg, /UNSUPPORTED_NATIVE_TOOL_REPORT/);
+});
+
+test('frameInfo distinguishes established native tool invocations from unverified, over-limit, and invalid status reports (#82)', async () => {
+  assert.equal(normalizeNativeToolReportReason('unverified_report'), 'unverified_report');
+  assert.equal(normalizeNativeToolReportReason('unknown_reason'), null);
+
+  const text = (s) => m(1, Buffer.from(s));
+  const summaryFrame = (a, b) => m(1003, m(1, m(8, Buffer.concat([text(a), m(6, text(b))]))));
+
+  // Control: matching thought summary with remaining budget is accepted.
+  const control = frameInfo(summaryFrame('A', 'A'), { toolStatusRemaining: 1 });
+  assert.equal(control.toolStatusCount, 1);
+
+  // 1. Mismatched summary (no field-2 ToolInvocation, no field-4 mutation) -> unverified_report.
+  let mismatchErr = null;
+  try {
+    frameInfo(summaryFrame('A', 'B'), { toolStatusRemaining: 1 });
+  } catch (err) {
+    mismatchErr = err;
+  }
+  assert.equal(mismatchErr?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.equal(mismatchErr?.nativeToolReportReason, 'unverified_report');
+  const mismatchRes = jsonErrorResponse(mismatchErr);
+  assert.equal(mismatchRes.status, 422);
+  assert.equal(mismatchRes.headers.get('x-should-retry'), 'false');
+  const mismatchBody = await mismatchRes.json();
+  assert.equal(mismatchBody.error.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.match(mismatchBody.error.message, /native status report could not be verified/i);
+  assert.doesNotMatch(mismatchBody.error.message, /built-in native tool|mcp-gemini-app|gemini-app image/i);
+
+  // Neutral wording propagates consistently across Gateway JSON, SSE, MCP, and Pi.
+  const gwMismatch = errorPayload(mismatchErr);
+  assert.equal(gwMismatch.error.native_tool_report_reason, 'unverified_report');
+  assert.match(gwMismatch.error.message, /native status report could not be verified/i);
+  assert.doesNotMatch(gwMismatch.error.message, /built-in native tool|\/v1\/images\/generations/i);
+  const sseMismatch = classifyInterruptEnding({
+    route: 'chat',
+    wirePhase: 'events_started',
+    publishedBytes: 64,
+    callCount: 0,
+    content: 'partial',
+    partialContent: 'partial',
+    partialCalls: [],
+    error: mismatchErr,
+    errorSurface: 'gateway',
+  });
+  assert.match(sseMismatch.detail.message, /native status report could not be verified/i);
+  assert.doesNotMatch(sseMismatch.detail.message, /built-in native tool/i);
+  assert.doesNotMatch(formatFriendlyMcpError(mismatchErr), /built-in native tool|gemini_generate_image/i);
+  assert.doesNotMatch(formatFriendlyError(mismatchErr, false, 'gemini-neon'), /built-in native tool|mcp-gemini-app/i);
+
+  // 2. Exhausted report budget -> report_limit.
+  let limitErr = null;
+  try {
+    frameInfo(summaryFrame('A', 'A'), { toolStatusRemaining: 0 });
+  } catch (err) {
+    limitErr = err;
+  }
+  assert.equal(limitErr?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.equal(limitErr?.nativeToolReportReason, 'report_limit');
+  const limitRes = jsonErrorResponse(limitErr);
+  assert.equal(limitRes.status, 422);
+  assert.equal(limitRes.headers.get('x-should-retry'), 'false');
+  const limitBody = await limitRes.json();
+  assert.match(limitBody.error.message, /native status report limit was exceeded/i);
+  assert.doesNotMatch(limitBody.error.message, /built-in native tool|mcp-gemini-app/i);
+
+  // 3. Invalid report wire structure -> invalid_report.
+  const invalidFrame = m(1003, m(1, v(8, 1)));
+  let invalidErr = null;
+  try {
+    frameInfo(invalidFrame, { toolStatusRemaining: 1 });
+  } catch (err) {
+    invalidErr = err;
+  }
+  assert.equal(invalidErr?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.equal(invalidErr?.nativeToolReportReason, 'invalid_report');
+  assert.match(errorPayload(invalidErr).error.message, /native status report could not be verified/i);
+  assert.doesNotMatch(errorPayload(invalidErr).error.message, /built-in native tool/i);
+
+  // 4. Field-2 ToolInvocation without a valid toolId -> unverified_report.
+  const emptyToolIdFrame = m(1003, m(1, m(8, m(2, Buffer.alloc(0)))));
+  let emptyIdErr = null;
+  try {
+    frameInfo(emptyToolIdFrame, { toolStatusRemaining: 1 });
+  } catch (err) {
+    emptyIdErr = err;
+  }
+  assert.equal(emptyIdErr?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.equal(emptyIdErr?.nativeToolReportReason, 'unverified_report');
+
+  // 5. Real unexpected ToolInvocation and mutatingOpStarted=1 still report unexpected_tool with media guidance.
+  const realToolFrame = m(1003, m(1, m(8, m(2, Buffer.concat([m(1, Buffer.from('image_generation')), v(3, 4)])))));
+  let realToolErr = null;
+  try {
+    frameInfo(realToolFrame, { toolStatusRemaining: 1 });
+  } catch (err) {
+    realToolErr = err;
+  }
+  assert.equal(realToolErr?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.equal(realToolErr?.nativeToolReportReason, 'unexpected_tool');
+  assert.match((await jsonErrorResponse(realToolErr).json()).error.message, /built-in native tool/i);
+  assert.match(errorPayload(realToolErr).error.message, /\/v1\/images\/generations/);
+
+  const mutatingGoogleFrame = m(1003, m(1, m(6, Buffer.concat([v(4, 1), m(2, Buffer.concat([m(1, Buffer.from('google')), v(3, 1)]))]))));
+  let mutatingErr = null;
+  try {
+    frameInfo(mutatingGoogleFrame, { toolStatusRemaining: 1 });
+  } catch (err) {
+    mutatingErr = err;
+  }
+  assert.equal(mutatingErr?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.equal(mutatingErr?.nativeToolReportReason, 'unexpected_tool');
+
+  // 6. Mixed frame (unverified summary + real unexpected ToolInvocation) resolves to unexpected_tool.
+  const mixedFrame = m(1003, m(1, Buffer.concat([
+    m(8, Buffer.concat([text('A'), m(6, text('B'))])),
+    m(8, m(2, Buffer.concat([m(1, Buffer.from('image_generation')), v(3, 4)]))),
+  ])));
+  let mixedErr = null;
+  try {
+    frameInfo(mixedFrame, { toolStatusRemaining: 2 });
+  } catch (err) {
+    mixedErr = err;
+  }
+  assert.equal(mixedErr?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.equal(mixedErr?.nativeToolReportReason, 'unexpected_tool');
+
+  // 7. Dedicated tool turns (nativeToolTurn: true) also use neutral wording on unverified/over-limit reports.
+  assert.match(
+    formatUnsupportedNativeToolGuidance('gateway', { nativeToolTurn: true, reportReason: 'unverified_report' }),
+    /native status report could not be verified/i,
+  );
+  assert.match(
+    formatUnsupportedNativeToolGuidance('gateway', { nativeToolTurn: true, reportReason: 'unexpected_tool' }),
+    /dedicated tool request/i,
+  );
+  assert.throws(
+    () => checkMediaTools(parse(m(8, Buffer.concat([text('A'), m(6, text('B'))]))), 'image_generation', () => {}),
+    (err) => err?.code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' && err?.nativeToolReportReason === 'unverified_report',
+  );
+
+  // 8. Remote Gateway client preserves native_tool_report_reason into MCP friendly error formatting.
+  const gwClient = createGatewayClient({
+    fetchImpl: async () => new Response(JSON.stringify(gwMismatch), {
+      status: 502,
+      headers: { 'content-type': 'application/json', 'x-should-retry': 'false' },
+    }),
+  });
+  await assert.rejects(
+    () => gwClient.runChatCompletion({
+      url: 'http://127.0.0.1:18989',
+      apiKey: 'g2a_test_key',
+      body: { model: 'gemini-neon', messages: [{ role: 'user', content: 'hi' }] },
+    }),
+    (err) => {
+      assert.equal(err?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+      assert.equal(err?.nativeToolReportReason, 'unverified_report');
+      const formatted = formatFriendlyMcpError(err);
+      assert.match(formatted, /native status report could not be verified/i);
+      assert.doesNotMatch(formatted, /built-in native tool|gemini_generate_image/i);
+      return true;
+    },
+  );
+});
+
+test('OpenCode streaming preserves neutral wording, non-retryability, zero leaked tool calls, and no stop finish on unverified report (#82)', async () => {
+  const text = (s) => m(1, Buffer.from(s));
+  const mismatchReport = m(8, Buffer.concat([text('A'), m(6, text('B'))]));
+  const makeResponseFrame = (bodyText, extra = []) =>
+    m(1003, m(1, Buffer.concat([
+      m(1, Buffer.concat([m(1, Buffer.from('resp-82')), m(2, m(1, Buffer.from(bodyText)))])),
+      v(41, 3),
+      v(42, 2),
+      m(30, Buffer.from('Used 4 Neon High model')),
+      ...extra,
+    ])));
+
+  // Pre-commit SSE rejection -> HTTP 422, x-should-retry: false, neutral wording, 1 attempt.
+  let preCalls = 0;
+  const preFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-82',
+    openTurn: () => {
+      preCalls++;
+      return {
+        cancel() {},
+        events: (async function* () {
+          yield { type: 'headers', httpStatus: 200 };
+          yield { type: 'frame', bytes: makeResponseFrame('Short preamble', [mismatchReport]) };
+          yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+        })(),
+      };
+    },
+  });
+  const preRes = await preFetch('https://opencode.local/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'hello' }] }),
+  });
+  assert.equal(preCalls, 1);
+  assert.equal(preRes.status, 422);
+  assert.equal(preRes.headers.get('x-should-retry'), 'false');
+  const preBody = await preRes.json();
+  assert.equal(preBody.error.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.match(preBody.error.message, /native status report could not be verified/i);
+  assert.doesNotMatch(preBody.error.message, /built-in native tool/i);
+
+  // Post-commit late SSE rejection after >2 KiB streamed text + staged tool_call -> zero leaked tool calls, no stop finish, neutral SSE error.
+  let lateCalls = 0;
+  const committedText = 'x'.repeat(2300) + '\n';
+  const stagedToolCall = `${committedText}\`\`\`tool_call\n{"name":"read_file","arguments":{"path":"a.txt"}}\n\`\`\`\n`;
+  const lateFetch = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-82',
+    openTurn: () => {
+      lateCalls++;
+      return {
+        cancel() {},
+        events: (async function* () {
+          yield { type: 'headers', httpStatus: 200 };
+          yield { type: 'frame', bytes: makeResponseFrame(committedText) };
+          yield { type: 'frame', bytes: makeResponseFrame(stagedToolCall) };
+          yield { type: 'frame', bytes: makeResponseFrame(stagedToolCall, [mismatchReport]) };
+          yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+        })(),
+      };
+    },
+  });
+  const lateRes = await lateFetch('https://opencode.local/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: 'gemini-neon',
+      stream: true,
+      tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } }],
+      messages: [{ role: 'user', content: 'read a.txt' }],
+    }),
+  });
+  assert.equal(lateCalls, 1);
+  assert.equal(lateRes.status, 200);
+  const sseText = await lateRes.text();
+  const dataLines = sseText
+    .split('\n')
+    .filter((l) => l.startsWith('data: ') && l !== 'data: [DONE]')
+    .map((l) => JSON.parse(l.slice(6)));
+  for (const chunk of dataLines) {
+    assert.equal(chunk?.choices?.[0]?.delta?.tool_calls, undefined, 'must publish zero tool calls');
+    assert.notEqual(chunk?.choices?.[0]?.finish_reason, 'stop', 'must not emit finish_reason stop');
+    assert.notEqual(chunk?.choices?.[0]?.finish_reason, 'tool_calls', 'must not emit finish_reason tool_calls');
+  }
+  const errEvent = dataLines.find((c) => c?.error);
+  assert.equal(errEvent?.error?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.equal(errEvent?.incomplete, true);
+  assert.match(errEvent?.error?.message || '', /native status report could not be verified/i);
+  assert.doesNotMatch(errEvent?.error?.message || '', /built-in native tool|mcp-gemini-app/i);
 });

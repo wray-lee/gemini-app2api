@@ -1,10 +1,20 @@
-import { REASONING_EFFORT_LEVELS, isSynchronousThinkingLevel, toChatAnnotations } from '../../src/openai-contract.mjs';
+import {
+  MODEL_MODES,
+  REASONING_EFFORT_LEVELS,
+  canonicalModel,
+  isSynchronousThinkingLevel,
+  toChatAnnotations,
+} from '../../src/openai-contract.mjs';
 import { estimateUsage } from '../../src/openai-usage.mjs';
 import { extractSafeUpstreamMessage } from '../../src/gateway/native-evidence.mjs';
 import {
   formatUnsupportedNativeToolGuidance,
   isUnsupportedNativeToolCode,
 } from '../../src/gateway/native-tool-guidance.mjs';
+import {
+  QUOTA_DOWNGRADE_REASONS,
+  quotaDowngradeCode,
+} from '../../src/gateway/quota-failover.mjs';
 
 export const NON_RETRYABLE_ERROR_CODES = new Set([
   'NATIVE_PRECONDITION_REQUIRED',
@@ -12,12 +22,80 @@ export const NON_RETRYABLE_ERROR_CODES = new Set([
   'NATIVE_RESPONSE_REFUSED',
   'NATIVE_ASYNC_RESPONSE_UNSUPPORTED',
   'NATIVE_DEEP_THINK_UNSUPPORTED',
+  'NATIVE_QUOTA_EXHAUSTED',
   'UNSUPPORTED_NATIVE_TOOL_REPORT',
   'UNSUPPORTED_NATIVE_TOOL_EVENT',
   'OAUTH_LOGGED_OUT',
   'OAUTH_REFRESH_FAILED',
   'OAUTH_ACCOUNT_CHANGED',
 ]);
+
+export function resolveQuotaRetryAfterSeconds(
+  error,
+  { effectiveModel, cachedUsageWindows = null, nowMs = Date.now() } = {},
+) {
+  if (error?.code !== 'NATIVE_QUOTA_EXHAUSTED') return null;
+  const parseFutureMs = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const ms = Date.parse(raw.trim());
+    return Number.isFinite(ms) && ms > nowMs ? ms : null;
+  };
+  const toSeconds = (resetAtMs) => Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
+
+  const obs = error?.quotaObservation;
+  if (obs && typeof obs === 'object' && obs.source === 'official') {
+    const resolvedModel = canonicalModel(effectiveModel || obs.observedModel);
+    const requestedMode =
+      typeof resolvedModel === 'string' && Object.hasOwn(MODEL_MODES, resolvedModel)
+        ? MODEL_MODES[resolvedModel]
+        : null;
+    const refills = Array.isArray(obs.refills) ? obs.refills : [];
+    const budgets = Array.isArray(obs.budgets) ? obs.budgets : [];
+
+    if (requestedMode !== null) {
+      let earliestMatched = null;
+      for (const r of refills) {
+        if (!Number.isSafeInteger(r?.featureMode) || r.featureMode !== requestedMode) continue;
+        const ms = parseFutureMs(r?.refillAt);
+        if (ms !== null && (earliestMatched === null || ms < earliestMatched)) earliestMatched = ms;
+      }
+      if (earliestMatched !== null) return toSeconds(earliestMatched);
+    }
+
+    let earliestExhaustedBudget = null;
+    for (const b of budgets) {
+      const zeroAvailable =
+        b?.available === 0 &&
+        (b.max === null || b.max === undefined || (typeof b.max === 'number' && b.max > 0));
+      if (!(zeroAvailable || b?.remainingPercent === 0)) continue;
+      const ms = parseFutureMs(b?.refillAt);
+      if (ms !== null && (earliestExhaustedBudget === null || ms < earliestExhaustedBudget)) {
+        earliestExhaustedBudget = ms;
+      }
+    }
+    if (earliestExhaustedBudget !== null) return toSeconds(earliestExhaustedBudget);
+
+    let earliestUnscoped = null;
+    for (const r of refills) {
+      if (r?.featureMode !== undefined && r?.featureMode !== null) continue;
+      const ms = parseFutureMs(r?.refillAt);
+      if (ms !== null && (earliestUnscoped === null || ms < earliestUnscoped)) earliestUnscoped = ms;
+    }
+    if (earliestUnscoped !== null) return toSeconds(earliestUnscoped);
+  }
+
+  if (error?.nativeEvidence?.downgradeReason !== 3 && Array.isArray(cachedUsageWindows)) {
+    let latestExhausted = null;
+    for (const w of cachedUsageWindows) {
+      if (typeof w?.used !== 'number' || !Number.isFinite(w.used) || w.used < 100) continue;
+      const ms = parseFutureMs(w?.resetsAt);
+      if (ms !== null && (latestExhausted === null || ms > latestExhausted)) latestExhausted = ms;
+    }
+    if (latestExhausted !== null) return toSeconds(latestExhausted);
+  }
+
+  return null;
+}
 
 export function formatOpenCodeErrorMessage(code, error, upstreamMessage = extractSafeUpstreamMessage(error, { singleLine: true })) {
   if (code === 'NATIVE_PRECONDITION_REQUIRED') {
@@ -29,6 +107,7 @@ export function formatOpenCodeErrorMessage(code, error, upstreamMessage = extrac
   if (isUnsupportedNativeToolCode(code)) {
     return `[${code}] ${formatUnsupportedNativeToolGuidance('opencode', {
       nativeToolTurn: error?.nativeToolTurn === true,
+      reportReason: code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' ? error?.nativeToolReportReason : null,
     })}`;
   }
   return upstreamMessage
@@ -62,10 +141,31 @@ export function jsonErrorResponse(error) {
       : status >= 500
         ? 'server_error'
         : 'invalid_request_error';
+  const reason = error?.nativeEvidence?.downgradeReason;
+  const quotaReason =
+    status === 429 &&
+    (code === 'NATIVE_QUOTA_EXHAUSTED' || code === 'NATIVE_QUOTA_INSUFFICIENT') &&
+    quotaDowngradeCode(reason) === code
+      ? QUOTA_DOWNGRADE_REASONS[reason]
+      : null;
   const message = formatOpenCodeErrorMessage(code, error);
   const headers = { 'content-type': 'application/json' };
-  if (status === 413 || NON_RETRYABLE_ERROR_CODES.has(code)) {
+  if (status === 413 || NON_RETRYABLE_ERROR_CODES.has(code) || error?.recoveryExhausted === true) {
     headers['x-should-retry'] = 'false';
+  }
+  const retryAfterSeconds =
+    code === 'NATIVE_QUOTA_EXHAUSTED'
+      ? (error?.retryAfterSeconds === null
+          ? null
+          : Number.isSafeInteger(error?.retryAfterSeconds) && error.retryAfterSeconds >= 1
+            ? error.retryAfterSeconds
+            : resolveQuotaRetryAfterSeconds(error))
+      : null;
+  if (retryAfterSeconds !== null) {
+    headers['retry-after'] = String(retryAfterSeconds);
+  }
+  if (Number.isSafeInteger(error?.providerAttempts) && error.providerAttempts > 0) {
+    headers['x-gemini-provider-attempts'] = String(error.providerAttempts);
   }
   return new Response(
     JSON.stringify({
@@ -74,6 +174,7 @@ export function jsonErrorResponse(error) {
         type,
         code,
         param: error?.param ?? null,
+        ...(quotaReason ? { quota_reason: quotaReason } : {}),
       },
     }),
     {
@@ -87,18 +188,18 @@ export function measurePromptChars(payload) {
   if (!Array.isArray(payload?.messages)) return 0;
   let total = 0;
   for (const m of payload.messages) {
-    if (typeof m?.content === 'string') total += m.content.length;
+    if (typeof m?.content === 'string') total += Buffer.byteLength(m.content, 'utf8');
     else if (Array.isArray(m?.content)) {
       for (const p of m.content) {
-        if (typeof p?.text === 'string') total += p.text.length;
+        if (typeof p?.text === 'string') total += Buffer.byteLength(p.text, 'utf8');
       }
     }
     if (Array.isArray(m?.tool_calls)) {
-      total += JSON.stringify(m.tool_calls).length;
+      total += Buffer.byteLength(JSON.stringify(m.tool_calls), 'utf8');
     }
   }
   if (Array.isArray(payload?.tools) && payload.tools.length) {
-    total += JSON.stringify(payload.tools).length;
+    total += Buffer.byteLength(JSON.stringify(payload.tools), 'utf8');
   }
   return total;
 }
@@ -211,13 +312,13 @@ export function buildJsonCompletionResponse({
   effectivePromptChars,
   imageCount,
   continuationTurn,
+  providerAttempts = 0,
 }) {
-  const outputBytes = Buffer.byteLength(
-    (result.reasoning_content || '') +
-      (result.content || '') +
-      (result.calls?.length ? JSON.stringify(result.calls) : ''),
-    'utf8',
-  );
+  const resultCalls = Array.isArray(result.calls) ? result.calls : [];
+  const outputBytes =
+    Buffer.byteLength(result.reasoning_content || '', 'utf8') +
+    Buffer.byteLength(result.content || '', 'utf8') +
+    resultCalls.reduce((total, call) => total + Buffer.byteLength(JSON.stringify(call), 'utf8'), 0);
   const usage = estimateUsage({
     promptChars: effectivePromptChars,
     imageCount,
@@ -236,6 +337,9 @@ export function buildJsonCompletionResponse({
     ...(result.annotations?.length ? { annotations: toChatAnnotations(result.annotations) } : {}),
   };
   const headers = { 'content-type': 'application/json' };
+  if (Number.isSafeInteger(providerAttempts) && providerAttempts > 0) {
+    headers['x-gemini-provider-attempts'] = String(providerAttempts);
+  }
   if (result?.ignoredTokenParameters?.length) {
     headers['x-gemini-token-limit'] = 'not-enforced';
     headers['x-gemini-ignored-parameters'] = result.ignoredTokenParameters.join(', ');

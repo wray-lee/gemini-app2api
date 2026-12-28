@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { parse } from '../native-wire/protobuf.mjs';
 import { buildConsumerToolInitial } from '../native-wire/consumer-tool-codec.mjs';
 import { createToolCodec } from '../extensions/pi/transcript.js';
+import { contentChars, promptPayloadChars } from '../extensions/pi/stream-support.js';
 import { MODELS } from '../extensions/pi/provider.js';
 import {
   buildNativeFrame,
@@ -429,4 +430,46 @@ test('Pi stream handler keeps clientInstanceId stable per account lineage and di
   assert.ok(seenInstanceIds[0]);
   assert.equal(seenInstanceIds[0], seenInstanceIds[1], 'same account lineage across refresh must keep clientInstanceId');
   assert.notEqual(seenInstanceIds[0], seenInstanceIds[2], 'different accounts must have distinct clientInstanceIds');
+});
+
+test('Pi usage estimation unifies UTF-8 bytes for CJK parity, preserves ASCII counts, and includes tool calls/schemas when prefix cache is off', async () => {
+  const cjk = '中'.repeat(3500);
+  const ascii = 'a'.repeat(3500);
+  assert.equal(contentChars(cjk), 10500);
+  assert.equal(contentChars([{ type: 'text', text: cjk }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }]), 10500);
+  assert.equal(contentChars(ascii), 3500);
+
+  const runSingle = async (text) => {
+    const handler = makeFramesHandler(
+      () => makeTurn([
+        { type: 'frame', bytes: buildNativeFrame(text, { mode: 1, thinking: 2, complete: true }) },
+        { type: 'end', httpStatus: 200, grpcStatus: 0 },
+      ]),
+      { prefixCache: false },
+    );
+    return handler.streamSimple(geminiModel('gemini-helium'), { messages: [{ role: 'user', content: text, timestamp: 1 }] }, { apiKey: 'fixture-token' }).result();
+  };
+
+  const cjkMsg = await runSingle(cjk);
+  assert.equal(cjkMsg.usage.input, 3000);
+  assert.equal(cjkMsg.usage.output, 3000);
+  assert.equal(cjkMsg.usage.input, cjkMsg.usage.output);
+  assert.equal(cjkMsg.usage.totalTokens, 6000);
+
+  const asciiMsg = await runSingle(ascii);
+  assert.equal(asciiMsg.usage.input, 1000);
+  assert.equal(asciiMsg.usage.output, 1000);
+  assert.equal(asciiMsg.usage.totalTokens, 2000);
+
+  const toolArgs = JSON.stringify({ query: '測試查詢'.repeat(50) });
+  const tools = [{ type: 'function', function: { name: 'search_docs', description: '搜尋文件', parameters: { type: 'object', properties: { query: { type: 'string' } } } } }];
+  const payloadBytes = promptPayloadChars({
+    messages: [
+      { role: 'user', content: '查一下' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'search_docs', arguments: toolArgs } }] },
+    ],
+    tools,
+  });
+  const expectedToolBytes = Buffer.byteLength('查一下', 'utf8') + Buffer.byteLength('search_docs', 'utf8') + Buffer.byteLength(toolArgs, 'utf8') + Buffer.byteLength(JSON.stringify(tools), 'utf8');
+  assert.equal(payloadBytes, expectedToolBytes);
 });

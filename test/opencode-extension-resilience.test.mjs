@@ -15,6 +15,7 @@ import {
   createOpenCodeFetch,
 } from '../extensions/opencode/fetch.js';
 import {
+  floatField,
   installIsolatedOpenCodeHome,
   makeFrame,
   makeOAuthCred,
@@ -24,6 +25,7 @@ import {
   parseSseChunks,
   postChat,
   setupV2TestBridge,
+  usagePayload,
 } from './helpers/opencode-extension-helpers.mjs';
 
 installIsolatedOpenCodeHome();
@@ -555,4 +557,113 @@ test('OpenCode SSE prefix commit boundary (#68): >2 KiB live streaming disables 
   const envRes = await postChat(envDefaultTurnFetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'offline default turn' }] });
   assert.equal(envRes.status, 503);
   assert.equal((await envRes.json()).error.code, 'NATIVE_CREDENTIAL_REQUIRED');
+});
+
+test('OpenCode hard-quota HTTP signaling (#74): X-Should-Retry, quota_reason, trustworthy Retry-After without extra RPCs', async () => {
+  const baseMs = Date.UTC(2030, 0, 1, 0, 0, 0);
+  const baseSec = Math.floor(baseMs / 1000);
+  const quotaFrame = (reason, extra = []) => m(1003, m(1, Buffer.concat([v(41, 6), v(11, 1), v(31, reason), ...extra])));
+  const modeRefillField = (entries, unscopedSec = null) => m(33, Buffer.concat([
+    ...(unscopedSec ? [m(6, v(1, unscopedSec))] : []),
+    ...entries.map(([mode, sec]) => m(4, Buffer.concat([v(1, mode), m(2, v(1, sec))]))),
+  ]));
+  const budgetField = (avail, max, sec) => m(20, m(1, Buffer.concat([m(5, v(1, sec)), floatField(7, avail), floatField(8, max)])));
+
+  // 1. Passive quotaObservation: mode-matched refill > confirmed-exhausted budget > unscoped refill; conflicting/non-exhausted ignored
+  for (const [label, extra, expectedRetryAfter] of [
+    ['mode-matched', [budgetField(5, 10, baseSec + 30), modeRefillField([[1, baseSec + 45], [3, baseSec + 180]])], '180'],
+    ['exhausted-budget', [budgetField(0, 10, baseSec + 240), modeRefillField([[1, baseSec + 40]])], '240'],
+    ['unscoped-refill', [modeRefillField([[1, baseSec + 40]], baseSec + 300)], '300'],
+    ['conflicting-only', [modeRefillField([[1, baseSec + 40]])], null],
+    ['provider-pct-zero-ignored', [m(20, m(1, Buffer.concat([floatField(4, 0), m(5, v(1, baseSec + 90))])))], null],
+    ['zero-cap-budget-ignored', [budgetField(0, 0, baseSec + 90)], null],
+    ['expired-vs-clock-not-resurrected', [modeRefillField([[3, baseSec - 60]])], null],
+  ]) {
+    const fn = createOpenCodeFetch({
+      resolveAccessToken: async () => 'tok-74-obs', autoDeleteConversations: false, now: () => baseMs,
+      openTurn: () => makeTurnFromFrames([{ type: 'frame', bytes: quotaFrame(6, extra) }]),
+    });
+    const res = await postChat(fn, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: label }] });
+    assert.equal(res.status, 429, label);
+    assert.equal(res.headers.get('x-should-retry'), 'false', label);
+    assert.equal(res.headers.get('retry-after'), expectedRetryAfter, label);
+    assert.equal(res.headers.get('x-gemini-provider-attempts'), '1', label);
+    const body = await res.json();
+    assert.equal(body.error.code, 'NATIVE_QUOTA_EXHAUSTED');
+    assert.equal(body.error.quota_reason, 'GXU_QUOTA_EXHAUSTED');
+  }
+
+  // 2. Pinned V1 runtime RAM cache (0 extra RPCs): Math.max across >=100% GXU windows; excluded for reason 3 (Fast) & <100%
+  let quotaRpcCount = 0;
+  let currentDowngrade = 6;
+  const cred = makeOAuthCred({ refresh: 'r-74-ram', access: 'a-74-ram', expires: baseMs + 600_000 });
+  const hooks = await createGeminiAppOpenCodePlugin({
+    now: () => baseMs,
+    fetchGoogleSubscription: async () => ({ payload: v(21, 3) }),
+    fetchGoogleQuota: async () => { quotaRpcCount++; return { payload: usagePayload([{ label: 'Current usage', percent: 1.0, resetsAtSeconds: baseSec + 120 }, { label: 'Weekly limit', percent: 1.0, resetsAtSeconds: baseSec + 600 }]) }; },
+    openTurn: () => makeTurnFromFrames([{ type: 'frame', bytes: quotaFrame(currentDowngrade) }]),
+  })({});
+  await hooks.auth.usage(async () => cred);
+  const loaded = await hooks.auth.loader(async () => cred, {});
+  const gxuRes = await postChat(loaded.fetch, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(quotaRpcCount, 1, '429 path must trigger ZERO extra quota RPCs');
+  assert.deepEqual([gxuRes.status, gxuRes.headers.get('x-should-retry'), gxuRes.headers.get('retry-after')], [429, 'false', '600']);
+
+  currentDowngrade = 3; // Fast-specific downgrade excludes GXU cache and omits Retry-After
+  const fastRes = await postChat(loaded.fetch, { model: 'gemini-helium', stream: false, messages: [{ role: 'user', content: 'fast' }] });
+  assert.deepEqual([fastRes.status, fastRes.headers.get('x-should-retry'), fastRes.headers.get('retry-after'), (await fastRes.json()).error.quota_reason], [429, 'false', null, 'FAST_FLASH_QUOTA_EXHAUSTED']);
+
+  // Non-exhausted (<100%) cache omits Retry-After; NATIVE_QUOTA_INSUFFICIENT (reason 8) and NATIVE_RATE_LIMITED stay retryable without Retry-After
+  for (const [label, used, turnFactory, shouldRetry, expectedCode, expectedReason] of [
+    ['lt100', 95, () => makeTurnFromFrames([{ type: 'frame', bytes: quotaFrame(2) }]), 'false', 'NATIVE_QUOTA_EXHAUSTED', 'QUOTA_EXHAUSTED'],
+    ['insufficient', 100, () => makeTurnFromFrames([{ type: 'frame', bytes: quotaFrame(8) }]), null, 'NATIVE_QUOTA_INSUFFICIENT', 'GXU_BUDGET_LOW'],
+    ['rate-limited', 100, () => makeTurnFromFrames([], { httpStatus: 429, grpcStatus: 8 }), null, 'NATIVE_RATE_LIMITED', undefined],
+  ]) {
+    const fn = createOpenCodeFetch({
+      resolveAccessToken: async () => `tok-74-${label}`, autoDeleteConversations: false, now: () => baseMs,
+      getCachedUsage: () => [{ name: 'Current usage', used, resetsAt: new Date(baseMs + 300_000).toISOString() }],
+      openTurn: turnFactory,
+    });
+    const res = await postChat(fn, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: label }] });
+    const body = await res.json();
+    assert.deepEqual([res.status, res.headers.get('x-should-retry'), res.headers.get('retry-after'), body.error.code, body.error.quota_reason], [429, shouldRetry, null, expectedCode, expectedReason], label);
+  }
+});
+
+test('OpenCode recovery headers (#73): X-Should-Retry: false on 5 non-transport exhaustions, transport retryable, x-gemini-provider-attempts', async () => {
+  const schemaReq = { model: 'gemini-neon', stream: false, response_format: { type: 'json_schema', json_schema: { name: 'out', strict: true, schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false } } }, messages: [{ role: 'user', content: 'json' }] };
+  const softOffer = 'I seem to be encountering an error. Can I try something else for you?';
+  for (const [label, body, openTurn, status, shouldRetry, attempts] of [
+    ['tool_protocol', { model: 'gemini-neon', stream: false, tools: [{ type: 'function', function: { name: 'a', parameters: { type: 'object', properties: {} } } }], messages: [{ role: 'user', content: 't' }] }, () => makeOkTurn('```tool_call\n{"name":"nope","arguments":{}}\n```'), 502, 'false', '3'],
+    ['structured_output', schemaReq, () => makeOkTurn('not json'), 502, 'false', '3'],
+    ['empty_response', { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'e' }] }, () => makeOkTurn('   '), 502, 'false', '2'],
+    ['provider_soft_error', { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 's' }] }, () => makeOkTurn(softOffer), 502, 'false', '2'],
+    ['incomplete_response', { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'i' }] }, () => makeTurnFromFrames([{ type: 'frame', bytes: makeFrame('partial', { complete: false }) }]), 502, 'false', '2'],
+    ['transport_503', { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'u' }] }, () => makeTurnFromFrames([], { httpStatus: 503, grpcStatus: 14 }), 503, null, '2'],
+  ]) {
+    const fn = createOpenCodeFetch({ resolveAccessToken: async () => `tok-73-${label}`, autoDeleteConversations: false, openTurn });
+    const res = await postChat(fn, body);
+    assert.deepEqual([res.status, res.headers.get('x-should-retry'), res.headers.get('x-gemini-provider-attempts')], [status, shouldRetry, attempts], label);
+  }
+
+  let sseRuns = 0;
+  const okFn = createOpenCodeFetch({ resolveAccessToken: async () => 'tok-73-ok', autoDeleteConversations: false, openTurn: () => (++sseRuns === 1 ? makeOkTurn('   ') : makeOkTurn('X'.repeat(2100))) });
+  const sseRes = await postChat(okFn, { model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'stream' }] });
+  assert.deepEqual([sseRes.status, sseRes.headers.get('x-gemini-provider-attempts')], [200, '2']);
+  await sseRes.text();
+  const jsonRes = await postChat(okFn, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'json' }] });
+  assert.deepEqual([jsonRes.status, jsonRes.headers.get('x-gemini-provider-attempts')], [200, '1']);
+
+  const keepAlive = setTimeout(() => {}, 500);
+  try {
+    const dlTurnFn = createOpenCodeFetch({ resolveAccessToken: async () => 'tok-73-dl', timeoutMs: 40, autoDeleteConversations: false, openTurn: () => ({ cancel() {}, events: (async function* () { await new Promise(() => {}); })() }) });
+    const dlTurnRes = await postChat(dlTurnFn, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'hang' }] });
+    assert.deepEqual([dlTurnRes.status, dlTurnRes.headers.get('x-gemini-provider-attempts')], [504, '1']);
+
+    const dlAuthFn = createOpenCodeFetch({ timeoutMs: 35, resolveAccessToken: ({ signal }) => new Promise((_r, rej) => signal?.addEventListener('abort', () => rej(signal.reason), { once: true })), openTurn: () => { throw new Error('must not dispatch'); } });
+    const dlAuthRes = await postChat(dlAuthFn, { model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'auth hang' }] });
+    assert.deepEqual([dlAuthRes.status, dlAuthRes.headers.get('x-gemini-provider-attempts')], [504, null]);
+  } finally {
+    clearTimeout(keepAlive);
+  }
 });
