@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { parse } from '../native-wire/protobuf.mjs';
 import {
   DELETE_CONVERSATION_RPC,
   LIST_CONVERSATIONS_RPC,
@@ -23,7 +24,13 @@ import {
 test('listNativeConversationsPage and listAllNativeConversations paginate, guard loops, and never extract titles', async () => {
   const connect = fakeH2Connect(({ path: rpcPath, body }) => {
     assert.equal(rpcPath, LIST_CONVERSATIONS_RPC);
-    const hasTok = body.subarray(5).includes(Buffer.from('page-2'));
+    const reqFields = parse(body.subarray(5));
+    const metaField = reqFields.find((f) => f.number === 4 && f.wire === 2);
+    assert.ok(metaField, 'ListConversationsRequest must include ROBINRequestMetadata in field 4');
+    const metaFields = parse(metaField.payload);
+    const clientTypeField = metaFields.find((f) => f.number === 4 && f.wire === 0);
+    assert.deepEqual(clientTypeField?.payload, Buffer.from([21]));
+    const hasTok = reqFields.some((f) => f.number === 2 && f.wire === 2 && f.payload.equals(Buffer.from('page-2')));
     return hasTok
       ? { frame: encodeListResp([{ id: 'conv-2', ts: 1700000002 }, { id: 'conv-3', ts: 1700000003, secretTitle: 'TOP_SECRET_TITLE_B' }]) }
       : { frame: encodeListResp([{ id: 'conv-1', ts: 1700000001, secretTitle: 'TOP_SECRET_TITLE_A' }, { id: 'conv-2', ts: 1700000002 }], 'page-2') };

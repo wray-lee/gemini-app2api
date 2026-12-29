@@ -222,6 +222,7 @@ export function createAdminRouteHandler({
           maxPages: 20,
           maxConversations: 2000,
           signal: controller.signal,
+          clientType: typeof accounts.clientTypeFor === "function" ? accounts.clientTypeFor(id) : undefined,
         });
         return json(res, {
           ok: listed.ok,
@@ -263,6 +264,7 @@ export function createAdminRouteHandler({
         }
         const result = await clearAllConversations({
           getAccessToken: () => getAccountAccessToken(id),
+          clientType: typeof accounts.clientTypeFor === "function" ? accounts.clientTypeFor(id) : undefined,
           excludeIds,
           shouldSkipId: (cid) => continuationCache.hasActiveConversation(id, cid) || state.activeTurnConvIds.has(`${id}:${cid}`),
           signal: controller.signal,

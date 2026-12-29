@@ -1,7 +1,12 @@
 // Bounded best-effort listing and deletion of Robin conversations.
 // Never extracts or returns conversation titles or message text.
 import { lengthDelimited as m, varintField, parse } from "../../native-wire/protobuf.mjs";
-import { frameGrpcMessage, GrpcMessageReader } from "../../native-wire/robin-current.mjs";
+import {
+  buildRequestMetadata,
+  frameGrpcMessage,
+  GrpcMessageReader,
+  NATIVE_VERSION,
+} from "../../native-wire/robin-current.mjs";
 import { connectHttp2, resolveOutboundUserAgent } from "./outbound-proxy.mjs";
 
 export const DELETE_CONVERSATION_RPC =
@@ -17,6 +22,14 @@ export const TRANSIENT_CLEANUP_FAILURE_CODES = Object.freeze(new Set([
 const ORIGIN = "https://robinfrontend-pa.googleapis.com";
 const MAX_LIST_RESPONSE_BYTES = 4 * 1024 * 1024;
 const utf8Fatal = new TextDecoder("utf-8", { fatal: true });
+const listRequestMetadata = (clientType = 21) =>
+  buildRequestMetadata({
+    clientType: Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? clientType : 21,
+    clientVersion: NATIVE_VERSION,
+    uiSource: 1,
+    languageCode: "en",
+    interfaceLanguageCode: "en",
+  });
 
 export function isValidConversationId(value) {
   return (
@@ -242,7 +255,7 @@ function sleepWithAbort(ms, signal) {
 
 export async function listNativeConversationsPage(
   accessToken,
-  { pageSize = 100, pageToken = null, timeoutMs = 10000, connect = connectHttp2, signal } = {},
+  { pageSize = 100, pageToken = null, timeoutMs = 10000, connect = connectHttp2, signal, clientType = 21 } = {},
 ) {
   const fail = (code) => ({ ok: false, code, conversations: [], nextPageToken: null });
   if (!isValidAccessToken(accessToken)) return fail("CLEANUP_INVALID_CREDENTIAL");
@@ -258,6 +271,10 @@ export async function listNativeConversationsPage(
     : 100;
   const reqParts = [varintField(1, clampedPageSize)];
   if (tokenNorm.buffer) reqParts.push(m(2, tokenNorm.buffer));
+  // Include ROBINRequestMetadata (field 4, clientType 21) so accounts whose Terms
+  // acceptance was recorded via AcceptTermsOfService (clientType 21) without ever
+  // opening web Gemini do not fail ListConversations with gRPC 9 FAILED_PRECONDITION.
+  reqParts.push(m(4, listRequestMetadata(clientType)));
   const payload = Buffer.concat(reqParts);
 
   return new Promise((resolve) => {
@@ -372,7 +389,7 @@ export async function listNativeConversationsPage(
 
 export async function listAllNativeConversations(
   accessToken,
-  { pageSize = 100, maxPages = 50, maxConversations = 5000, signal, timeoutMs = 10000, connect = connectHttp2 } = {},
+  { pageSize = 100, maxPages = 50, maxConversations = 5000, signal, timeoutMs = 10000, connect = connectHttp2, clientType = 21 } = {},
 ) {
   const safeMaxPages = Number.isFinite(maxPages) && maxPages >= 1 ? Math.trunc(maxPages) : 50;
   const safeMaxConversations = Number.isFinite(maxConversations) && maxConversations >= 1 ? Math.trunc(maxConversations) : 5000;
@@ -393,6 +410,7 @@ export async function listAllNativeConversations(
       timeoutMs,
       connect,
       signal,
+      clientType,
     });
     if (!page.ok) {
       return {
@@ -443,6 +461,7 @@ export async function clearAllNativeConversations({
   signal,
   timeoutMs = 10000,
   connect = connectHttp2,
+  clientType = 21,
 } = {}) {
   const emptyResult = (code, extra = {}) => ({
     ok: false,
@@ -486,6 +505,7 @@ export async function clearAllNativeConversations({
     signal,
     timeoutMs,
     connect,
+    clientType,
   });
   if (!listed.ok) {
     return emptyResult(listed.code, {
@@ -631,6 +651,7 @@ export async function clearAllNativeConversations({
       timeoutMs,
       connect,
       signal,
+      clientType,
     });
     if (recheck.ok) {
       verified = true;

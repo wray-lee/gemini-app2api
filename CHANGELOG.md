@@ -2,6 +2,21 @@
 
 Release notes for Gemini App2API.
 
+## 1.22.0 — 2026-12-29
+
+### Omni 1.2 Multi-Reference Video Generation (#84), Explicit Search Grounding Verification (`grounding_verified`) (#83), `ListConversationsRequest` Native ToS Metadata Fix, Static GitHub Pages Live Demo, Automated MCP Registry OIDC Publishing, and Full Roll-Up of Extension Fixes (#71–#74, #81, #82) (`gemini-app2api@1.22.0`, `pi-gemini-app@0.1.40`, `openclaw-gemini-app@0.1.35`, `opencode-gemini-app@0.1.34`, `mcp-gemini-app@0.2.7`, `gemini-app-cli@0.1.24`, `agy-gemini-app@0.3.5`)
+
+- **Omni 1.2 Video Conditioning — Up to 5 Reference Images + 1 Reference Video (Fixes #84 — thanks `@narcissism`)** (`src/gateway/{native-video-generation,media-routes,media-execution,mcp-http}.mjs`, `extensions/mcp/{tools,tools-media,tools-definitions,gateway-client,direct-bridge}.js`, `extensions/cli/{cli,cli-args}.js`, `extensions/antigravity/skills/agy-gemini-app/SKILL.md`, `docs/API_SUPPORT.md`):
+  - Expanded native Veo / Omni 1.2 conditioning to up to **5 reference images** plus **1 optional reference video** (`mp4`/`webm`/`mov`/`mpeg`, up to `20 MiB`, combined `maxTotalAttachments` cap) across Gateway `POST /v1/videos/generations`, MCP `gemini_generate_video`, Gateway `/mcp`, and CLI `gemini-app video --reference-video`, with `omni` / `omni-1.2` model aliases and HTTP `/mcp` `LOCAL_VIDEO_PATH_DISABLED` LFI guards.
+- **Explicit Search Grounding Verification (`grounding_verified`) Across All Protocols (Fixes #83 — thanks `@jiejie-0806`)** (`src/gateway/{response-delivery,gemini-api-delivery,mcp-http,http-utils}.mjs`, `src/openai-contract.mjs`, `extensions/mcp/{tools-search,tools-definitions}.js`, `docs/API_SUPPORT.md`):
+  - Surfaced `native_search.grounding_verified` (`true` when verified upstream search queries or citations are present, `false` when the model answered without verified Google Search grounding) and `X-Gemini-Grounding-Verified: true|false` across OpenAI Chat Completions, OpenAI Responses (JSON & SSE), Google Gemini `/v1beta` `googleSearch`, and MCP `_meta.grounding_verified`.
+- **Native Conversation Listing & Clear-All Fix for Native-Only ToS Accounts** (`src/gateway/native-conversation-cleanup.mjs`, `test/conversation-cleanup-core.test.mjs`):
+  - Included `ROBINRequestMetadata` (`field 4`, `clientType: 21`, `NATIVE_VERSION`) in `ListConversationsRequest` matching all other metadata-taking `RobinService` RPCs, fixing `gRPC 9` (`CLEANUP_REJECTED`) on Admin Clear All, CLI `conversations count|clear-all`, and MCP/Pi/OpenClaw/OpenCode clear-all for accounts whose ToS was accepted via native `AcceptTermsOfService` without opening `gemini.google.com` in a browser.
+- **Static GitHub Pages Live Demo & Automated Official MCP Registry OIDC Publishing** (`.github/workflows/{pages,mcp-registry}.yml`, `scripts/{publish-all,publish-mcp-registry}.mjs`, `src/admin-v2/demo.js`, `README*.md`):
+  - Published a read-only interactive Admin Panel V2 live demo on GitHub Pages (`https://shawt.im/gemini-app2api/`), refreshed trilingual READMEs highlighting the all-in-one multimodal hub, and automated Official MCP Registry publication via GitHub Actions OIDC (`v*.*.*` / `extensions/mcp/server.json`) with `wait-for-npm`.
+- **Bundled Extension & Protocol Fixes Since `v1.21.0` (#71–#74, #81, #82)**:
+  - Rolls up the intermediate extension patches into the full `v1.22.0` Gateway + 5-package release: accurate `UNSUPPORTED_NATIVE_TOOL_REPORT` reason classification (`#82`), OpenCode SSE tool-batch atomicity (`#81`), UTF-8 byte usage parity across ASCII/CJK (`#72`), stateless hard-quota & bounded-recovery HTTP signaling (`#73`, `#74`), and opt-in OpenCode `limit.output` override + advisory token-limit headers (`#71`).
+
 ## Extension Patches — 2026-12-27
 
 ### Native Status Report Reason Classification & Accurate Guidance (#82) (`opencode-gemini-app@0.1.33`)
