@@ -52,7 +52,7 @@ test('default auto performs real POST/GET job progress; one click refreshes mult
     await expect(drawer.locator('[data-quota="acc-0"]')).toContainText('20%');
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
-    for (const id of ['acc-0', 'acc-1']) { await expect(current(page, id)).toHaveText('20% used'); await expect(weekly(page, id)).toHaveText('60% used'); }
+    for (const id of ['acc-0', 'acc-1']) { await expect(current(page, id)).toHaveText('20%'); await expect(weekly(page, id)).toHaveText('60%'); }
     expect(posts).toHaveLength(1);
     f.app.accounts.quotaAttempts.clear(); // bypass only the documented 30-second server throttle
     gate = new Promise(resolve => { release = resolve; });
@@ -63,15 +63,15 @@ test('default auto performs real POST/GET job progress; one click refreshes mult
     await expect(page.locator('#bulk-status')).toContainText('2/2');
     await expect(page.locator('#account-search')).toBeFocused();
     await expect(page.locator('#account-search')).toHaveValue('Fixture');
-    await expect(current(page, 'acc-0')).toHaveText('40% used');
+    await expect(current(page, 'acc-0')).toHaveText('40%');
     await page.locator('#auto-refresh').uncheck();
     expect(await page.evaluate(() => localStorage.getItem('gemini_quota_auto'))).toBe('false');
     await page.reload();
     await expect(page.locator('#auto-refresh')).not.toBeChecked();
     await expect(page.locator('[data-page]')).toHaveAttribute('aria-busy', 'false');
     expect(posts).toHaveLength(2);
-    await expect(current(page, 'acc-1')).toHaveText('40% used');
-    await expect(weekly(page, 'acc-0')).toHaveText('80% used');
+    await expect(current(page, 'acc-1')).toHaveText('40%');
+    await expect(weekly(page, 'acc-0')).toHaveText('80%');
     expect(posts).toHaveLength(2); expect(posts[1].postDataJSON()).toEqual({ trigger: 'manual' });
     expect(calls).toBe(4); expect(f.seen).toHaveLength(0); expect(errors).toEqual([]);
   } finally { release(); await f.close(); }
@@ -126,11 +126,14 @@ test('mixed outcomes keep failed cached numbers, missing/unknown values honest a
     await expect(page.locator('#bulk-status')).toContainText('4/4');
     await expect(page.locator('#bulk-status')).toContainText('0 updated · 1 missing · 1 failed · 2 skipped');
     await expect(page.locator('#bulk-status')).toContainText('show previous values');
-    await expect(current(page, 'acc-0')).toHaveText('12% used');
-    await expect(weekly(page, 'acc-0')).toHaveText('34% used');
-    await expect(quota(page, 'acc-0')).toContainText('Update failed · showing saved data');
-    await expect(current(page, 'acc-1')).toHaveText('Unknown');
-    await expect(weekly(page, 'acc-1')).toHaveText('Unknown');
+    await expect(current(page, 'acc-0')).toHaveText('12%');
+    await expect(weekly(page, 'acc-0')).toHaveText('34%');
+    await expect(page.locator('[data-account-card="acc-0"] [data-alert="quota-error"]')).toBeVisible();
+    await page.locator('[data-account-card="acc-0"] [data-action="open-drawer"]').click();
+    await expect(page.locator('#account-drawer [data-quota="acc-0"]')).toContainText('Showing previous values');
+    await page.keyboard.press('Escape');
+    await expect(current(page, 'acc-1')).toHaveText('—');
+    await expect(weekly(page, 'acc-1')).toHaveText('—');
     expect(calls).toBe(2); expect(f.seen).toHaveLength(0);
   } finally { await f.close(); }
 });
@@ -149,23 +152,34 @@ for (const width of [390, 1440]) test(`daily layout, label semantics, keyboard a
     await login(page, f);
     await expect(page.locator('nav a')).toHaveText(['Accounts', 'API keys', 'Settings']);
     await expect(page.locator('#auto-refresh')).not.toBeChecked();
-    await expect(current(page, 'acc-0')).toHaveText('0% used');
-    await expect(weekly(page, 'acc-0')).toHaveText('37% used');
-    await expect(current(page, 'acc-1')).toHaveText('Unknown');
-    await expect(weekly(page, 'acc-1')).toHaveText('Unknown');
-    await expect(current(page, 'acc-2')).toHaveText('Unknown');
+    await expect(current(page, 'acc-0')).toHaveText('0%');
+    await expect(weekly(page, 'acc-0')).toHaveText('37%');
+    await expect(current(page, 'acc-1')).toHaveText('—');
+    await expect(weekly(page, 'acc-1')).toHaveText('—');
+    await expect(current(page, 'acc-2')).toHaveText('—');
     const left = await current(page, 'acc-0').boundingBox(), right = await weekly(page, 'acc-0').boundingBox();
     expect(left.x).toBeLessThan(right.x);
     for (const theme of ['dark', 'light']) {
       if (theme === 'light') await page.locator('#theme-toggle').click();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const sizes = await page.locator('[data-account-card]').evaluateAll(nodes => nodes.map(n => ({ height: n.getBoundingClientRect().height, main: n.querySelector('.daily-account-main').getBoundingClientRect().height, terms: n.querySelector('[data-account-terms]').getBoundingClientRect().height, trigger: n.querySelector('[data-action="open-drawer"]').getBoundingClientRect().height })));
-      // Terms and the bottom drawer trigger add content, not empty card padding.
-      expect(sizes.every(s => s.main <= (width < 640 ? 230 : 110) && s.trigger <= 44)).toBe(true);
-      expect(sizes.every(s => s.terms > 0 && s.terms <= (width < 640 ? 96 : 48))).toBe(true);
-      expect(sizes.every(s => s.height <= s.main + s.terms + s.trigger + 2)).toBe(true);
-      const moreBox = await page.locator('[data-account-card="acc-0"] [data-action="open-drawer"]').boundingBox(), testBox = await page.locator('[data-account-card="acc-0"] .daily-test').boundingBox();
-      expect(moreBox.x + moreBox.width <= testBox.x || moreBox.y >= testBox.y + testBox.height).toBe(true);
+      const sizes = await page.locator('[data-account-card]').evaluateAll(nodes => nodes.map(n => {
+        const r = n.getBoundingClientRect();
+        return {
+          y: r.y,
+          height: r.height,
+          head: n.querySelector('.card-head').getBoundingClientRect().height,
+          quota: n.querySelector('.daily-quota').getBoundingClientRect().height,
+          models: n.querySelector('.card-models-row').getBoundingClientRect().height,
+          foot: n.querySelector('.card-foot').getBoundingClientRect().height,
+          trigger: n.querySelector('[data-action="open-drawer"]').getBoundingClientRect().height,
+        };
+      }));
+      // Compact 4-row cards stay tight and form a multi-column grid on wide desktop viewports.
+      expect(sizes.every(s => s.height <= (width < 640 ? 232 : 212) && s.trigger <= 36)).toBe(true);
+      expect(sizes.every(s => s.head > 0 && s.quota > 0 && s.models > 0 && s.foot > 0)).toBe(true);
+      if (width >= 1024) expect(Math.abs(sizes[0].y - sizes[1].y)).toBeLessThanOrEqual(2);
+      await expect(page.locator('[data-account-card="acc-0"] [data-stat="successes"]')).toBeVisible();
+      await expect(page.locator('[data-account-card="acc-0"] [data-stat="failures"]')).toBeVisible();
       for (const text of ['Google reported', 'Stale', 'sourcePath', 'Routing eligible']) await expect(page.getByText(text, { exact: true }).filter({ visible: true })).toHaveCount(0);
       await page.screenshot({ path: testInfo.outputPath(`daily-${width}-${theme}.png`), fullPage: true });
     }
@@ -182,7 +196,8 @@ for (const width of [390, 1440]) test(`daily layout, label semantics, keyboard a
     expect(await more.evaluate(n => getComputedStyle(n.closest('article')).animationName)).toBe('none');
     await page.locator('#lang-zh-HK').click();
     await expect(page.locator('nav a')).toHaveText(['帳戶', 'API 金鑰', '設定']);
-    await expect(current(page, 'acc-0')).toHaveText('0% 已用');
+    await expect(current(page, 'acc-0')).toHaveText('0%');
+    await expect(page.locator('[data-daily-quota="acc-0"] [data-slot="current"] .daily-slot-label')).toHaveText('目前');
     await page.reload();
     await expect(page.locator('#auto-refresh')).not.toBeChecked();
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-HK');
@@ -231,9 +246,9 @@ test('newer saved quota is applied from a skipped result and the visible date be
     await login(page, f); await expect.poll(() => called).toBe(true);
     f.store.data.accounts[0].quota = { ...stored(75, 88), updatedAt: '2025-01-04T00:00:00.000Z', usageUpdatedAt: '2025-01-03T00:00:00.000Z' }; f.store.save(); release();
     await expect(page.locator('#bulk-status')).toContainText('1 skipped');
-    await expect(current(page, 'acc-0')).toHaveText('75% used'); await expect(weekly(page, 'acc-0')).toHaveText('88% used');
-    await expect(quota(page, 'acc-0').locator('.daily-data-time')).toHaveAttribute('data-usage-observed-at', '2025-01-03T00:00:00.000Z');
+    await expect(current(page, 'acc-0')).toHaveText('75%'); await expect(weekly(page, 'acc-0')).toHaveText('88%');
     await page.locator('[data-account-card="acc-0"] [data-action="open-drawer"]').click();
+    await expect(page.locator('#account-drawer [data-quota="acc-0"] [data-quota-observed] time')).toHaveAttribute('datetime', '2025-01-03T00:00:00.000Z');
     await expect(page.locator('#account-drawer [data-bulk-account-result="acc-0"]')).toContainText('newer saved usage kept');
     await page.keyboard.press('Escape');
     expect(f.seen).toHaveLength(0);
@@ -255,7 +270,7 @@ test('an expired hidden-page progress record cannot leave refresh permanently at
     await page.evaluate(() => { window.syntheticHidden = false; document.dispatchEvent(new Event('visibilitychange')); });
     await page.clock.runFor(1000); await expect.poll(() => posts).toBe(2);
     await page.clock.runFor(1000); await expect(page.locator('#refresh-all')).toBeEnabled();
-    await expect(current(page, 'acc-0')).toHaveText('15% used'); expect(calls).toBe(2); expect(f.seen).toHaveLength(0);
+    await expect(current(page, 'acc-0')).toHaveText('15%'); expect(calls).toBe(2); expect(f.seen).toHaveLength(0);
   } finally { release(); await f.close(); }
 });
 

@@ -102,7 +102,7 @@ src/gateway/app.mjs             (HTTP routes, AdmissionQueue, AccountPool, Conti
 | OAuth Loopback | `native-wire/oauth-loopback.mjs` | `startLoopbackLogin` (PKCE loopback server), `refreshNativeCredential`. |
 | OAuth Defaults & ID | `src/gateway/oauth-client-defaults.mjs`, `src/gateway/oauth-identity.mjs`, `src/gateway/oauth-login-policy.mjs` | Default OAuth client profile, `identifyGoogleAccount`, `validateIdentity`, canonical OAuth login error mapping & three-state granted-scope policy. |
 | CLI Login & Terms | `src/gateway/cli-login.mjs`, `src/gateway/terms.mjs` | `runCliLogin` (live/offline login), Google main Terms acceptance RPC. |
-| Gateway Auth & State | `src/gateway/security.mjs`, `src/gateway/state.mjs`, `src/gateway/environment.mjs` | Admin session/CSRF/API key auth (`Security`), `StateStore` persistence & Win32 locking/ACLs, `.env` loader. |
+| Gateway Auth & State | `src/gateway/security.mjs`, `src/gateway/state.mjs`, `src/gateway/settings-schema.mjs`, `src/gateway/environment.mjs` | Admin session/CSRF/API key auth (`Security`), `StateStore` persistence & Win32 locking/ACLs, Gateway settings schema & env parsers, `.env` loader. |
 | Accounts & Pool | `src/gateway/accounts.mjs`, `src/gateway/pool.mjs` | `Accounts` store; `AccountPool` sticky routing, `classifyFailure`, `planRetry`, downgrade backoff (`4s`/`9s`). |
 | Routing & Admission | `src/gateway/routing-policy.mjs`, `src/gateway/admission-queue.mjs` | Account routing policy parsing; bounded `AdmissionQueue` & socket caps. |
 | Subscription | `src/gateway/subscription.mjs`, `src/gateway/subscription-transport.mjs` | `decodeSubscription`, tier model exclusions (`free`/`plus`/`pro`/`ultra`), `GetUserStatus` & History/Memory RPCs. |
@@ -142,7 +142,7 @@ src/gateway/app.mjs             (HTTP routes, AdmissionQueue, AccountPool, Conti
 
 ### Admin Console V2 / 管理後台 V2
 
-- **`src/admin-v2/`** (`index.html`, `i18n.js`, `state.js`, `demo.js`, `account-privacy.js`, `accounts.js`, `requests.js`, `views.js`, `app.js`, `styles.css`, `logo.png`): Zero-build static SPA using native browser ES modules served by the gateway at `/admin/` (standalone offline preview via `npm run preview:admin` / `test/browser/server.mjs`). Organizes daily workflows across Accounts, Access/Keys, Request Explorer & redacted bug-report export (`requests.js`), and Playground/Diagnostics with EN / `zh-HK` / `zh-CN` i18n and dark/light themes.
+- **`src/admin-v2/`** (`index.html`, `i18n.js`, `state.js`, `demo.js`, `account-privacy.js`, `account-cards.js`, `accounts.js`, `requests.js`, `views.js`, `app.js`, `styles.css`, `logo.png`): Zero-build static SPA using native browser ES modules served by the gateway at `/admin/` (standalone offline preview via `npm run preview:admin` / `test/browser/server.mjs`). Organizes daily workflows across Accounts (compact 3-row cards in `account-cards.js`, privacy/subscription controls in `account-privacy.js`, drawer/pool orchestrator in `accounts.js`), Access/Keys, Request Explorer & redacted bug-report export (`requests.js`), and Playground/Diagnostics with EN / `zh-HK` / `zh-CN` i18n and dark/light themes.
 
 ---
 

@@ -12,6 +12,9 @@ import {
   parseQueueWaitMsEnv,
   parseQueueMaxPendingEnv,
   parseDowngradeBackoffRetriesEnv,
+  parseQuotaFailoverEnv,
+  parseEmptyResponseFailoverEnv,
+  parseAutomaticRecoveryEnv,
   fault,
 } from "./gateway/state.mjs";
 import { createGateway, parseProbeHosts, parseChatStreamThoughtsEnv } from "./gateway/app.mjs";
@@ -56,6 +59,10 @@ try {
   const queueWaitMsDefault = parseQueueWaitMsEnv(process.env.GATEWAY_QUEUE_WAIT_MS);
   const queueMaxPendingDefault = parseQueueMaxPendingEnv(process.env.GATEWAY_QUEUE_MAX_PENDING);
   const downgradeBackoffRetriesDefault = parseDowngradeBackoffRetriesEnv(process.env.GATEWAY_DOWNGRADE_BACKOFF_RETRIES);
+  const quotaFailoverDefault = parseQuotaFailoverEnv(process.env.GATEWAY_QUOTA_FAILOVER);
+  const emptyResponseFailoverDefault = parseEmptyResponseFailoverEnv(process.env.GATEWAY_EMPTY_RESPONSE_FAILOVER);
+  const automaticRecoveryDefault = parseAutomaticRecoveryEnv(process.env.GATEWAY_AUTOMATIC_RECOVERY);
+  const chatStreamThoughtsDefault = parseChatStreamThoughtsEnv(process.env.GATEWAY_CHAT_STREAM_THOUGHTS);
   const nativeSearchMaxPromptBytes = resolveNativeSearchMaxPromptBytes(process.env.GATEWAY_NATIVE_SEARCH_MAX_PROMPT_BYTES);
   const toolLimits = resolvePromptToolLimitsEnv(process.env);
   store = new StateStore({
@@ -65,6 +72,10 @@ try {
     queueWaitMsDefault,
     queueMaxPendingDefault,
     downgradeBackoffRetriesDefault,
+    chatStreamThoughtsDefault,
+    quotaFailoverDefault,
+    emptyResponseFailoverDefault,
+    automaticRecoveryDefault,
     createIfMissing: false,
   });
   store.lock();
@@ -124,15 +135,8 @@ try {
     throw fault("EXPLICIT_REMOTE_CONFIGURATION_REQUIRED");
   const routingAccountIds = parseRoutingAccountIds(process.env.GATEWAY_ROUTING_ACCOUNT_IDS);
   const probeHosts = parseProbeHosts(process.env.GATEWAY_ALLOWED_PROBE_HOSTS);
-  const quotaFailover = process.env.GATEWAY_QUOTA_FAILOVER;
-  if (quotaFailover !== undefined && !["0", "1"].includes(quotaFailover)) throw fault("INVALID_QUOTA_FAILOVER");
-  const emptyFailover = process.env.GATEWAY_EMPTY_RESPONSE_FAILOVER;
-  if (emptyFailover !== undefined && !["0", "1"].includes(emptyFailover)) throw fault("INVALID_EMPTY_RESPONSE_FAILOVER");
-  const automaticRecovery = process.env.GATEWAY_AUTOMATIC_RECOVERY;
-  if (automaticRecovery !== undefined && !['0', '1'].includes(automaticRecovery)) throw fault('INVALID_AUTOMATIC_RECOVERY');
   const persistentChat = process.env.GATEWAY_PERSISTENT_CHAT;
   if (persistentChat !== undefined && !['0', '1'].includes(persistentChat)) throw fault('INVALID_PERSISTENT_CHAT');
-  const chatStreamThoughts = parseChatStreamThoughtsEnv(process.env.GATEWAY_CHAT_STREAM_THOUGHTS);
   // Fail fast on invalid HTTP/2 keepalive or prefix-cache capacity overrides.
   parseHttp2PingIntervalEnv(process.env[HTTP2_PING_INTERVAL_ENV]);
   const prefixCacheLimits = {
@@ -145,16 +149,16 @@ try {
     publicOrigin,
     secureCookies: publicOrigin?.startsWith("https:") ?? false,
     allowFailover: process.env.GATEWAY_LIVE_VALIDATION !== "1",
-    allowQuotaFailover: quotaFailover === "1",
-    allowEmptyResponseFailover: emptyFailover === "1",
-    allowAutomaticRecovery: automaticRecovery === '1',
+    allowQuotaFailover: quotaFailoverDefault,
+    allowEmptyResponseFailover: emptyResponseFailoverDefault,
+    allowAutomaticRecovery: automaticRecoveryDefault,
     allowPersistentChat: persistentChat === '1',
     routingAccountIds,
     probeHosts,
     callbackPort,
     callbackHost,
     nativeSearchMaxPromptBytes,
-    chatStreamThoughts,
+    chatStreamThoughts: chatStreamThoughtsDefault,
     prefixCacheLimits,
     toolLimits,
   });

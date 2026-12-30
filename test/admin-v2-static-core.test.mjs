@@ -419,15 +419,30 @@ test('admin-v2 supports /mcp path metadata, mcpEnabled editable setting, and MCP
   assert.ok(f.editableSettings.includes('downgradeBackoffRetries'));
   assert.ok(f.editableSettings.includes('prefixCacheEnabled'));
   assert.ok(f.editableSettings.includes('outboundUserAgent'));
-  assert.equal(f.makeDemo().settings.mcpEnabled, true);
-  assert.equal(f.makeDemo().settings.nativeYoutubeEnabled, false);
-  assert.equal(f.makeDemo().settings.maxRequestImages, 24);
-  assert.equal(f.makeDemo().settings.queueWaitMs, 0);
-  assert.equal(f.makeDemo().settings.queueMaxPending, 16);
-  assert.equal(f.makeDemo().settings.downgradeBackoffRetries, 0);
-  assert.equal(f.makeDemo().settings.prefixCacheEnabled, true);
-  assert.equal(f.makeDemo().settings.outboundUserAgent, '');
+  for (const key of ['defaultReasoningEffort', 'maxRecoveryRetries', 'chatStreamThoughts', 'quotaFailoverEnabled', 'emptyResponseFailoverEnabled', 'automaticRecoveryEnabled']) {
+    assert.ok(f.editableSettings.includes(key), `editableSettings includes ${key}`);
+  }
+  const demoSettings = f.makeDemo().settings;
+  assert.equal(demoSettings.mcpEnabled, true);
+  assert.equal(demoSettings.nativeYoutubeEnabled, false);
+  assert.equal(demoSettings.maxRequestImages, 24);
+  assert.equal(demoSettings.queueWaitMs, 0);
+  assert.equal(demoSettings.queueMaxPending, 16);
+  assert.equal(demoSettings.downgradeBackoffRetries, 0);
+  assert.equal(demoSettings.prefixCacheEnabled, true);
+  assert.equal(demoSettings.outboundUserAgent, '');
+  assert.equal(demoSettings.defaultReasoningEffort, '');
+  assert.equal(demoSettings.effectiveDefaultReasoningEffort, 'high');
+  assert.equal(demoSettings.maxRecoveryRetries, null);
+  assert.equal(demoSettings.effectiveMaxRecoveryRetries, null);
+  assert.equal(demoSettings.chatStreamThoughts, false);
+  assert.equal(demoSettings.quotaFailoverEnabled, true);
+  assert.equal(demoSettings.runtimeFacts.maxTools, 256);
   assert.match(source, /id: 'setting-outboundUserAgent'/);
+  assert.match(source, /id: 'setting-defaultReasoningEffort'/);
+  assert.match(source, /id: 'setting-maxRecoveryRetries'/);
+  assert.match(source, /id: 'setting-chatStreamThoughts'/);
+  assert.match(source, /id: 'setting-quotaFailoverEnabled'/);
   assert.match(source, /id: 'reset-outbound-ua'/);
   assert.match(source, /Object\.keys\(S\.draft\)\.filter\(key => editableSettings\.includes\(key\)/);
   assert.match(source, /const updated = await api\('\/settings'/);
@@ -436,10 +451,13 @@ test('admin-v2 supports /mcp path metadata, mcpEnabled editable setting, and MCP
   f.S.lang = 'en';
   assert.match(f.safeError({ code: 'MCP_DISABLED', status: 403 }), /MCP endpoint.*disabled.*MCP_DISABLED.*HTTP 403/i);
   assert.match(f.safeError({ code: 'NATIVE_YOUTUBE_DISABLED', status: 403 }), /Native YouTube.*disabled.*NATIVE_YOUTUBE_DISABLED.*HTTP 403/i);
+  assert.match(f.safeError({ code: 'LIVE_VALIDATION_LOCKED', status: 409 }), /GATEWAY_LIVE_VALIDATION=1.*LIVE_VALIDATION_LOCKED.*HTTP 409/);
   f.S.lang = 'zh-HK';
   assert.match(f.safeError({ code: 'MCP_DISABLED', status: 403 }), /MCP 端點.*停用.*MCP_DISABLED.*HTTP 403/);
+  assert.match(f.safeError({ code: 'LIVE_VALIDATION_LOCKED', status: 409 }), /即時驗證模式.*LIVE_VALIDATION_LOCKED.*HTTP 409/);
   f.S.lang = 'zh-CN';
   assert.match(f.safeError({ code: 'MCP_DISABLED', status: 403 }), /MCP 端点.*停用.*MCP_DISABLED.*HTTP 403/);
+  assert.match(f.safeError({ code: 'LIVE_VALIDATION_LOCKED', status: 409 }), /实时验证模式.*LIVE_VALIDATION_LOCKED.*HTTP 409/);
   assert.equal(f.t('accounts'), '账户');
   assert.equal(f.t('keys'), 'API 密钥');
   assert.equal(f.t('settings'), '设置');
@@ -511,4 +529,28 @@ test("commitRejections counters survive diagnostics sanitization and render in a
   assert.doesNotMatch(f.prefixCacheStatsText({ entries: 2, maxEntries: 128, commitRejections: {} }), /commit rejected/);
   assert.doesNotMatch(f.prefixCacheStatsText({ entries: 2, maxEntries: 128, commitRejections: Object.fromEntries([["__proto__", 1], ["no_handle", 0], ["aborted", -2], ["incomplete", 1.5]]) }), /commit rejected/);
   assert.doesNotMatch(f.prefixCacheStatsText({ entries: 2, maxEntries: 128, commitRejections: [1, 2] }), /commit rejected/);
+});
+
+test('compact account card helpers compute authoritative ok counts, compact plan labels, and compact reset labels', () => {
+  const f = fixture(false);
+  assert.equal(f.accountOkCount({ successes: 18, requests: 20, failures: 1, inFlight: 1 }), 18);
+  assert.equal(f.accountOkCount({ successes: 0, requests: 5, failures: 5, inFlight: 0 }), 0);
+  assert.equal(f.accountOkCount({ requests: 10, failures: 2, inFlight: 1 }), 7);
+  assert.equal(f.accountOkCount({ requests: 0, failures: 1, inFlight: 2 }), 0);
+  assert.equal(f.accountOkCount({}), null);
+
+  assert.equal(f.compactSubscriptionLabel({ status: 'ok', tier: 'ultra' }), 'Ultra');
+  assert.equal(f.compactSubscriptionLabel({ status: 'ok', tier: 'pro' }), 'Pro');
+  assert.equal(f.compactSubscriptionLabel({ status: 'ok', tier: 'pro', promo: 'jio' }), 'Pro·Jio');
+  assert.equal(f.compactSubscriptionLabel({ status: 'ok', tier: 'pro', promo: 'student' }), 'Pro·Edu');
+  assert.equal(f.compactSubscriptionLabel({ status: 'ok', tier: 'plus' }), 'Plus');
+  assert.equal(f.compactSubscriptionLabel({ status: 'ok', tier: 'free' }), 'Free');
+  assert.equal(f.compactSubscriptionLabel({ status: 'unknown' }), '?');
+
+  assert.equal(f.compactResetLabel(Date.now() - 1000), 'now');
+  assert.equal(f.compactResetLabel(Date.now() + 30_000), '<1m');
+  assert.equal(f.compactResetLabel(Date.now() + 25 * 60_000), '25m');
+  assert.equal(f.compactResetLabel(Date.now() + 5 * 3600_000), '5h');
+  assert.equal(f.compactResetLabel(Date.now() + 3 * 86400_000), '3d');
+  assert.equal(f.compactResetLabel('invalid'), '');
 });

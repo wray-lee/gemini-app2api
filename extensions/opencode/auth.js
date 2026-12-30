@@ -150,6 +150,8 @@ export function createOpenCodeAuthHook({
   acceptTerms = resolveOpenCodeAcceptTerms(env),
   streamThoughts = resolveOpenCodeStreamThoughts(env),
   prefixCache = resolveOpenCodePrefixCache(env),
+  defaultReasoningEffort = undefined,
+  maxRecoveryRetries = undefined,
   timeoutMs = resolveOpenCodeTimeoutMs(env),
   startLoopbackLogin = defaultStartLoopbackLogin,
   refreshNativeCredential = defaultRefreshNativeCredential,
@@ -458,6 +460,14 @@ export function createOpenCodeAuthHook({
       typeof provider?.options?.prefixCache === 'boolean'
         ? provider.options.prefixCache
         : Boolean(prefixCache);
+    const effectiveDefaultReasoningEffort =
+      provider?.options?.defaultReasoningEffort !== undefined
+        ? provider.options.defaultReasoningEffort
+        : defaultReasoningEffort;
+    const effectiveMaxRecoveryRetries =
+      provider?.options?.maxRecoveryRetries !== undefined
+        ? provider.options.maxRecoveryRetries
+        : maxRecoveryRetries;
     const effectiveTimeoutMs =
       parseOpenCodeTimeoutMs(provider?.options?.timeoutMs) ??
       parseOpenCodeTimeoutMs(timeoutMs) ??
@@ -618,6 +628,8 @@ export function createOpenCodeAuthHook({
         ...(uploadImages ? { uploadImages } : {}),
         streamThoughts: effectiveStreamThoughts,
         prefixCache: effectivePrefixCache,
+        ...(effectiveDefaultReasoningEffort !== undefined ? { defaultReasoningEffort: effectiveDefaultReasoningEffort } : {}),
+        ...(effectiveMaxRecoveryRetries !== undefined ? { maxRecoveryRetries: effectiveMaxRecoveryRetries } : {}),
         timeoutMs: effectiveTimeoutMs,
         ...(autoDeleteConversations !== undefined ? { autoDeleteConversations } : {}),
         ...(deleteConversation !== undefined ? { deleteConversation } : {}),

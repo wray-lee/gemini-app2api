@@ -38,7 +38,10 @@ export function createChatExecutor({
   getAccountAccessToken,
   effectiveNativeSearchMaxPromptBytes,
   effectiveToolLimits,
-  chatStreamThoughts,
+  effectiveDefaultThinkingLevel,
+  getDefaultThinkingLevel = null,
+  chatStreamThoughts = false,
+  getChatStreamThoughts = null,
   keepaliveHeadersDelayMs,
   slotControls,
   state,
@@ -61,10 +64,15 @@ export function createChatExecutor({
 
   const normalizeGatewayBody = (route, body, settings) => {
     const maxImages = effectiveMaxImages(settings);
+    const defaultThinkingLevel =
+      typeof getDefaultThinkingLevel === "function"
+        ? getDefaultThinkingLevel()
+        : effectiveDefaultThinkingLevel;
     const shared = {
       maxImages,
       nativeSearchMaxPromptBytes: effectiveNativeSearchMaxPromptBytes,
       ...(effectiveToolLimits !== undefined ? { toolLimits: effectiveToolLimits } : {}),
+      ...(defaultThinkingLevel !== undefined ? { defaultThinkingLevel } : {}),
     };
     if (route === "anthropic" || route === "anthropic_count_tokens") {
       return normalizeAnthropicMessagesRequest(body, {
@@ -279,10 +287,14 @@ export function createChatExecutor({
         try { attemptDiagnostic = diagnostic?.attempt(); } catch {}
         let attemptTiming = null;
         try { attemptTiming = requestTimings.startAttempt(); } catch {}
+        const streamThoughtsActive =
+          typeof getChatStreamThoughts === "function"
+            ? getChatStreamThoughts() === true
+            : Boolean(chatStreamThoughts);
         const includeThoughts = Boolean(
-          ((route === "chat" && chatStreamThoughts) ||
-            (route === "anthropic" && (chatStreamThoughts || Boolean(canonical.includeAnthropicThinking))) ||
-            (route === "gemini" && (chatStreamThoughts || Boolean(canonical.includeGeminiThoughts)))) &&
+          ((route === "chat" && streamThoughtsActive) ||
+            (route === "anthropic" && (streamThoughtsActive || Boolean(canonical.includeAnthropicThinking))) ||
+            (route === "gemini" && (streamThoughtsActive || Boolean(canonical.includeGeminiThoughts)))) &&
           !playground &&
           !mcp &&
           !accountTestId &&

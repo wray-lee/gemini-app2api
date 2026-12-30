@@ -10,6 +10,7 @@ import { extractSafeUpstreamMessage } from '../../src/gateway/native-evidence.mj
 import {
   formatUnsupportedNativeToolGuidance,
   isUnsupportedNativeToolCode,
+  normalizeNativeToolReportReason,
 } from '../../src/gateway/native-tool-guidance.mjs';
 import {
   QUOTA_DOWNGRADE_REASONS,
@@ -164,6 +165,10 @@ export function jsonErrorResponse(error) {
   if (retryAfterSeconds !== null) {
     headers['retry-after'] = String(retryAfterSeconds);
   }
+  const nativeToolReportReason =
+    code === 'UNSUPPORTED_NATIVE_TOOL_REPORT'
+      ? normalizeNativeToolReportReason(error?.nativeToolReportReason)
+      : null;
   if (Number.isSafeInteger(error?.providerAttempts) && error.providerAttempts > 0) {
     headers['x-gemini-provider-attempts'] = String(error.providerAttempts);
   }
@@ -175,6 +180,7 @@ export function jsonErrorResponse(error) {
         code,
         param: error?.param ?? null,
         ...(quotaReason ? { quota_reason: quotaReason } : {}),
+        ...(nativeToolReportReason ? { native_tool_report_reason: nativeToolReportReason } : {}),
       },
     }),
     {

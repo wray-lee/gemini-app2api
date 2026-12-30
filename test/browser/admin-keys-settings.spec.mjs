@@ -264,12 +264,11 @@ test("delayed key copy never leaks across logout, bulk refresh syncs focused dra
   await page.locator("#lang-zh-HK").click();
   await opener.focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator("#account-drawer")).toContainText("請求 · ");
-  await expect(page.locator("#account-drawer")).toContainText("錯誤 · ");
+  await expect(page.locator("#account-drawer")).toContainText("成功／失敗／執行中");
   await expect(page.locator("#account-drawer")).toContainText("執行中");
   await expect(page.locator("#account-drawer")).not.toContainText("reqs");
   await expect(page.locator("#account-drawer")).not.toContainText("in flight");
-  await expect(page.locator('[data-account-card="acc-0"] .m-chip').first()).toHaveAttribute("title", /未驗證/);
+  await expect(page.locator('#account-drawer [data-provider-model="gemini-neon"]')).toContainText("未驗證");
   await page.keyboard.press("Escape");
   await expect(page.locator("#account-drawer")).toBeHidden();
   await expect(opener).toBeFocused();
@@ -408,7 +407,7 @@ test("delayed key copy never leaks across logout, bulk refresh syncs focused dra
 
   await expect(page.locator('#account-drawer .account-quota[data-quota="acc-0"]')).toContainText("64%");
   await expect(page.locator('#account-drawer .account-quota[data-quota="acc-0"]')).toContainText("Usage updated");
-  await expect(page.locator('[data-account-card="acc-0"] [data-daily-quota="acc-0"] [data-slot="current"]')).toContainText("64% used");
+  await expect(page.locator('[data-account-card="acc-0"] [data-daily-quota="acc-0"] [data-slot="current"] .daily-value')).toHaveText("64%");
   await expect(page.locator("#pool-pulse")).toContainText("42%");
   await expect(drawerRefresh).toBeFocused();
   expect(f.seen).toHaveLength(0);

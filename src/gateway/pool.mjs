@@ -3,7 +3,14 @@ import { fault } from "./state.mjs";
 import { normalizeRoutingAccountIds } from './routing-policy.mjs';
 import { isExplicitQuotaFailure, isTransientQuotaDowngrade } from './quota-failover.mjs';
 import { isVerifiedEmptyResponse } from './output-recovery.mjs';
-import { TOOL_ERRORS, automaticRecoveryKind } from './automatic-recovery.mjs';
+import {
+  NON_TRANSPORT_RECOVERY_KINDS,
+  TOOL_ERRORS,
+  TRANSPORT_ERRORS,
+  automaticRecoveryKind,
+  maxAutomaticRecoveryRetries,
+  resolveMaxRecoveryRetriesEnv,
+} from './automatic-recovery.mjs';
 import {
   isUnsupportedNativeToolError,
   isTextChatUnsupportedNativeToolError,
@@ -92,9 +99,15 @@ function computeBackoffDelayMs(attemptIndex, scheduleMs, jitter, random = Math.r
 export function planRetry(failure, ledger, policy, availability) {
   const { error, kind, rawAutomaticKind, verifiedEmpty, explicitQuota, transientQuotaDowngrade = isTransientQuotaDowngrade(error) } = failure;
   if (error?.responseStarted === true || error?.generationCommitted === true || isUnsupportedNativeToolError(error)) return { action: 'stop' };
+  const recoveryCap = policy.maxRecoveryRetries ?? null;
+  const nonTransportUsed = ledger.nonTransportRecoveries ?? 0;
+  const nonTransportCapped = recoveryCap !== null && nonTransportUsed >= recoveryCap;
   const isToolError = TOOL_ERRORS.has(error?.code);
-  const toolProtocolCapped = isToolError && ledger.toolProtocolRecoveries >= 2;
-  const automaticKind = policy.allowAutomaticRecovery && !(toolProtocolCapped && rawAutomaticKind === 'tool_protocol')
+  const toolCap = maxAutomaticRecoveryRetries('tool_protocol', recoveryCap);
+  const toolProtocolCapped = isToolError && ledger.toolProtocolRecoveries >= toolCap;
+  const rawKindIsNonTransport = NON_TRANSPORT_RECOVERY_KINDS.has(rawAutomaticKind);
+  const automaticCapped = rawKindIsNonTransport && nonTransportCapped;
+  const automaticKind = policy.allowAutomaticRecovery && !(toolProtocolCapped && rawAutomaticKind === 'tool_protocol') && !automaticCapped
     ? rawAutomaticKind
     : null;
   const quotaRetry = (policy.allowQuotaFailover || policy.allowAutomaticRecovery) && explicitQuota;
@@ -107,12 +120,22 @@ export function planRetry(failure, ledger, policy, availability) {
     downgradeBackoffLimit > 0 &&
     transientQuotaDowngrade &&
     usedDowngradeBackoffs < downgradeBackoffLimit;
-  const emptyRetry = policy.allowEmptyResponseFailover && verifiedEmpty && ledger.emptyRecoveries === 0;
+  const emptyRetry =
+    policy.allowEmptyResponseFailover &&
+    verifiedEmpty &&
+    ledger.emptyRecoveries === 0 &&
+    !nonTransportCapped;
   // A turn interrupted before showing usable output may be replaced once without splicing,
   // except on terminal refusal/auth/precondition/downgrade or unpermitted quota failures.
   const quotaAllowed = policy.allowFailover || policy.allowQuotaFailover || policy.allowAutomaticRecovery;
+  const isTransportOrQuota =
+    ['quota', 'transient'].includes(kind) ||
+    rawAutomaticKind === 'transport' ||
+    TRANSPORT_ERRORS.has(error?.code);
+  const shortOutputBlockedByCap = !isTransportOrQuota && nonTransportCapped;
   const shortOutputRetry =
     !toolProtocolCapped &&
+    !shortOutputBlockedByCap &&
     error?.shortOutput === true &&
     error?.code !== 'NATIVE_RESPONSE_REFUSED' &&
     error?.code !== 'MODEL_DOWNGRADE_REJECTED' &&
@@ -129,11 +152,16 @@ export function planRetry(failure, ledger, policy, availability) {
   ) {
     return { action: 'stop', quotaFailuresDelta };
   }
+  const isNonTransportRecovery =
+    NON_TRANSPORT_RECOVERY_KINDS.has(automaticKind) ||
+    emptyRetry ||
+    (shortOutputRetry && !isTransportOrQuota);
   const budgetDelta = {
     quotaFailures: quotaFailuresDelta,
     emptyRecoveries: emptyRetry ? 1 : 0,
     shortOutputRecoveries: shortOutputRetry ? 1 : 0,
     toolProtocolRecoveries: (automaticKind === 'tool_protocol' || (isToolError && shortOutputRetry)) ? 1 : 0,
+    nonTransportRecoveries: isNonTransportRecovery ? 1 : 0,
     downgradeBackoffRetries: downgradeBackoffDelta,
   };
   const reason = automaticKind ?? (emptyRetry ? 'empty_response' : shortOutputRetry ? 'short_output' : (downgradeBackoff && !availability.hasAlternative ? 'quota_downgrade_backoff' : kind));
@@ -193,6 +221,12 @@ export class AccountPool {
     settings = () => ({ maxSessions: 256, sessionTtlMs: 3600000 }),
     now = Date.now, allowFailover = true, allowQuotaFailover = false,
     allowEmptyResponseFailover = false, allowAutomaticRecovery = false,
+    getAllowQuotaFailover = null,
+    getAllowEmptyResponseFailover = null,
+    getAllowAutomaticRecovery = null,
+    maxRecoveryRetries = undefined,
+    getMaxRecoveryRetries = null,
+    env = process.env,
     sameAccountRetryDelayMs = 250,
     downgradeBackoffRetries = 0,
     getDowngradeBackoffRetries = null,
@@ -205,9 +239,14 @@ export class AccountPool {
     this.settings = settings;
     this.now = now;
     this.allowFailover = allowFailover;
-    this.allowQuotaFailover = allowQuotaFailover === true;
-    this.allowEmptyResponseFailover = allowEmptyResponseFailover === true;
-    this.allowAutomaticRecovery = allowAutomaticRecovery === true;
+    this.#staticAllowQuotaFailover = allowQuotaFailover === true;
+    this.#staticAllowEmptyResponseFailover = allowEmptyResponseFailover === true;
+    this.#staticAllowAutomaticRecovery = allowAutomaticRecovery === true;
+    this.#getAllowQuotaFailover = typeof getAllowQuotaFailover === "function" ? getAllowQuotaFailover : null;
+    this.#getAllowEmptyResponseFailover = typeof getAllowEmptyResponseFailover === "function" ? getAllowEmptyResponseFailover : null;
+    this.#getAllowAutomaticRecovery = typeof getAllowAutomaticRecovery === "function" ? getAllowAutomaticRecovery : null;
+    this.#staticMaxRecoveryRetries = resolveMaxRecoveryRetriesEnv(env, maxRecoveryRetries);
+    this.#getMaxRecoveryRetries = typeof getMaxRecoveryRetries === "function" ? getMaxRecoveryRetries : null;
     this.sameAccountRetryDelayMs = Number.isInteger(sameAccountRetryDelayMs) && sameAccountRetryDelayMs >= 0 ? sameAccountRetryDelayMs : 250;
     this.#staticDowngradeBackoffRetries = Number.isInteger(downgradeBackoffRetries) && downgradeBackoffRetries >= 0
       ? Math.min(MAX_DOWNGRADE_BACKOFF_RETRIES, downgradeBackoffRetries)
@@ -233,11 +272,53 @@ export class AccountPool {
     this.failovers = [];
     this.cursor = 0;
   }
+  #staticAllowQuotaFailover = false;
+  #staticAllowEmptyResponseFailover = false;
+  #staticAllowAutomaticRecovery = false;
+  #staticMaxRecoveryRetries = null;
+  #getAllowQuotaFailover = null;
+  #getAllowEmptyResponseFailover = null;
+  #getAllowAutomaticRecovery = null;
+  #getMaxRecoveryRetries = null;
   #staticDowngradeBackoffRetries = 0;
   #getDowngradeBackoffRetries = null;
+  get allowQuotaFailover() {
+    return this.#getAllowQuotaFailover ? this.#getAllowQuotaFailover() === true : this.#staticAllowQuotaFailover;
+  }
+  set allowQuotaFailover(value) {
+    this.#getAllowQuotaFailover = null;
+    this.#staticAllowQuotaFailover = Boolean(value);
+  }
+  get allowEmptyResponseFailover() {
+    return this.#getAllowEmptyResponseFailover ? this.#getAllowEmptyResponseFailover() === true : this.#staticAllowEmptyResponseFailover;
+  }
+  set allowEmptyResponseFailover(value) {
+    this.#getAllowEmptyResponseFailover = null;
+    this.#staticAllowEmptyResponseFailover = Boolean(value);
+  }
+  get allowAutomaticRecovery() {
+    return this.#getAllowAutomaticRecovery ? this.#getAllowAutomaticRecovery() === true : this.#staticAllowAutomaticRecovery;
+  }
+  set allowAutomaticRecovery(value) {
+    this.#getAllowAutomaticRecovery = null;
+    this.#staticAllowAutomaticRecovery = Boolean(value);
+  }
+  get maxRecoveryRetries() {
+    if (!this.#getMaxRecoveryRetries) return this.#staticMaxRecoveryRetries;
+    const raw = this.#getMaxRecoveryRetries();
+    return raw === null || raw === undefined ? null : resolveMaxRecoveryRetriesEnv({}, raw);
+  }
+  set maxRecoveryRetries(value) {
+    this.#getMaxRecoveryRetries = null;
+    this.#staticMaxRecoveryRetries = value === null || value === undefined ? null : resolveMaxRecoveryRetriesEnv({}, value);
+  }
   get downgradeBackoffRetries() {
     const raw = this.#getDowngradeBackoffRetries ? this.#getDowngradeBackoffRetries() : this.#staticDowngradeBackoffRetries;
     return Number.isInteger(raw) && raw >= 0 ? Math.min(MAX_DOWNGRADE_BACKOFF_RETRIES, raw) : 0;
+  }
+  set downgradeBackoffRetries(value) {
+    this.#getDowngradeBackoffRetries = null;
+    this.#staticDowngradeBackoffRetries = Number.isInteger(value) && value >= 0 ? Math.min(MAX_DOWNGRADE_BACKOFF_RETRIES, value) : 0;
   }
   routingAllowed(id) { return this.#routingAccountIds === null || this.#routingAccountIds.has(id); }
   routingPolicy() {
@@ -247,7 +328,7 @@ export class AccountPool {
     return this.#telemetry.snapshot();
   }
   stats(id) {
-    if (!this.runtime.has(id)) this.runtime.set(id, { inFlight: 0, requests: 0, failures: 0, lastUsedAt: null });
+    if (!this.runtime.has(id)) this.runtime.set(id, { inFlight: 0, requests: 0, successes: 0, failures: 0, lastUsedAt: null });
     return this.runtime.get(id);
   }
   #pacingKey(accountId, model) {
@@ -549,11 +630,18 @@ export class AccountPool {
     this.#telemetry.start(accountId, model, { isRetry: false });
     try {
       const result = await execute(accountId, { owner: "admin-account-test", sessionId: null, signal, failover: false, accountTest: true });
+      stat.successes++;
       this.#telemetry.succeed(accountId, model, result);
       return { result, accountId, sessionId: crypto.randomUUID() };
     } catch (error) {
-      stat.failures++;
-      this.#telemetry.fail(accountId, model, error);
+      const benignPostIdle = error?.postToolIdleStall === true || error?.postOutputIdleStall === true;
+      if (!benignPostIdle) {
+        stat.failures++;
+        this.#telemetry.fail(accountId, model, error);
+      } else {
+        stat.successes++;
+        this.#telemetry.succeed(accountId, model, error?.partialResult ?? {});
+      }
       // A generation error is not proof that the stored OAuth grant is invalid.
       if (classifyFailure(error) === "auth") this.accounts.invalidate?.(accountId);
       throw error;
@@ -606,7 +694,7 @@ export class AccountPool {
     // each other's route or require a single request to own the session.
     const preferredId = preferredAccountId || session.accountId, previousModel = session.model, remembered = session.lastFailure;
     const tried = new Set();
-    let previous = null, emptyRecoveries = 0, shortOutputRecoveries = 0, toolProtocolRecoveries = 0, sameAccountRetries = 0, downgradeBackoffRetries = 0, sameAccountRetryId = null, retryDelayMs = 0, formatRecoveryCode = null, formatRecoveryReason = null, quotaFailures = 0, outcome = null;
+    let previous = null, emptyRecoveries = 0, shortOutputRecoveries = 0, toolProtocolRecoveries = 0, nonTransportRecoveries = 0, sameAccountRetries = 0, downgradeBackoffRetries = 0, sameAccountRetryId = null, retryDelayMs = 0, formatRecoveryCode = null, formatRecoveryReason = null, quotaFailures = 0, outcome = null;
     let heldSlot = null;
     let pendingDowngradeError = null;
     const maxAttempts = this.allowAutomaticRecovery || this.allowQuotaFailover || this.allowEmptyResponseFailover ? 4 : 3;
@@ -725,6 +813,7 @@ export class AccountPool {
           const result = await execute(account.id, { owner, sessionId: sessionId ?? null, responseSessionId: id, signal,
             ...(effectivePreferTierOrder === 'high_first' && subscriptionPolicy(account).skipImageUpscale ? { skipImageUpscale: true } : {}),
             failover: previous !== null, failoverReason: previous?.reason ?? null, recoveryCode: formatRecoveryCode, recoveryReason: formatRecoveryReason });
+          stat.successes++;
           this.#telemetry.succeed(account.id, model, result);
           outcome = { accountId: account.id, model, lastFailure: null };
           session.turns++;
@@ -735,6 +824,7 @@ export class AccountPool {
             stat.failures++;
             this.#telemetry.fail(account.id, model, error);
           } else {
+            stat.successes++;
             this.#telemetry.succeed(account.id, model, error?.partialResult ?? {});
             session.turns++;
           }
@@ -751,6 +841,7 @@ export class AccountPool {
             model,
             lastFailure: (!benignPostIdle && !promptTriggeredToolRejection && recoveryKind) ? { accountId: account.id, model, kind: recoveryKind } : null,
           };
+          if (benignPostIdle) throw error;
           const hasAlternative = this.available(model, eligibility).some(a => !tried.has(a.id));
           const decision = planRetry(
             {
@@ -761,12 +852,13 @@ export class AccountPool {
               explicitQuota: isExplicitQuotaFailure(error),
               transientQuotaDowngrade: isTransientQuotaDowngrade(error),
             },
-            { attempt, maxAttempts, quotaFailures, emptyRecoveries, shortOutputRecoveries, toolProtocolRecoveries, sameAccountRetries, downgradeBackoffRetries, triedCount: tried.size },
+            { attempt, maxAttempts, quotaFailures, emptyRecoveries, shortOutputRecoveries, toolProtocolRecoveries, nonTransportRecoveries, sameAccountRetries, downgradeBackoffRetries, triedCount: tried.size },
             {
               allowFailover: this.allowFailover,
               allowQuotaFailover: this.allowQuotaFailover,
               allowEmptyResponseFailover: this.allowEmptyResponseFailover,
               allowAutomaticRecovery: this.allowAutomaticRecovery,
+              maxRecoveryRetries: this.maxRecoveryRetries,
               sameAccountRetryDelayMs: this.sameAccountRetryDelayMs,
               downgradeBackoffRetries: this.downgradeBackoffRetries,
               downgradeBackoffScheduleMs: this.downgradeBackoffScheduleMs,
@@ -796,6 +888,7 @@ export class AccountPool {
           emptyRecoveries += decision.budgetDelta.emptyRecoveries;
           shortOutputRecoveries += decision.budgetDelta.shortOutputRecoveries;
           toolProtocolRecoveries += decision.budgetDelta.toolProtocolRecoveries;
+          nonTransportRecoveries += decision.budgetDelta.nonTransportRecoveries ?? 0;
           downgradeBackoffRetries += decision.budgetDelta.downgradeBackoffRetries ?? 0;
           if (decision.nextRecoveryCode !== undefined) {
             formatRecoveryCode = decision.nextRecoveryCode;

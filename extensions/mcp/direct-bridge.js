@@ -11,6 +11,7 @@ import {
   ignoresThinkingInput,
   normalizeChatRequest,
   normalizeResponsesRequest,
+  resolveDefaultThinkingLevelEnv,
 } from '../../src/openai-contract.mjs';
 import { RESPONSE_TOOL_IDENTITIES } from '../../src/responses-tool-namespaces.mjs';
 import { NativeDirectProvider } from '../../src/native-provider.mjs';
@@ -353,6 +354,7 @@ export function createDirectOpenAiBridge({
   });
 
   const prefixCacheTtl = resolvePrefixCacheTtlEnv(env);
+  const defaultThinkingLevel = resolveDefaultThinkingLevelEnv(env);
   const autoDeleteConversations = parseOptOutBooleanEnv(env?.GEMINI_AUTO_DELETE_CONVERSATIONS);
   const effectiveDeleteConversation =
     deleteConversation ??
@@ -450,8 +452,8 @@ export function createDirectOpenAiBridge({
       const body = await readJsonBody(req, maxBodyBytes, controller.signal);
       const canonical =
         route === 'responses'
-          ? normalizeResponsesRequest(body, { includePrompts: false }).body
-          : normalizeChatRequest(body);
+          ? normalizeResponsesRequest(body, { includePrompts: false, defaultThinkingLevel }).body
+          : normalizeChatRequest(body, { defaultThinkingLevel });
 
       if (
         !allowRemoteImages &&
@@ -530,6 +532,12 @@ export function createDirectOpenAiBridge({
           isReplayBlocked: (err) => delivery.attemptDisposition(err).replayBlocked,
           discard: () => delivery.discard(),
           setCachedPromptChars: (chars, images) => delivery.setCachedPromptChars(chars, images),
+          onStatusChange: (nextStatus) => {
+            if (!res.headersSent && nextStatus) {
+              res.setHeader('X-Gemini-Prefix-Cache', nextStatus);
+              if (nextStatus !== 'bypass') res.removeHeader?.('X-Gemini-Prefix-Cache-Reason');
+            }
+          },
         },
       });
 
@@ -549,6 +557,16 @@ export function createDirectOpenAiBridge({
         );
         return await continuationTurn.runAttempt({
           accountId,
+          onBeforeDispatch: ({ status: cacheStatus, bypassReason }) => {
+            if (!res.headersSent) {
+              if (cacheStatus) res.setHeader('X-Gemini-Prefix-Cache', cacheStatus);
+              if (cacheStatus === 'bypass' && bypassReason) {
+                res.setHeader('X-Gemini-Prefix-Cache-Reason', bypassReason);
+              } else {
+                res.removeHeader?.('X-Gemini-Prefix-Cache-Reason');
+              }
+            }
+          },
           dispatch: async (wireOptions) => {
             const expectedConvId = wireOptions.continuation?.expectedConvId;
             const inFlightConvKey = expectedConvId ? `${accountId}:${expectedConvId}` : null;
@@ -603,6 +621,14 @@ export function createDirectOpenAiBridge({
 
       if (controller.signal.aborted) {
         throw normalizeAbortError(controller.signal.reason) ?? fault('REQUEST_CANCELLED', 499);
+      }
+      if (!res.headersSent && continuationTurn.status) {
+        res.setHeader('X-Gemini-Prefix-Cache', continuationTurn.status);
+        if (continuationTurn.status === 'bypass' && continuationTurn.bypassReason) {
+          res.setHeader('X-Gemini-Prefix-Cache-Reason', continuationTurn.bypassReason);
+        } else {
+          res.removeHeader?.('X-Gemini-Prefix-Cache-Reason');
+        }
       }
       await delivery.complete(result);
       continuationTurn.commit(result, { incomplete: false });
@@ -662,6 +688,8 @@ export function createDirectOpenAiBridge({
         if (!res.writableEnded && !res.destroyed) res.end();
         return;
       }
+      res.removeHeader?.('X-Gemini-Prefix-Cache');
+      res.removeHeader?.('X-Gemini-Prefix-Cache-Reason');
       const mapped = toOpenAiError(err, now());
       sendJson(res, mapped.status, mapped.body, mapped.headers);
     } finally {

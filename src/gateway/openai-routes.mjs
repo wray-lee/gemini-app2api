@@ -35,7 +35,8 @@ export function createOpenAiRouteHandler({
   continuationCache,
   conversationAutoCleanup,
   getAccountAccessToken,
-  allowAutomaticRecovery,
+  allowAutomaticRecovery = false,
+  getAllowAutomaticRecovery = null,
   assertPromptByteLimit,
   normalizeGatewayBody,
   execute,
@@ -75,7 +76,8 @@ export function createOpenAiRouteHandler({
       if (req.aborted || res.destroyed) return;
       assertPromptByteLimit(body);
       const route = p.endsWith('responses') ? 'responses' : 'chat';
-      const bodyScope = allowAutomaticRecovery ? resumption.scopeBody(body) : null;
+      const autoRecoveryActive = typeof getAllowAutomaticRecovery === "function" ? getAllowAutomaticRecovery() === true : Boolean(allowAutomaticRecovery);
+      const bodyScope = autoRecoveryActive ? resumption.scopeBody(body) : null;
       // Check resumption followers before rejecting busy slots, and reject new
       // overloaded requests before expensive schema/image normalization.
       const explicitIdentity = resolveSessionIdentity(req.headers, null);
@@ -98,7 +100,7 @@ export function createOpenAiRouteHandler({
         throw fault("NATIVE_YOUTUBE_DISABLED", 403);
       }
       if (
-        allowAutomaticRecovery &&
+        autoRecoveryActive &&
         resumption.size > 0 &&
         explicitIdentity.sessionId !== undefined &&
         resumption.has({ owner, sessionId: explicitIdentity.sessionId, route, body, bodyScope })
@@ -107,7 +109,7 @@ export function createOpenAiRouteHandler({
           runResumableLeader(input, output, { owner, route }));
       }
       const maybePiResumptionFollower =
-        allowAutomaticRecovery &&
+        autoRecoveryActive &&
         resumption.size > 0 &&
         explicitIdentity.sessionId === undefined &&
         typeof body.prompt_cache_key === 'string' &&
@@ -133,7 +135,7 @@ export function createOpenAiRouteHandler({
       const identity = explicitIdentity.sessionId !== undefined
         ? explicitIdentity
         : resolveSessionIdentity(req.headers, canonical);
-      const isResumable = allowAutomaticRecovery && identity.sessionId !== undefined;
+      const isResumable = autoRecoveryActive && identity.sessionId !== undefined;
       const canAttachFollower = isResumable
         ? () => resumption.has({ owner, sessionId: identity.sessionId, route, body, bodyScope })
         : null;

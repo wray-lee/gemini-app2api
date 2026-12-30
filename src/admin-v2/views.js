@@ -612,6 +612,26 @@ function prefixCachePage() {
 
 function settingsPage() {
   const settings = S.settings || {}, draft = { ...Object.fromEntries(editableSettings.map(k => [k, settings[k]])), ...(S.draft || {}) };
+  const liveValidationLocked = settings.liveValidationLocked === true;
+  const effectiveEffort = settings.effectiveDefaultReasoningEffort || 'high';
+  const effectiveRetryCap = Number.isInteger(settings.effectiveMaxRecoveryRetries)
+    ? String(settings.effectiveMaxRecoveryRetries)
+    : L('built-in (2 tool/schema, 1 other)', '內建預設（工具/結構化 2，其餘 1）', '内置默认（工具/结构化 2，其余 1）');
+  const effortOptions = [
+    ['', L(`Inherit env / default (${effectiveEffort})`, `繼承環境變數／預設（${effectiveEffort}）`, `继承环境变量／默认（${effectiveEffort}）`)],
+    ['none', L('none (off / level 0)', 'none（關閉／等級 0）', 'none（关闭／等级 0）')],
+    ['minimal', L('minimal (level 0)', 'minimal（極低／等級 0）', 'minimal（极低／等级 0）')],
+    ['low', L('low (level 1)', 'low（低／等級 1）', 'low（低／等级 1）')],
+    ['medium', L('medium (level 4)', 'medium（中／等級 4）', 'medium（中／等级 4）')],
+    ['high', L('high (level 2, default)', 'high（高／等級 2，預設）', 'high（高／等级 2，默认）')],
+    ['xhigh', L('xhigh (level 2)', 'xhigh（最高同步／等級 2）', 'xhigh（最高同步／等级 2）')],
+  ];
+  const retryCapOptions = [
+    ['', L(`Inherit env / default (${effectiveRetryCap})`, `繼承環境變數／預設（${effectiveRetryCap}）`, `继承环境变量／默认（${effectiveRetryCap}）`)],
+    ['0', L('0 — No non-transport retries', '0 — 不重試非傳輸錯誤', '0 — 不重试非传输错误')],
+    ['1', L('1 — At most 1 retry (saves quota)', '1 — 最多重試 1 次（省配額）', '1 — 最多重试 1 次（省配额）')],
+    ['2', L('2 — Up to 2 tool/schema retries (default)', '2 — 工具／結構化最多 2 次（預設）', '2 — 工具／结构化最多 2 次（默认）')],
+  ];
   const names = {
     timeoutMs: L('Request timeout (ms)', '請求逾時（毫秒）'),
     maxConcurrent: L('Max concurrent requests', '最大同時請求數'),
@@ -633,6 +653,61 @@ function settingsPage() {
       field('queueWaitMs', { min: '0', max: '90000', validate: v => (v !== '' && Number.isInteger(v) && v !== 0 && (v < 100 || v > 90000)) ? L('Use 0 (disabled) or 100–90000 ms.', '請填寫 0（關閉）或 100–90000 毫秒。', '请填写 0（关闭）或 100–90000 毫秒。') : '', help: L('Default 0 keeps fail-fast HTTP 429. Set 100–90000 ms (e.g. 15000) to hold burst traffic in a bounded FIFO queue until an account or global slot frees up. Applies immediately on save.', '預設 0 維持即時回傳 HTTP 429。設為 100–90000 毫秒（例如 15000）可將突發請求放入有界 FIFO 佇列等候空位，儲存後即時生效。', '默认 0 保持即时返回 HTTP 429。设为 100–90000 毫秒（例如 15000）可将突发请求放入有界 FIFO 队列等待空位，保存后立即生效。') }),
       field('queueMaxPending', { min: '1', max: '32', help: L('Maximum queued requests when burst queueing is enabled (1–32, default 16; also capped at 16 MiB queued payload and 96 active+queued sockets).', '啟用排隊時最多等候請求數（1–32，預設 16；同時受 16 MiB 排隊總量與 96 並行連線預留上限保護）。', '启用排队时最多等待请求数（1–32，默认 16；同时受 16 MiB 排队总量与 96 并行连接预留上限保护）。') }),
       field('downgradeBackoffRetries', { min: '0', max: '2', help: L('Default 0 (off). Set 1–2 to retry transient quota-downgrade 429 (downgradeReason=8) on the same account with 4–9s jittered pacing when no alternative account is available. Hard exhaustion (429) never retries.', '預設 0（關閉）。設為 1–2 時，若無其他可用帳號且遇到瞬時降級 429（downgradeReason=8），會在同帳號持位退避 4–9 秒重試；真正的配額耗盡絕不重試。', '默认 0（关闭）。设为 1–2 时，若无其他可用账号且遇到瞬时降级 429（downgradeReason=8），会在同账号持位退避 4–9 秒重试；真正的配额耗尽绝不重试。') }))),
+    el('fieldset', {},
+      el('legend', {}, L('Model defaults & reasoning', '模型預設與思考模式', '模型默认与思考模式')),
+      el('div', { class: 'form-grid' },
+        (() => {
+          const sel = el('select', {
+            id: 'setting-defaultReasoningEffort',
+            name: 'defaultReasoningEffort',
+            disabled: S.settingsBusy,
+            'aria-describedby': 'help-defaultReasoningEffort',
+            onChange: event => changed('defaultReasoningEffort', event.target.value),
+          }, effortOptions.map(([v, label]) => el('option', { value: v }, label)));
+          sel.value = String(draft.defaultReasoningEffort ?? '');
+          return el('label', { for: 'setting-defaultReasoningEffort' },
+            L('Default reasoning effort (when omitted by client)', '預設思考強度（客戶端未指定時）', '默认思考强度（客户端未指定时）'),
+            sel,
+            el('span', { class: 'help', id: 'help-defaultReasoningEffort' }, L(`Currently active: ${effectiveEffort}. Applies when requests omit reasoning_effort / thinking_level (never selects asynchronous Deep Think; native_youtube keeps safe default high). Inherit reads GEMINI_DEFAULT_REASONING_EFFORT.`, `目前生效：${effectiveEffort}。於請求省略 reasoning_effort／thinking_level 時套用（絕不啟用非同步 Deep Think；native_youtube 維持安全預設 high）。選「繼承」會讀取 GEMINI_DEFAULT_REASONING_EFFORT。`, `当前生效：${effectiveEffort}。在请求省略 reasoning_effort／thinking_level 时应用（绝不启用异步 Deep Think；native_youtube 保持安全默认 high）。选择“继承”将读取 GEMINI_DEFAULT_REASONING_EFFORT。`)),
+          );
+        })(),
+        (() => {
+          const sel = el('select', {
+            id: 'setting-maxRecoveryRetries',
+            name: 'maxRecoveryRetries',
+            disabled: S.settingsBusy,
+            'aria-describedby': 'help-maxRecoveryRetries',
+            onChange: event => changed('maxRecoveryRetries', event.target.value === '' ? null : Number(event.target.value)),
+          }, retryCapOptions.map(([v, label]) => el('option', { value: v }, label)));
+          sel.value = draft.maxRecoveryRetries === null || draft.maxRecoveryRetries === undefined ? '' : String(draft.maxRecoveryRetries);
+          return el('label', { for: 'setting-maxRecoveryRetries' },
+            L('Max non-transport recovery retries (0–2)', '非傳輸自動重試上限（0–2）', '非传输自动重试上限（0–2）'),
+            sel,
+            el('span', { class: 'help', id: 'help-maxRecoveryRetries' }, L(`Currently active: ${effectiveRetryCap}. Caps bounded retries on tool_protocol, structured_output, empty_response, provider_soft_error, and incomplete_response without disabling transport retries or quota failover. Inherit reads GEMINI_MAX_RECOVERY_RETRIES.`, `目前生效：${effectiveRetryCap}。限制 tool_protocol、structured_output、empty_response 等非傳輸重試次數，不影響傳輸重試與配額轉移。選「繼承」會讀取 GEMINI_MAX_RECOVERY_RETRIES。`, `当前生效：${effectiveRetryCap}。限制 tool_protocol、structured_output、empty_response 等非传输重试次数，不影响传输重试和配额转移。选择“继承”将读取 GEMINI_MAX_RECOVERY_RETRIES。`)),
+          );
+        })(),
+      ),
+      el('label', { for: 'setting-chatStreamThoughts', class: 'check-label' },
+        el('input', { id: 'setting-chatStreamThoughts', name: 'chatStreamThoughts', type: 'checkbox', role: 'switch', checked: draft.chatStreamThoughts === true, disabled: S.settingsBusy, 'aria-describedby': 'chat-stream-thoughts-help', onChange: event => changed('chatStreamThoughts', event.target.checked) }),
+        L('Stream model thoughts (reasoning_content) on Chat Completions', '於 Chat Completions 串流輸出思考內容（reasoning_content）', '在 Chat Completions 流式输出思考内容（reasoning_content）')),
+      el('p', { class: 'help', id: 'chat-stream-thoughts-help' }, L('Off by default (env default: GATEWAY_CHAT_STREAM_THOUGHTS=1). Enabling streams verified native thoughts early, which commits HTTP 200 and disables post-thought pre-output retries on that turn.', '預設關閉（環境變數預設：GATEWAY_CHAT_STREAM_THOUGHTS=1）。開啟後會提早串流輸出思考內容並提交 HTTP 200，該回合一旦開始輸出思考即不再進行輸出前重試。', '默认关闭（环境变量默认：GATEWAY_CHAT_STREAM_THOUGHTS=1）。开启后会提前流式输出思考内容并提交 HTTP 200，该回合一旦开始输出思考即不再进行输出前重试。')),
+    ),
+    el('fieldset', {},
+      el('legend', {}, L('Failover & automatic recovery', '故障轉移與自動恢復', '故障转移与自动恢复')),
+      liveValidationLocked && notice(L('Locked OFF in live-validation mode (GATEWAY_LIVE_VALIDATION=1). Restart without GATEWAY_LIVE_VALIDATION=1 to enable failover or recovery.', '目前處於即時驗證模式（GATEWAY_LIVE_VALIDATION=1），故障轉移與自動恢復已鎖定關閉。請移除該環境變數後重啟再啟用。', '当前处于实时验证模式（GATEWAY_LIVE_VALIDATION=1），故障转移与自动恢复已锁定关闭。请移除该环境变量后重启再启用。'), 'amber', { id: 'live-validation-lock-note' }),
+      el('label', { for: 'setting-quotaFailoverEnabled', class: 'check-label' },
+        el('input', { id: 'setting-quotaFailoverEnabled', name: 'quotaFailoverEnabled', type: 'checkbox', role: 'switch', checked: draft.quotaFailoverEnabled === true, disabled: S.settingsBusy || liveValidationLocked, 'aria-describedby': 'quota-failover-help', onChange: event => changed('quotaFailoverEnabled', event.target.checked) }),
+        L('Enable quota failover across eligible pool accounts', '啟用配額耗盡跨帳戶故障轉移', '启用配额耗尽跨账户故障转移')),
+      el('p', { class: 'help', id: 'quota-failover-help' }, L('Env default: GATEWAY_QUOTA_FAILOVER=1. Switches to another eligible account on explicit quota exhaustion or insufficient-budget refusals before output starts.', '環境變數預設：GATEWAY_QUOTA_FAILOVER=1。於首字輸出前遇到明確配額耗盡或額度不足時，自動切換至池中其他合資格帳戶。', '环境变量默认：GATEWAY_QUOTA_FAILOVER=1。在首字输出前遇到明确配额耗尽或额度不足时，自动切换至池中其他合资格账户。')),
+      el('label', { for: 'setting-emptyResponseFailoverEnabled', class: 'check-label' },
+        el('input', { id: 'setting-emptyResponseFailoverEnabled', name: 'emptyResponseFailoverEnabled', type: 'checkbox', role: 'switch', checked: draft.emptyResponseFailoverEnabled === true, disabled: S.settingsBusy || liveValidationLocked, 'aria-describedby': 'empty-failover-help', onChange: event => changed('emptyResponseFailoverEnabled', event.target.checked) }),
+        L('Enable verified empty-response failover', '啟用已驗證空回應故障轉移', '启用已验证空响应故障转移')),
+      el('p', { class: 'help', id: 'empty-failover-help' }, L('Env default: GATEWAY_EMPTY_RESPONSE_FAILOVER=1. Retries once on a verified empty ordinary response before output starts.', '環境變數預設：GATEWAY_EMPTY_RESPONSE_FAILOVER=1。遇到經完整驗證的空白回應時，於輸出前自動重試一次。', '环境变量默认：GATEWAY_EMPTY_RESPONSE_FAILOVER=1。遇到经完整验证的空白响应时，在输出前自动重试一次。')),
+      el('label', { for: 'setting-automaticRecoveryEnabled', class: 'check-label' },
+        el('input', { id: 'setting-automaticRecoveryEnabled', name: 'automaticRecoveryEnabled', type: 'checkbox', role: 'switch', checked: draft.automaticRecoveryEnabled === true, disabled: S.settingsBusy || liveValidationLocked, 'aria-describedby': 'auto-recovery-help', onChange: event => changed('automaticRecoveryEnabled', event.target.checked) }),
+        L('Enable integrated automatic recovery & request resumption', '啟用整合自動恢復與斷線續接', '启用集成自动恢复与断线续接')),
+      el('p', { class: 'help', id: 'auto-recovery-help' }, L('Env default: GATEWAY_AUTOMATIC_RECOVERY=1. Recovers bounded pre-output transport, empty, soft-error, structured-output, and tool-format failures and enables in-flight request resumption.', '環境變數預設：GATEWAY_AUTOMATIC_RECOVERY=1。於首字輸出前自動恢復傳輸中斷、空回應、軟錯誤與工具格式錯誤，並啟用進行中請求的斷線續接。', '环境变量默认：GATEWAY_AUTOMATIC_RECOVERY=1。在首字输出前自动恢复传输中断、空响应、软错误与工具格式错误，并启用进行中请求的断线续接。')),
+    ),
     el('fieldset', {}, el('legend', {}, L('Sticky routing sessions', '固定路由工作階段')), el('div', { class: 'form-grid' }, field('sessionTtlMs'), field('maxSessions'))),
     el('fieldset', {}, el('legend', {}, L('Remote image URLs', '遠端圖片網址')), el('label', { for: 'setting-allowRemoteImages', class: 'check-label' }, el('input', { id: 'setting-allowRemoteImages', name: 'allowRemoteImages', type: 'checkbox', role: 'switch', checked: draft.allowRemoteImages === true, disabled: S.settingsBusy, 'aria-describedby': 'remote-images-help', onChange: event => changed('allowRemoteImages', event.target.checked) }), L('Allow remote image URLs', '允許遠端圖片 URL')), el('p', { class: 'help', id: 'remote-images-help' }, L('Off by default. When enabled, the gateway downloads public images and uploads them to Google. The image host sees the gateway IP. Public-address, redirect, size and timeout protections always apply. Base64 images are unaffected. Save to apply to new requests; requests already running may finish.', '預設關閉。開啟後，閘道會下載公網圖片並上傳 Google；圖片網站會見到閘道 IP。公網位址、重新導向、大小及逾時保護一直有效。Base64 圖片不受影響。儲存後套用至新請求；已執行的請求可能繼續完成。'))),
     el('fieldset', {}, el('legend', {}, L('MCP endpoint (POST /mcp)', 'MCP 端點（POST /mcp）')), el('label', { for: 'setting-mcpEnabled', class: 'check-label' }, el('input', { id: 'setting-mcpEnabled', name: 'mcpEnabled', type: 'checkbox', role: 'switch', checked: draft.mcpEnabled !== false, disabled: S.settingsBusy, 'aria-describedby': 'mcp-enabled-help', onChange: event => changed('mcpEnabled', event.target.checked) }), L('Enable MCP Streamable HTTP endpoint', '啟用 MCP Streamable HTTP 端點')), el('p', { class: 'help', id: 'mcp-enabled-help' }, L('On by default. Exposes ask_gemini, gemini_search, and gemini_quota at POST /mcp using the same Bearer API keys, Origin allowlist, and multi-account pool. Local image file paths are blocked on HTTP /mcp. Save to apply to new requests; requests already running may finish.', '預設開啟。於 POST /mcp 提供 ask_gemini、gemini_search 與 gemini_quota 工具，共用 Bearer API 金鑰、Origin 白名單及多帳戶路由池；HTTP /mcp 會封鎖本機圖片檔案路徑。儲存後套用至新請求；已執行的請求可能繼續完成。'))),
@@ -716,7 +791,36 @@ function settingsPage() {
       btn([icon('copy'), L('Copy redacted bug report', '複製脫敏除錯報告', '复制脱敏排错报告')], copyRedactedBugReport, { id: 'copy-bug-report', class: 'primary', disabled: Boolean(S.diagnosticsBusy) }),
       btn([icon('download'), L('Export diagnostics', '匯出診斷資料')], () => download('diagnostics', { demo: DEMO, snapshotAt: S.diagnosticsAt, diagnostics: S.diagnostics }), { id: 'export-diagnostics', disabled: !S.diagnostics })),
     S.diagnostics && fold('diagnostics-details', L('Sanitized diagnostic JSON', '已清理的診斷 JSON'), el('pre', { id: 'diagnostics-output', tabindex: '0' }, JSON.stringify(S.diagnostics, null, 2)), S.diagnosticsOpen), S.diagnosticsError && notice(S.diagnosticsError, 'rose', { role: 'alert' }))));
-  return [updatePanel(), panel(L('Resource limits', '資源限制'), L('Changes apply only when saved.', '儲存後才會套用變更。'), body(form)), fold('advanced', L('Advanced', '進階'), el('div', { class: 'stack' }, el('div', { class: 'advanced-links' }, ['models', 'prefix-cache', 'requests', 'sessions', 'playground', 'overview'].map(navLink)), btn(L('Reload saved admin data', '重新載入已儲存管理資料'), () => hooks.refresh(), { id: 'refresh' }), el('p', { class: 'help' }, L('Reloads local records only; use Refresh all on Accounts to read Google usage.', '只重新載入本機紀錄；請在帳戶頁按「全部更新」查詢 Google 用量。')), panel(L('Runtime facts', '執行環境資料'), null, body(definition([[L('Version', '版本'), S.overview.version], [L('Transport', '傳輸'), mono(S.overview.mode)], [L('Tool protocol', '工具協議'), mono(S.overview.toolProtocol)], [L('MCP endpoint', 'MCP 端點'), settings.mcpEnabled === false ? L('Disabled', '已停用') : mono(gatewayMcpUrl())], [L('Native YouTube', '原生 YouTube'), settings.nativeYoutubeEnabled === true ? L('Enabled', '已啟用') : L('Disabled', '已停用')], [L('Prefix cache', '前綴重用', '前缀复用'), settings.prefixCacheEnabled === true ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用')], [L('Auto-delete conversations', '自動刪除對話', '自动删除对话'), settings.autoDeleteConversations !== false ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用')], [L('Burst queueing', '突發排隊', '突发排队'), settings.queueWaitMs > 0 ? mono(`${settings.queueWaitMs} ms · max ${settings.queueMaxPending ?? 16}`) : L('Disabled', '已停用', '已停用')], [L('Downgrade backoff', '降級退避重試', '降级退避重试'), settings.downgradeBackoffRetries > 0 ? mono(`${settings.downgradeBackoffRetries}x`) : L('Disabled', '已停用', '已停用')], [L('Outbound User-Agent', '對外 User-Agent', '对外 User-Agent'), mono(settings.effectiveOutboundUserAgent || settings.outboundUserAgent || 'node')], [L('Bind host', '綁定位址'), mono(settings.host)], [L('Port', '連接埠'), mono(settings.port)], [L('Maximum body size', '請求內容大小上限'), finite(settings.maxBodyBytes) ? `${num(settings.maxBodyBytes)} bytes` : L('Not supplied', '未提供')]]))), diagnostics), false, { class: 'panel advanced-area' })];
+  const rf = settings.runtimeFacts && typeof settings.runtimeFacts === 'object' ? settings.runtimeFacts : null;
+  const failoverSummary = [
+    settings.quotaFailoverEnabled && L('Quota', '配額', '配额'),
+    settings.emptyResponseFailoverEnabled && L('Empty', '空回應', '空响应'),
+    settings.automaticRecoveryEnabled && L('Auto-recovery', '自動恢復', '自动恢复'),
+  ].filter(Boolean).join(' · ') || L('Disabled', '已停用', '已停用');
+  return [updatePanel(), panel(L('Resource limits', '資源限制'), L('Changes apply only when saved.', '儲存後才會套用變更。'), body(form)), fold('advanced', L('Advanced', '進階'), el('div', { class: 'stack' }, el('div', { class: 'advanced-links' }, ['models', 'prefix-cache', 'requests', 'sessions', 'playground', 'overview'].map(navLink)), btn(L('Reload saved admin data', '重新載入已儲存管理資料'), () => hooks.refresh(), { id: 'refresh' }), el('p', { class: 'help' }, L('Reloads local records only; use Refresh all on Accounts to read Google usage.', '只重新載入本機紀錄；請在帳戶頁按「全部更新」查詢 Google 用量。')), panel(L('Runtime facts', '執行環境資料'), L('Read-only active values including startup environment limits.', '唯讀生效狀態，包含啟動期環境變數上限。', '只读生效状态，包含启动期环境变量上限。'), body(definition([
+    [L('Version', '版本'), S.overview.version],
+    [L('Transport', '傳輸'), mono(S.overview.mode)],
+    [L('Tool protocol', '工具協議'), mono(S.overview.toolProtocol)],
+    [L('Default reasoning effort', '預設思考強度', '默认思考强度'), mono(effectiveEffort)],
+    [L('Recovery retry cap', '非傳輸重試上限', '非传输重试上限'), mono(effectiveRetryCap)],
+    [L('Chat stream thoughts', 'Chat 串流思考', 'Chat 流式思考'), settings.chatStreamThoughts === true ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用')],
+    [L('Failover & recovery', '故障轉移與恢復', '故障转移与恢复'), failoverSummary],
+    [L('MCP endpoint', 'MCP 端點'), settings.mcpEnabled === false ? L('Disabled', '已停用') : mono(gatewayMcpUrl())],
+    [L('Native YouTube', '原生 YouTube'), settings.nativeYoutubeEnabled === true ? L('Enabled', '已啟用') : L('Disabled', '已停用')],
+    [L('Prefix cache', '前綴重用', '前缀复用'), settings.prefixCacheEnabled === true ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用')],
+    rf && [L('Prefix cache bounds (env)', '前綴重用上限（環境變數）', '前缀复用上限（环境变量）'), mono(`${rf.prefixCacheMaxEntries} max · ${rf.prefixCacheMaxPerOwner}/key · ${rf.prefixCacheIdleTtlMinutes}m/${rf.prefixCacheMaxAgeMinutes}m`)],
+    [L('Auto-delete conversations', '自動刪除對話', '自动删除对话'), settings.autoDeleteConversations !== false ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用')],
+    [L('Burst queueing', '突發排隊', '突发排队'), settings.queueWaitMs > 0 ? mono(`${settings.queueWaitMs} ms · max ${settings.queueMaxPending ?? 16}`) : L('Disabled', '已停用', '已停用')],
+    [L('Downgrade backoff', '降級退避重試', '降级退避重试'), settings.downgradeBackoffRetries > 0 ? mono(`${settings.downgradeBackoffRetries}x`) : L('Disabled', '已停用', '已停用')],
+    rf && [L('Tool declaration ceiling (env)', '工具宣告上限（環境變數）', '工具声明上限（环境变量）'), mono(`${rf.maxTools} tools · ${Math.round((rf.maxToolDeclarationBytes || 0) / 1024)} KiB`)],
+    rf && [L('Native Search prompt ceiling (env)', '原生搜尋提示上限（環境變數）', '原生搜索提示上限（环境变量）'), mono(`${Math.round((rf.nativeSearchMaxPromptBytes || 0) / 1024)} KiB`)],
+    rf && [L('HTTP/2 keepalive PING (env)', 'HTTP/2 保活 PING（環境變數）', 'HTTP/2 保活 PING（环境变量）'), rf.http2PingIntervalMs > 0 ? mono(`${rf.http2PingIntervalMs} ms`) : L('Disabled', '已停用', '已停用')],
+    rf && [L('Routing policy (env)', '路由策略（環境變數）', '路由策略（环境变量）'), rf.routingPolicyMode === 'account_allowlist' ? mono(`allowlist (${rf.configuredAccountCount ?? 0})`) : L('All eligible accounts', '全部合資格帳戶', '全部合资格账户')],
+    [L('Outbound User-Agent', '對外 User-Agent', '对外 User-Agent'), mono(settings.effectiveOutboundUserAgent || settings.outboundUserAgent || 'node')],
+    [L('Bind host', '綁定位址'), mono(settings.host)],
+    [L('Port', '連接埠'), mono(settings.port)],
+    [L('Maximum body size', '請求內容大小上限'), finite(settings.maxBodyBytes) ? `${num(settings.maxBodyBytes)} bytes` : L('Not supplied', '未提供')],
+  ].filter(Boolean)))), diagnostics), false, { class: 'panel advanced-area' })];
 }
 function settingsDirty() { return Boolean(S.draft && Object.keys(S.draft).some(key => editableSettings.includes(key) && S.draft[key] !== S.settings?.[key])); }
 async function saveSettings() {

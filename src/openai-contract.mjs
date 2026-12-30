@@ -147,10 +147,30 @@ export function freeTierEffectiveModel(model) {
 // 4=medium (verified across Helium/Neon/Carbon), 2=high (normal-turn default).
 // Robin does not currently expose a synchronous xhigh level (tested values 5-7
 // silently downgrade to 1/low upstream), so xhigh stays on the highest synchronous level (2).
+export const DEFAULT_THINKING_LEVEL = 2;
 export const REASONING_EFFORT_LEVELS = Object.freeze({ none: 0, minimal: 0, low: 1, medium: 4, high: 2, xhigh: 2 });
 // 'max' clamps to 'xhigh' (level 2); level 3 needs explicit thinking_level (422s).
 const anthropicEffort = e => e === 'max' ? 'xhigh' : e;
-function thinkingSettings(body, outputConfigEffort = undefined) {
+export function resolveDefaultThinkingLevel(value = process.env.GEMINI_DEFAULT_REASONING_EFFORT, { fallback = DEFAULT_THINKING_LEVEL } = {}) {
+  const safeFallback = isSynchronousThinkingLevel(fallback) ? fallback : DEFAULT_THINKING_LEVEL;
+  if (value === undefined || value === null) return safeFallback;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (!normalized) return safeFallback;
+    if (normalized === 'off') return 0;
+    if (Object.hasOwn(REASONING_EFFORT_LEVELS, normalized)) return REASONING_EFFORT_LEVELS[normalized];
+  }
+  return safeFallback;
+}
+export function resolveDefaultThinkingLevelEnv(env = process.env, explicit = undefined) {
+  if (isSynchronousThinkingLevel(explicit)) return explicit;
+  if (typeof explicit === 'string' && explicit.trim()) {
+    const parsedExplicit = resolveDefaultThinkingLevel(explicit, { fallback: -1 });
+    if (isSynchronousThinkingLevel(parsedExplicit)) return parsedExplicit;
+  }
+  return resolveDefaultThinkingLevel(env?.GEMINI_DEFAULT_REASONING_EFFORT);
+}
+function thinkingSettings(body, { defaultThinkingLevel, outputConfigEffort } = {}) {
   const controls = [];
   for (const effort of [body.reasoning_effort, body.reasoning?.effort, outputConfigEffort]) {
     if (effort === undefined) continue;
@@ -162,7 +182,10 @@ function thinkingSettings(body, outputConfigEffort = undefined) {
     controls.push(body.thinking_level);
   }
   if (controls.some(level => level !== controls[0])) fail('CONFLICTING_THINKING_SETTINGS');
-  const level = controls[0] ?? 2;
+  const fallbackLevel = isSynchronousThinkingLevel(defaultThinkingLevel)
+    ? defaultThinkingLevel
+    : resolveDefaultThinkingLevel();
+  const level = controls[0] ?? fallbackLevel;
   if (level === 3) fail('NATIVE_DEEP_THINK_UNSUPPORTED', 422);
   return level;
 }
@@ -437,14 +460,20 @@ function requestedModel(body) {
     alias: typeof model === 'string' ? canonicalModel(model) : model,
   };
 }
-function settings(body, { allowAutoModel: _allowAutoModel = false } = {}, outputConfigEffort = undefined) {
+function settings(body, { allowAutoModel: _allowAutoModel = false, defaultThinkingLevel } = {}, outputConfigEffort = undefined) {
   const { nativeTool, model, alias } = requestedModel(body);
   if (typeof model !== 'string') fail('UNSUPPORTED_MODEL', 400, 'model');
   if (!NATIVE_MODELS.includes(alias)) fail('UNSUPPORTED_MODEL', 400, 'model');
   // A fixed-level model (or Auto smart selection) carries a fixed/absent wire level, so caller
-  // thinking hints are ignored rather than rejected. Native tool modes keep strict validation.
+  // thinking hints are ignored rather than rejected. Native tool modes keep strict validation,
+  // and native_youtube keeps its safe default (high/2) unless the caller specifies a level.
   const fixedLevel = fixedThinkingLevelFor(alias);
-  const thinking = fixedLevel ?? (ignoresThinkingInput(alias, { nativeTool }) ? null : thinkingSettings(body, outputConfigEffort));
+  const thinking = fixedLevel ?? (ignoresThinkingInput(alias, { nativeTool })
+    ? null
+    : thinkingSettings(body, {
+        defaultThinkingLevel: body.native_youtube === true ? DEFAULT_THINKING_LEVEL : defaultThinkingLevel,
+        outputConfigEffort,
+      }));
   if (body.stream !== undefined && typeof body.stream !== 'boolean') fail('INVALID_STREAM', 400, 'stream');
   if (body.native_search !== undefined && typeof body.native_search !== 'boolean' && body.native_search !== 'auto') fail('INVALID_NATIVE_SEARCH', 400, 'native_search');
   if (body.native_youtube !== undefined && typeof body.native_youtube !== 'boolean') fail('INVALID_NATIVE_YOUTUBE', 400, 'native_youtube');
@@ -625,7 +654,7 @@ function validateToolCallExtraContent(extraContent) {
   strippedText(sig, 'messages.tool_calls.extra_content.google.thought_signature');
 }
 
-export function normalizeChatRequest(payload, { allowAutoModel = false, maxImages = MAX_IMAGES, nativeSearchMaxPromptBytes, toolLimits = undefined, _imageCache } = {}) {
+export function normalizeChatRequest(payload, { allowAutoModel = false, maxImages = MAX_IMAGES, nativeSearchMaxPromptBytes, toolLimits = undefined, defaultThinkingLevel, _imageCache } = {}) {
   const imageLimit = resolveMaxImages(maxImages);
   const resolvedToolLimits = toolLimits === undefined ? undefined : resolvePromptToolLimits(toolLimits);
   const imageCache = _imageCache ?? createValidatedImageCache();
@@ -637,7 +666,7 @@ export function normalizeChatRequest(payload, { allowAutoModel = false, maxImage
   const requested = requestedModel(payload);
   const ignoreEffort = typeof requested.alias === 'string' && ignoresThinkingInput(requested.alias, { nativeTool: requested.nativeTool });
   const compat = compatibility(payload, false, { ignoreEffort, outputConfigEffort });
-  const resolved = settings(payload, { allowAutoModel }, outputConfigEffort);
+  const resolved = settings(payload, { allowAutoModel, defaultThinkingLevel }, outputConfigEffort);
   const nativeResponseFormat = normalizeChatResponseFormat(payload.response_format);
   const outputConfigFormat = outputConfig.responseFormat;
   if (nativeResponseFormat && outputConfigFormat) fail('CONFLICTING_RESPONSE_FORMAT');
@@ -794,7 +823,7 @@ function validateReasoningItem(item) {
   }
 }
 
-export function normalizeResponsesRequest(payload, { allowAutoModel = false, maxImages = MAX_IMAGES, nativeSearchMaxPromptBytes, toolLimits = undefined, includePrompts = true } = {}) {
+export function normalizeResponsesRequest(payload, { allowAutoModel = false, maxImages = MAX_IMAGES, nativeSearchMaxPromptBytes, toolLimits = undefined, defaultThinkingLevel, includePrompts = true } = {}) {
   const imageLimit = resolveMaxImages(maxImages);
   const resolvedToolLimits = toolLimits === undefined ? undefined : resolvePromptToolLimits(toolLimits);
   const imageCache = createValidatedImageCache();
@@ -806,7 +835,7 @@ export function normalizeResponsesRequest(payload, { allowAutoModel = false, max
   const requested = requestedModel(payload);
   const ignoreEffort = typeof requested.alias === 'string' && ignoresThinkingInput(requested.alias, { nativeTool: requested.nativeTool });
   const compat = compatibility(payload, true, { ignoreEffort, outputConfigEffort });
-  const resolved = settings(payload, { allowAutoModel }, outputConfigEffort);
+  const resolved = settings(payload, { allowAutoModel, defaultThinkingLevel }, outputConfigEffort);
   const nativeResponseFormat = normalizeResponsesText(payload.text);
   if (nativeResponseFormat && outputConfig.responseFormat) fail('CONFLICTING_RESPONSE_FORMAT');
   const response_format = nativeResponseFormat ?? outputConfig.responseFormat;
@@ -962,7 +991,7 @@ export function normalizeResponsesRequest(payload, { allowAutoModel = false, max
   if (!hasNormalizedInput) fail('INPUT_REQUIRED', 400, 'input');
   if (messages.length > MAX_MESSAGES) fail('REQUEST_TOO_LARGE', 413, 'input');
   const { include: _include, ...inertCompat } = compat;
-  const body = normalizeChatRequest({ ...resolved, ...inertCompat, ...(response_format ? { response_format } : {}), messages, tools, tool_choice: choice, [RESPONSE_TOOL_IDENTITIES]: identities }, { allowAutoModel, maxImages: imageLimit, nativeSearchMaxPromptBytes, toolLimits: resolvedToolLimits, _imageCache: imageCache });
+  const body = normalizeChatRequest({ ...resolved, ...inertCompat, ...(response_format ? { response_format } : {}), messages, tools, tool_choice: choice, [RESPONSE_TOOL_IDENTITIES]: identities }, { allowAutoModel, maxImages: imageLimit, nativeSearchMaxPromptBytes, toolLimits: resolvedToolLimits, defaultThinkingLevel, _imageCache: imageCache });
   if (!includePrompts) return { body };
   const projected = collectImageInputs(body.messages, undefined, imageCache, imageLimit).messages;
   return {

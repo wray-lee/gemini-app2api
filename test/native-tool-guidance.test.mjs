@@ -314,6 +314,7 @@ test('frameInfo distinguishes established native tool invocations from unverifie
   assert.equal(mismatchRes.headers.get('x-should-retry'), 'false');
   const mismatchBody = await mismatchRes.json();
   assert.equal(mismatchBody.error.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.equal(mismatchBody.error.native_tool_report_reason, 'unverified_report');
   assert.match(mismatchBody.error.message, /native status report could not be verified/i);
   assert.doesNotMatch(mismatchBody.error.message, /built-in native tool|mcp-gemini-app|gemini-app image/i);
 
@@ -351,6 +352,7 @@ test('frameInfo distinguishes established native tool invocations from unverifie
   assert.equal(limitRes.status, 422);
   assert.equal(limitRes.headers.get('x-should-retry'), 'false');
   const limitBody = await limitRes.json();
+  assert.equal(limitBody.error.native_tool_report_reason, 'report_limit');
   assert.match(limitBody.error.message, /native status report limit was exceeded/i);
   assert.doesNotMatch(limitBody.error.message, /built-in native tool|mcp-gemini-app/i);
 
@@ -364,6 +366,7 @@ test('frameInfo distinguishes established native tool invocations from unverifie
   }
   assert.equal(invalidErr?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
   assert.equal(invalidErr?.nativeToolReportReason, 'invalid_report');
+  assert.equal((await jsonErrorResponse(invalidErr).json()).error.native_tool_report_reason, 'invalid_report');
   assert.match(errorPayload(invalidErr).error.message, /native status report could not be verified/i);
   assert.doesNotMatch(errorPayload(invalidErr).error.message, /built-in native tool/i);
 
@@ -388,7 +391,9 @@ test('frameInfo distinguishes established native tool invocations from unverifie
   }
   assert.equal(realToolErr?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
   assert.equal(realToolErr?.nativeToolReportReason, 'unexpected_tool');
-  assert.match((await jsonErrorResponse(realToolErr).json()).error.message, /built-in native tool/i);
+  const realToolBody = await jsonErrorResponse(realToolErr).json();
+  assert.equal(realToolBody.error.native_tool_report_reason, 'unexpected_tool');
+  assert.match(realToolBody.error.message, /built-in native tool/i);
   assert.match(errorPayload(realToolErr).error.message, /\/v1\/images\/generations/);
 
   const mutatingGoogleFrame = m(1003, m(1, m(6, Buffer.concat([v(4, 1), m(2, Buffer.concat([m(1, Buffer.from('google')), v(3, 1)]))]))));
@@ -491,6 +496,7 @@ test('OpenCode streaming preserves neutral wording, non-retryability, zero leake
   assert.equal(preRes.headers.get('x-should-retry'), 'false');
   const preBody = await preRes.json();
   assert.equal(preBody.error.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.equal(preBody.error.native_tool_report_reason, 'unverified_report');
   assert.match(preBody.error.message, /native status report could not be verified/i);
   assert.doesNotMatch(preBody.error.message, /built-in native tool/i);
 
@@ -538,7 +544,70 @@ test('OpenCode streaming preserves neutral wording, non-retryability, zero leake
   }
   const errEvent = dataLines.find((c) => c?.error);
   assert.equal(errEvent?.error?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+  assert.equal(errEvent?.error?.native_tool_report_reason, 'unverified_report');
   assert.equal(errEvent?.incomplete, true);
   assert.match(errEvent?.error?.message || '', /native status report could not be verified/i);
   assert.doesNotMatch(errEvent?.error?.message || '', /built-in native tool|mcp-gemini-app/i);
+
+  // #86: JSON & post-commit SSE omit unknown/missing reasons and UNSUPPORTED_NATIVE_TOOL_EVENT,
+  // and propagate all 4 recognized reasons identically to Gateway errorPayload.
+  for (const reason of ['unexpected_tool', 'unverified_report', 'report_limit', 'invalid_report']) {
+    const err = Object.assign(new Error('report rejected'), {
+      code: 'UNSUPPORTED_NATIVE_TOOL_REPORT',
+      status: 502,
+      nativeToolReportReason: reason,
+    });
+    const res = jsonErrorResponse(err);
+    assert.equal(res.status, 422);
+    assert.equal(res.headers.get('x-should-retry'), 'false');
+    const body = await res.json();
+    assert.equal(body.error.native_tool_report_reason, reason);
+  }
+  for (const err of [
+    Object.assign(new Error('missing reason'), { code: 'UNSUPPORTED_NATIVE_TOOL_REPORT', status: 502 }),
+    Object.assign(new Error('unknown sentinel'), {
+      code: 'UNSUPPORTED_NATIVE_TOOL_REPORT',
+      status: 502,
+      nativeToolReportReason: 'unknown_sentinel',
+    }),
+    Object.assign(new Error('tool event'), {
+      code: 'UNSUPPORTED_NATIVE_TOOL_EVENT',
+      status: 502,
+      nativeToolReportReason: 'unexpected_tool',
+    }),
+  ]) {
+    const body = await jsonErrorResponse(err).json();
+    assert.equal(Object.hasOwn(body.error, 'native_tool_report_reason'), false);
+  }
+  // Post-commit SSE with unknown reason or unexpected_tool: keep HTTP 200, incomplete: true, sanitize reason.
+  for (const [wireReport, expectedReason] of [
+    [m(8, m(2, Buffer.concat([m(1, Buffer.from('image_generation')), v(3, 4)]))), 'unexpected_tool'],
+    [v(8, 1), 'invalid_report'],
+  ]) {
+    const sseRes = await createOpenCodeFetch({
+      resolveAccessToken: async () => 'tok-86',
+      openTurn: () => ({
+        cancel() {},
+        events: (async function* () {
+          yield { type: 'headers', httpStatus: 200 };
+          yield { type: 'frame', bytes: makeResponseFrame(committedText) };
+          yield { type: 'frame', bytes: makeResponseFrame(committedText, [wireReport]) };
+          yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+        })(),
+      }),
+    })('https://opencode.local/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-neon', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    assert.equal(sseRes.status, 200);
+    const events = (await sseRes.text())
+      .split('\n')
+      .filter((l) => l.startsWith('data: ') && l !== 'data: [DONE]')
+      .map((l) => JSON.parse(l.slice(6)));
+    const terminal = events.find((c) => c?.error);
+    assert.equal(terminal?.incomplete, true);
+    assert.equal(terminal?.error?.code, 'UNSUPPORTED_NATIVE_TOOL_REPORT');
+    assert.equal(terminal?.error?.native_tool_report_reason, expectedReason);
+  }
 });

@@ -176,6 +176,7 @@ export function createOpenClawStreamFnFactory({
       ...(typeof autoDeleteConversations === 'boolean' || typeof pluginConfig?.autoDeleteConversations === 'boolean'
         ? { autoDeleteConversations: isAutoDeleteEnabled() }
         : {}),
+      ...(pluginConfig?.maxRecoveryRetries !== undefined ? { maxRecoveryRetries: pluginConfig.maxRecoveryRetries } : {}),
       env,
     });
 

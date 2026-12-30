@@ -69,7 +69,7 @@ function makeDemo() {
   });
   const accounts = [
     {
-      id: 'acct_primary', label: 'Primary workspace', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(12), inFlight: STATIC_DEMO ? 1 : 2, requests: 1842, failures: 8,
+      id: 'acct_primary', label: 'Primary workspace', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(12), inFlight: STATIC_DEMO ? 1 : 2, requests: 1842, successes: STATIC_DEMO ? 1833 : 1832, failures: 8,
       demoHistory: true, demoMemory: false,
       quota: STATIC_DEMO ? demoUsage(0) : { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'official', status: 'ok', tier: 'pro', updatedAt: ago(600) },
@@ -82,7 +82,7 @@ function makeDemo() {
       },
     },
     {
-      id: 'acct_secondary', label: 'Secondary workspace', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(38), inFlight: 1, requests: 946, failures: 4,
+      id: 'acct_secondary', label: 'Secondary workspace', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(38), inFlight: 1, requests: 946, successes: 941, failures: 4,
       demoHistory: true, demoMemory: false,
       quota: STATIC_DEMO ? demoUsage(1) : { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'official', status: 'ok', tier: 'pro', updatedAt: ago(480) },
@@ -95,7 +95,7 @@ function makeDemo() {
       },
     },
     {
-      id: 'acct_reserve', label: 'Reserve account', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(280), inFlight: 0, requests: 218, failures: 6,
+      id: 'acct_reserve', label: 'Reserve account', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(280), inFlight: 0, requests: 218, successes: 212, failures: 6,
       demoHistory: true, demoMemory: false,
       quota: STATIC_DEMO ? demoUsage(2) : { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'official', status: 'ok', tier: 'plus', updatedAt: ago(900) },
@@ -109,7 +109,7 @@ function makeDemo() {
       },
     },
     {
-      id: 'acct_reconnect', label: 'Reconnect needed', enabled: false, status: 'login_required', authenticationStatus: 'login_required', cooldownUntil: null, lastUsedAt: ago(86400), inFlight: 0, requests: 126, failures: 2,
+      id: 'acct_reconnect', label: 'Reconnect needed', enabled: false, status: 'login_required', authenticationStatus: 'login_required', cooldownUntil: null, lastUsedAt: ago(86400), inFlight: 0, requests: 126, successes: 124, failures: 2,
       quota: { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'unknown', status: 'unknown', tier: 'unknown', updatedAt: null },
       modelTelemetry: {
@@ -121,7 +121,7 @@ function makeDemo() {
   ];
   const requests = Array.from({ length: 64 }, (_, i) => ({ id: `req_demo_${String(6400 - i).padStart(5, '0')}`, at: ago(i * 22 + 12), path: i % 11 === 0 ? '/v1/images/generations' : i % 13 === 0 ? '/mcp' : i % 6 === 2 ? '/v1beta/models:streamGenerateContent' : i % 5 === 1 ? '/v1/messages' : i % 4 ? '/v1/chat/completions' : '/v1/responses', model: ['gemini-helium', 'gemini-neon', 'gemini-auto'][i % 3], accountId: i % 5 === 0 ? 'acct_reserve' : i % 2 ? 'acct_primary' : 'acct_secondary', status: i % 17 === 5 ? 429 : i % 23 === 12 ? 502 : 200, durationMs: 360 + ((i * 237 + 103) % 1850) + (i % 9 === 0 ? 900 : 0), errorCode: i % 17 === 5 ? 'RATE_LIMITED' : i % 23 === 12 ? 'UPSTREAM_UNAVAILABLE' : null, toolCalls: i % 6 === 0 ? 1 : 0, continued: i % 3 === 1, prefixCacheStatus: i % 3 === 1 ? 'hit' : i % 7 === 0 ? 'bypass' : i % 5 === 0 ? 'seed' : 'miss', ...(i % 7 === 0 ? { prefixCacheBypassReason: 'media' } : {}) }));
   const sessions = Array.from({ length: 8 }, (_, i) => ({ id: `sess_demo_${String(i + 1).padStart(3, '0')}`, accountId: i % 2 ? 'acct_secondary' : 'acct_primary', turns: [12, 6, 3, 8, 2, 17, 4, 1][i], lastUsedAt: ago(i * 58 + 12), inFlight: i < 3 ? 1 : 0 }));
-  const settings = { host: '127.0.0.1', port: 18989, timeoutMs: 120000, maxConcurrent: 6, maxRequestImages: 24, queueWaitMs: 0, queueMaxPending: 16, downgradeBackoffRetries: 0, prefixCacheEnabled: true, autoDeleteConversations: true, maxBodyBytes: 4194304, continuation: false, allowRemoteImages: false, mcpEnabled: true, nativeYoutubeEnabled: false, sessionTtlMs: 1800000, maxSessions: 256, outboundUserAgent: '', effectiveOutboundUserAgent: 'node' };
+  const settings = { host: '127.0.0.1', port: 18989, timeoutMs: 120000, maxConcurrent: 6, maxRequestImages: 24, queueWaitMs: 0, queueMaxPending: 16, downgradeBackoffRetries: 0, defaultReasoningEffort: '', effectiveDefaultReasoningEffort: 'high', maxRecoveryRetries: null, effectiveMaxRecoveryRetries: null, chatStreamThoughts: false, quotaFailoverEnabled: true, emptyResponseFailoverEnabled: true, automaticRecoveryEnabled: true, liveValidationLocked: false, prefixCacheEnabled: true, autoDeleteConversations: true, maxBodyBytes: 4194304, continuation: false, allowRemoteImages: false, mcpEnabled: true, nativeYoutubeEnabled: false, sessionTtlMs: 1800000, maxSessions: 256, outboundUserAgent: '', effectiveOutboundUserAgent: 'node', runtimeFacts: { prefixCacheMaxEntries: 128, prefixCacheMaxPerOwner: 8, prefixCacheIdleTtlMinutes: 60, prefixCacheMaxAgeMinutes: 180, maxTools: 256, maxToolDeclarationBytes: 524288, nativeSearchMaxPromptBytes: 16384, http2PingIntervalMs: 15000, routingPolicyMode: 'all_eligible_accounts', configuredAccountCount: null } };
   return syncDemoState({
     version: 'demo', uptimeSeconds: 31384, mode: 'native-direct', toolProtocol: 'prompt', ready: true,
     metrics: { requests: 3132, errors: 20, active: 3, successRate: 99.36, p50Ms: 1248, p95Ms: 2840 },
@@ -281,7 +281,18 @@ async function demoApi(path, method, data) {
     }
     throw { code: 'INVALID_PREFIX_CACHE_CLEAR', status: 400 };
   }
-  if (path === '/settings' && method === 'PATCH') { Object.assign(demo.settings, data); if (data?.prefixCacheEnabled === false && demo.prefixCache) { demo.prefixCache.enabled = false; demo.prefixCache.entries = 0; demo.prefixCache.available = 0; demo.prefixCache.leased = 0; demo.prefixCache.accounts = demo.prefixCache.accounts.map(a => ({ ...a, entries: 0, available: 0, leased: 0, turns: 0 })); } else if (data?.prefixCacheEnabled === true && demo.prefixCache) { demo.prefixCache.enabled = true; } audit('settings.updated', 'runtime'); return clone(demo.settings); }
+  if (path === '/settings' && method === 'PATCH') {
+    Object.assign(demo.settings, data);
+    if (Object.hasOwn(data || {}, 'defaultReasoningEffort')) {
+      demo.settings.effectiveDefaultReasoningEffort = data.defaultReasoningEffort || 'high';
+    }
+    if (Object.hasOwn(data || {}, 'maxRecoveryRetries')) {
+      demo.settings.effectiveMaxRecoveryRetries = data.maxRecoveryRetries;
+    }
+    if (data?.prefixCacheEnabled === false && demo.prefixCache) { demo.prefixCache.enabled = false; demo.prefixCache.entries = 0; demo.prefixCache.available = 0; demo.prefixCache.leased = 0; demo.prefixCache.accounts = demo.prefixCache.accounts.map(a => ({ ...a, entries: 0, available: 0, leased: 0, turns: 0 })); } else if (data?.prefixCacheEnabled === true && demo.prefixCache) { demo.prefixCache.enabled = true; }
+    audit('settings.updated', 'runtime');
+    return clone(demo.settings);
+  }
   if (path === '/playground' && method === 'POST') return { model: data.model, choices: [{ message: { role: 'assistant', content: L('The demo is working. This is a fixed synthetic response, not model output. Your message was not sent to a provider.', '示範運作正常。這是固定的合成回應，並非模型輸出。你的訊息沒有發送至供應商。') }, finish_reason: 'stop' }] };
   throw { code: 'DEMO_ONLY' };
 }

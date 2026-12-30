@@ -156,7 +156,7 @@ test('commercial settings preserve exact units and drafts; diagnostics and quota
   await page.route('**/admin/api/diagnostics', r => { diagnostics++; return r.fulfill({ json: { safe: 1, password: 'SYNTHETIC_PRIVATE', snapshot: now } }); });
   await page.route('**/admin/api/accounts/*/quota', r => { quota++; return r.abort(); });
   await login(page); await navigate(page, 'accounts');
-  await expect(page.locator('[data-daily-quota="acc-0"]')).toContainText('Unknown');
+  await expect(page.locator('[data-daily-quota="acc-0"] [data-slot="current"] .daily-value')).toHaveText('—');
   await expect(page.locator('[data-account-card]')).toHaveCount(2);
   await navigate(page, 'settings');
   await page.locator('#setting-timeoutMs').fill('92000');

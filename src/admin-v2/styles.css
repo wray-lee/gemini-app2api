@@ -1289,10 +1289,15 @@ details.plan-group:not([open])::details-content { block-size: 0; }
   color: var(--tier-color, var(--muted));
   font-weight: 600;
 }
+[data-page=accounts] .account-grid,
 .plan-group-items {
   display: grid;
-  gap: 9px;
-  padding-top: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 370px), 1fr));
+  gap: 12px;
+  padding-top: 10px;
+}
+[data-page=accounts] .account-grid {
+  padding-top: 0;
 }
 [data-page=accounts] .account-category-bar {
   align-items: center;
@@ -1318,137 +1323,201 @@ details.plan-group:not([open])::details-content { block-size: 0; }
 }
 
 [data-page=accounts] .daily-account {
-  padding: 0;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  box-shadow: var(--panel-shadow);
+  --card-surface: #17171d;
+  --card-well: #0e0e13;
+  --card-border: rgb(255 255 255 / 15%);
+  --card-border-hover: rgb(255 255 255 / 26%);
+  --card-well-border: rgb(255 255 255 / 10%);
+  --card-track: #24242e;
+  --card-shadow: 0 1px 0 inset rgb(255 255 255 / 8%), 0 6px 20px -6px rgb(0 0 0 / 62%);
+  --card-shadow-hover: 0 1px 0 inset rgb(255 255 255 / 13%), 0 14px 30px -10px rgb(0 0 0 / 76%);
+  display: grid;
+  grid-template-rows: auto auto auto auto;
+  gap: 10px;
+  padding: 14px 15px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--card-border);
+  background: var(--card-surface);
+  box-shadow: var(--card-shadow);
   overflow: hidden;
+  min-width: 0;
   content-visibility: auto;
-  contain-intrinsic-size: auto 145px;
+  contain-intrinsic-size: auto 172px;
   transition: border-color 140ms ease-out, box-shadow 140ms ease-out, background-color 140ms ease-out;
+}
+:root[data-theme=light] [data-page=accounts] .daily-account {
+  --card-surface: #ffffff;
+  --card-well: #f1f3f6;
+  --card-border: rgb(9 9 11 / 17%);
+  --card-border-hover: rgb(9 9 11 / 30%);
+  --card-well-border: rgb(9 9 11 / 12%);
+  --card-track: #dde1e9;
+  --card-shadow: 0 1px 2px rgb(9 9 11 / 7%), 0 4px 14px -4px rgb(9 9 11 / 11%);
+  --card-shadow-hover: 0 2px 6px rgb(9 9 11 / 10%), 0 12px 24px -8px rgb(9 9 11 / 16%);
 }
 @supports not (content-visibility: auto) {
   [data-page=accounts] .daily-account { contain: layout style paint; }
 }
 [data-page=accounts] .daily-account:hover {
-  border-color: var(--border-strong);
-  box-shadow: var(--panel-shadow-hover);
+  border-color: var(--card-border-hover);
+  box-shadow: var(--card-shadow-hover);
 }
 [data-page=accounts] .daily-account.is-selected {
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--border-strong));
-  background: color-mix(in srgb, var(--accent) 4.5%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--card-border-hover));
+  background: color-mix(in srgb, var(--accent) 7%, var(--card-surface));
+}
+[data-page=accounts] .daily-account[data-disabled="true"] {
+  background: color-mix(in srgb, var(--inset) 45%, var(--card-surface));
+  border-color: color-mix(in srgb, var(--card-border) 72%, transparent);
+}
+[data-page=accounts] .daily-account[data-attention="amber"] {
+  border-color: color-mix(in srgb, var(--amber) 36%, var(--card-border));
+  border-inline-start: 3.5px solid var(--amber);
+  background: color-mix(in srgb, var(--amber) 5.5%, var(--card-surface));
+}
+[data-page=accounts] .daily-account[data-attention="rose"] {
+  border-color: color-mix(in srgb, var(--rose) 40%, var(--card-border));
+  border-inline-start: 3.5px solid var(--rose);
+  background: color-mix(in srgb, var(--rose) 6.5%, var(--card-surface));
 }
 
-.daily-account-main {
-  display: grid;
-  grid-template-columns: minmax(220px, 1.45fr) auto minmax(0, 2fr) auto;
-  align-items: center;
-  gap: 18px;
-  padding: 13px 18px 11px;
-  min-height: 78px;
-}
-.identity-row {
+.card-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  gap: 8px;
   min-width: 0;
 }
-.identity-copy {
-  display: grid;
-  justify-items: start;
-  gap: 4px;
+.card-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
+  flex: 1 1 auto;
 }
-.identity-title-btn {
+.card-controls {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-start;
-  justify-self: start;
-  gap: 6px;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.account-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--subtle);
+}
+.account-dot[data-tone="teal"] {
+  background: var(--teal);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--teal) 20%, transparent);
+}
+.account-dot[data-tone="accent"] {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.account-dot[data-tone="amber"] {
+  background: var(--amber);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--amber) 22%, transparent);
+}
+.account-dot[data-tone="rose"] {
+  background: var(--rose);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--rose) 24%, transparent);
+}
+.account-dot[data-tone="muted"] { background: var(--subtle); opacity: 0.65; }
+
+[data-page=accounts] .card-head h2 {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.25;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+.identity-title-btn {
+  display: block;
+  width: 100%;
   padding: 0;
   min-height: 0;
   border: 0;
   background: transparent;
   box-shadow: none;
+  font: inherit;
+  color: inherit;
   text-align: left;
   cursor: pointer;
-  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .identity-title-btn:hover {
   background: transparent;
   color: var(--violet);
 }
-[data-page=accounts] .daily-identity h2 {
-  font-size: 14px;
-  line-height: 1.3;
-  font-weight: 640;
-  letter-spacing: -0.015em;
-  overflow-wrap: anywhere;
-}
-.daily-identity-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+.card-head .account-status-strip {
+  flex-shrink: 0;
 }
 .plan-pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 5px;
   background: var(--tier-bg, var(--violet-bg));
+  border: 1px solid color-mix(in srgb, var(--tier-color, var(--violet)) 34%, transparent);
   color: var(--tier-color, var(--violet));
-  font-size: 10.5px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 650;
   line-height: 1.4;
   white-space: nowrap;
 }
-.identity-flag { font-size: 10.5px; font-weight: 560; }
-.identity-flag.amber { color: var(--amber); }
 .model-chips {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 .m-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 5px;
   font-family: "SF Mono", ui-monospace, monospace;
-  font-size: 10px;
-  line-height: 1.35;
-  background: var(--inset);
-  border: 1px solid var(--border);
-  color: var(--subtle);
+  font-size: 10.5px;
+  font-weight: 560;
+  line-height: 1.3;
+  background: var(--card-well, var(--inset));
+  border: 1px solid var(--card-well-border, var(--border));
+  color: var(--muted);
 }
 .m-chip i {
-  width: 5px;
-  height: 5px;
+  width: 5.5px;
+  height: 5.5px;
   border-radius: 50%;
-  background: var(--subtle);
+  background: var(--muted);
 }
 .m-chip.ok {
-  border-color: color-mix(in srgb, var(--teal) 32%, var(--border));
+  background: var(--teal-bg);
+  border-color: color-mix(in srgb, var(--teal) 42%, var(--border));
   color: var(--text);
 }
 .m-chip.ok i { background: var(--teal); }
 .m-chip.rejected {
-  border-color: color-mix(in srgb, var(--rose) 32%, var(--border));
+  background: var(--rose-bg);
+  border-color: color-mix(in srgb, var(--rose) 44%, var(--border));
   color: var(--rose);
 }
 .m-chip.rejected i { background: var(--rose); }
 .m-chip.unavailable {
-  opacity: 0.56;
+  opacity: 0.58;
   border-style: dashed;
   text-decoration: line-through;
 }
 .m-chip.unavailable i {
   background: transparent;
-  border: 1px solid var(--subtle);
+  border: 1px solid var(--muted);
 }
 
 .enabled-switch {
@@ -1499,42 +1568,64 @@ details.plan-group:not([open])::details-content { block-size: 0; }
 
 .daily-quota {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0,1fr));
-  gap: 3px 22px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--card-well, var(--inset));
+  border: 1px solid var(--card-well-border, var(--border));
   min-width: 0;
 }
-.daily-slot { min-width: 0; }
-.daily-slot h3 {
-  color: var(--subtle);
-  font-size: 10px;
+.daily-slot {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.daily-slot-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11.5px;
   line-height: 1.25;
-  font-weight: 660;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
-.daily-value {
-  display: block;
-  font-size: 18px;
-  line-height: 1.22;
-  letter-spacing: -0.03em;
-  font-weight: 680;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.daily-value small {
+.daily-slot-label {
   color: var(--muted);
   font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0;
-  margin-left: 3px;
+  font-weight: 640;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.daily-slot-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.daily-value {
+  font-size: 13.5px;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.daily-reset {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 560;
 }
 .daily-bar {
-  height: 5px;
-  background: var(--inset);
+  height: 6px;
+  background: var(--card-track, var(--inset));
   border-radius: 999px;
-  margin: 5px 0 4px;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid var(--card-well-border, var(--border));
+}
+.daily-bar.is-unknown {
+  opacity: 0.55;
 }
 .daily-bar span {
   display: block;
@@ -1551,54 +1642,144 @@ details.plan-group:not([open])::details-content { block-size: 0; }
   background-color: var(--rose);
   background-image: linear-gradient(90deg, #e11d48, var(--rose));
 }
-.daily-window {
-  display: block;
-  font-size: 10.5px;
-  line-height: 1.28;
-  color: var(--muted);
-  overflow-wrap: anywhere;
+
+.card-models-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
 }
-.daily-data-time {
-  grid-column: 1 / -1;
-  font-size: 10.5px;
+.card-rate {
+  font-size: 11px;
+  font-weight: 660;
   line-height: 1.25;
-  color: var(--subtle);
-}
-
-.daily-test {
-  display: grid;
-  justify-items: end;
-  gap: 4px;
-  min-width: 72px;
-}
-.daily-test small {
-  font-size: 10.5px;
-  line-height: 1.2;
-  color: var(--subtle);
-  font-weight: 540;
   white-space: nowrap;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+.card-rate.teal {
+  color: var(--teal);
+  background: var(--teal-bg);
+  border: 1px solid color-mix(in srgb, var(--teal) 32%, transparent);
+}
+.card-rate.amber {
+  color: var(--amber);
+  background: var(--amber-bg);
+  border: 1px solid color-mix(in srgb, var(--amber) 34%, transparent);
+}
+.card-rate.rose {
+  color: var(--rose);
+  background: var(--rose-bg);
+  border: 1px solid color-mix(in srgb, var(--rose) 36%, transparent);
+}
+.card-rate.muted {
+  color: var(--muted);
+  background: var(--card-well, var(--inset));
+  border: 1px solid var(--card-well-border, var(--border));
 }
 
-.account-reconnect {
+.card-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 7px 18px;
-  background: color-mix(in srgb, var(--amber-bg) 52%, var(--surface));
-  border-top: 1px solid color-mix(in srgb, var(--amber) 24%, var(--border));
-  font-size: 11.5px;
-  line-height: 1.35;
-  color: var(--muted);
+  gap: 6px 8px;
+  padding-top: 9px;
+  border-top: 1px solid var(--card-well-border, var(--border));
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.25;
 }
-.account-reconnect-copy {
+.card-traffic {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
+  gap: 10px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
+.stat-ok, .stat-fail, .stat-active {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.stat-ok { color: var(--text); font-weight: 620; }
+.stat-ok .stat-glyph { color: var(--teal); font-weight: 700; }
+.stat-fail { color: var(--muted); }
+.stat-fail .stat-glyph { opacity: 0.78; }
+.stat-fail.has-failures { color: var(--rose); font-weight: 660; }
+.stat-fail.has-failures .stat-glyph { opacity: 1; }
+.stat-active {
+  color: var(--violet);
+  font-weight: 660;
+  font-size: 11.5px;
+}
+.stat-active.saturated { color: var(--amber); }
+.stat-bytes {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 560;
+}
+
+.card-alerts {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.card-recency {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 520;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-alert,
+.card-alert-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.card-alert.amber,
+.card-alert-chip.amber {
+  background: var(--amber-bg);
+  color: var(--amber);
+  border: 1px solid color-mix(in srgb, var(--amber) 32%, var(--border));
+}
+.card-alert.rose {
+  background: var(--rose-bg);
+  color: var(--rose);
+  border: 1px solid color-mix(in srgb, var(--rose) 32%, var(--border));
+}
+.card-alert.muted {
+  background: var(--inset);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.card-alert-chip {
+  min-height: 24px;
+  cursor: pointer;
+}
+.card-alert-chip:hover:not(:disabled) {
+  border-color: var(--amber);
+}
+.card-alert-btn {
+  min-height: 24px;
+  padding: 1px 8px;
+  font-size: 10.5px;
+}
+
 .reconnect-btn {
   border-color: color-mix(in srgb, var(--amber) 42%, var(--border-strong));
   background: color-mix(in srgb, var(--amber-bg) 75%, var(--surface));
@@ -1608,11 +1789,6 @@ details.plan-group:not([open])::details-content { block-size: 0; }
 .reconnect-btn:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--amber) 62%, var(--border-strong));
   background: color-mix(in srgb, var(--amber) 18%, var(--surface));
-}
-.account-reconnect .compact {
-  min-height: 24px;
-  padding: 2px 10px;
-  font-size: 11.5px;
 }
 
 .account-terms {
@@ -1642,50 +1818,44 @@ details.plan-group:not([open])::details-content { block-size: 0; }
 .terms-app-link { font-size: 11.5px; white-space: nowrap; }
 .terms-error { flex-basis: 100%; color: var(--rose); }
 
-[data-page=accounts] .daily-account > .account-drawer-trigger {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 30px;
-  padding: 6px 18px;
-  border: 0;
-  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
-  border-radius: 0 0 11px 11px;
-  background: color-mix(in srgb, var(--inset) 62%, var(--surface));
-  box-shadow: none;
-  font-size: 11px;
-  line-height: 1.35;
-  font-weight: 560;
-  color: var(--muted);
-  text-align: left;
-  cursor: pointer;
-  transition: color 120ms ease-out, background-color 120ms ease-out;
-}
-[data-page=accounts] .daily-account > .account-drawer-trigger:hover {
+[data-page=accounts] .card-controls .account-drawer-trigger {
+  min-height: 26px;
+  min-width: 26px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--card-border, var(--border));
+  background: var(--card-well, transparent);
   color: var(--text);
-  background: color-mix(in srgb, var(--hover) 72%, var(--surface));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out;
 }
-[data-page=accounts] .daily-account > .account-drawer-trigger:focus-visible {
+[data-page=accounts] .card-controls .account-drawer-trigger:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+[data-page=accounts] .card-controls .account-drawer-trigger:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline-offset: 1px;
 }
-[data-page=accounts] .daily-account.is-selected > .account-drawer-trigger,
-[data-page=accounts] .daily-account > .account-drawer-trigger[aria-expanded=true] {
+[data-page=accounts] .daily-account.is-selected .account-drawer-trigger,
+[data-page=accounts] .card-controls .account-drawer-trigger[aria-expanded=true] {
   color: var(--violet);
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
 .drawer-trigger-arrow {
   font-size: 14px;
   line-height: 1;
-  color: var(--subtle);
-  transition: transform 140ms ease-out, color 120ms ease-out;
+  color: currentColor;
+  transition: transform 140ms ease-out;
 }
-[data-page=accounts] .daily-account > .account-drawer-trigger:hover .drawer-trigger-arrow,
-[data-page=accounts] .daily-account.is-selected > .account-drawer-trigger .drawer-trigger-arrow {
-  color: var(--violet);
-  transform: translateX(2px);
+[data-page=accounts] .card-controls .account-drawer-trigger:hover .drawer-trigger-arrow,
+[data-page=accounts] .daily-account.is-selected .drawer-trigger-arrow {
+  transform: translateX(1px);
 }
 
 /* Bottom Deck — Recent Traffic & Quick Connect */
@@ -2811,11 +2981,6 @@ dialog details > summary { cursor: pointer; min-height: 36px; display: list-item
   .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .metric:nth-child(2) { border-right: 0; }
   .metric:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
-  .daily-account-main {
-    grid-template-columns: minmax(150px, 1fr) auto minmax(0, 1.8fr) auto;
-    gap: 12px;
-  }
-  .daily-quota { column-gap: 14px; }
 }
 
 @media (max-width: 740px) {
@@ -2986,35 +3151,20 @@ dialog details > summary { cursor: pointer; min-height: 36px; display: list-item
   .command-test-group select { flex: 1; min-width: 0; }
   .plan-group-meta { margin-left: 0; width: 100%; }
 
-  /* Mobile Account Card Compact Stack (main <= 230px, terms <= 96px, summary <= 44px) */
-  .daily-account-main {
-    grid-template-columns: minmax(0,1fr) auto;
-    gap: 8px 14px;
-    padding: 10px 14px 8px;
-    min-height: 0;
+  /* Mobile Account Card Compact Stack */
+  [data-page=accounts] .daily-account {
+    padding: 10px 11px 8px;
+    gap: 7px;
   }
   .daily-quota {
-    grid-column: 1 / -1;
-    gap: 2px 16px;
+    gap: 8px;
   }
-  .daily-value { font-size: 16.5px; }
-  .daily-test {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    width: 100%;
+  .card-foot {
+    gap: 6px;
   }
   .account-terms, .account-reconnect {
     padding: 6px 14px;
     gap: 6px 10px;
-  }
-  [data-page=accounts] .daily-account > .account-drawer-trigger {
-    padding: 8px 14px;
-    min-height: 36px;
-    max-width: 100%;
-    margin-top: 0;
   }
   .quota-tiles, .drawer-quota-grid { grid-template-columns: minmax(0,1fr); }
   .attention-grid { grid-template-columns: minmax(0,1fr); }
@@ -3061,7 +3211,7 @@ dialog details > summary { cursor: pointer; min-height: 36px; display: list-item
 }
 
 @media (pointer: coarse) {
-  button.compact, button.terms-help, button.history-chip, button.memory-chip, .filter-pill, .lang-option, .preset-tab {
+  button.compact, button.terms-help, button.history-chip, button.memory-chip, .filter-pill, .lang-option, .preset-tab, [data-page=accounts] .card-controls .account-drawer-trigger {
     min-height: 36px;
     min-width: 36px;
   }

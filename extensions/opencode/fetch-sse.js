@@ -2,6 +2,7 @@ import { canCompleteInterruptedOutput } from '../../src/gateway/output-recovery.
 import { estimateUsage } from '../../src/openai-usage.mjs';
 import { toChatAnnotations } from '../../src/openai-contract.mjs';
 import { extractSafeUpstreamMessage } from '../../src/gateway/native-evidence.mjs';
+import { normalizeNativeToolReportReason } from '../../src/gateway/native-tool-guidance.mjs';
 import { formatOpenCodeErrorMessage, jsonErrorResponse } from './fetch-http.js';
 
 export const KEEPALIVE_INTERVAL_MS = 15_000;
@@ -495,11 +496,16 @@ export async function createOpenCodeSseResponse({
       try {
         const upstreamMessage = extractSafeUpstreamMessage(err, { singleLine: true });
         const errCode = err?.code || 'UPSTREAM_ERROR';
+        const nativeToolReportReason =
+          errCode === 'UNSUPPORTED_NATIVE_TOOL_REPORT'
+            ? normalizeNativeToolReportReason(err?.nativeToolReportReason)
+            : null;
         await pushSse(
           `data: ${JSON.stringify({
             error: {
               code: errCode,
               message: formatOpenCodeErrorMessage(errCode, err, upstreamMessage) || 'Generation failed',
+              ...(nativeToolReportReason ? { native_tool_report_reason: nativeToolReportReason } : {}),
             },
             incomplete: true,
           })}\n\n`,

@@ -364,7 +364,7 @@ function validateAdvisoryAnthropicFields(payload, { countTokensOnly = false } = 
 
 export function normalizeAnthropicMessagesRequest(
   payload,
-  { countTokensOnly = false, allowRemoteImages = false, allowAutoModel = false, maxImages = MAX_IMAGES, nativeSearchMaxPromptBytes, toolLimits = undefined } = {},
+  { countTokensOnly = false, allowRemoteImages = false, allowAutoModel = false, maxImages = MAX_IMAGES, nativeSearchMaxPromptBytes, toolLimits = undefined, defaultThinkingLevel } = {},
 ) {
   keys(payload, [
     'model', 'messages', 'max_tokens', 'system', 'stream', 'tools', 'tool_choice', 'thinking',
@@ -518,7 +518,7 @@ export function normalizeAnthropicMessagesRequest(
     ...(parallelToolCalls !== undefined ? { parallel_tool_calls: parallelToolCalls } : {}),
     ...(reasoningEffort !== undefined ? { reasoning_effort: reasoningEffort } : {}),
   };
-  const canonical = normalizeChatRequest(chatPayload, { allowAutoModel, maxImages, nativeSearchMaxPromptBytes, toolLimits });
+  const canonical = normalizeChatRequest(chatPayload, { allowAutoModel, maxImages, nativeSearchMaxPromptBytes, toolLimits, defaultThinkingLevel });
   Object.defineProperties(canonical, {
     responseModel: { value: responseModel, enumerable: false },
     includeAnthropicThinking: { value: includeAnthropicThinking, enumerable: false },

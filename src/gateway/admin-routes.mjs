@@ -26,6 +26,7 @@ export function createAdminRouteHandler({
   effectiveSettings,
   overview,
   execute,
+  liveValidationLocked = false,
   state,
 }) {
   const prefixCacheAdminSnapshot = () => {
@@ -426,6 +427,16 @@ export function createAdminRouteHandler({
     if (p === "/admin/api/settings" && req.method === "PATCH") {
       const body = await readJson(req, 4096);
       if (req.aborted || res.destroyed) return;
+      if (
+        liveValidationLocked &&
+        body &&
+        typeof body === "object" &&
+        (body.quotaFailoverEnabled === true ||
+          body.emptyResponseFailoverEnabled === true ||
+          body.automaticRecoveryEnabled === true)
+      ) {
+        throw fault("LIVE_VALIDATION_LOCKED", 409);
+      }
       const value = store.updateSettings(body);
       syncOutboundUserAgent?.(value.outboundUserAgent);
       admission.reconfigure();
@@ -433,7 +444,7 @@ export function createAdminRouteHandler({
       // Accepted work keeps its settings snapshot; saving never aborts it.
       invalidateProviderSessions();
       auditEvent("settings.updated");
-      return json(res, { ...effectiveSettings(), ...value, port: effectiveSettings().port });
+      return json(res, effectiveSettings());
     }
     if (p === "/admin/api/diagnostics" && req.method === "GET") {
       return json(res, buildSanitizedDiagnosticsSnapshot(overview()));

@@ -564,7 +564,7 @@ function validateSafetySettings(safetySettings) {
   }
 }
 
-export function normalizeGeminiGenerateContentRequest(rawPayload, { model, pathModel, stream = false, countTokensOnly = false, allowRemoteImages = false, allowAutoModel = false, maxImages = MAX_IMAGES, nativeSearchMaxPromptBytes, toolLimits = undefined } = {}) {
+export function normalizeGeminiGenerateContentRequest(rawPayload, { model, pathModel, stream = false, countTokensOnly = false, allowRemoteImages = false, allowAutoModel = false, maxImages = MAX_IMAGES, nativeSearchMaxPromptBytes, toolLimits = undefined, defaultThinkingLevel } = {}) {
   if (!plainObject(rawPayload)) fail('INVALID_REQUEST');
   geminiRequestBudget(rawPayload, { maxImages });
   let payload = rawPayload;
@@ -740,7 +740,7 @@ export function normalizeGeminiGenerateContentRequest(rawPayload, { model, pathM
     ...(reasoningEffort !== undefined ? { reasoning_effort: reasoningEffort } : {}),
     ...(responseFormat !== undefined ? { response_format: responseFormat } : {}),
   };
-  const canonical = normalizeChatRequest(chatPayload, { allowAutoModel, maxImages, nativeSearchMaxPromptBytes, toolLimits });
+  const canonical = normalizeChatRequest(chatPayload, { allowAutoModel, maxImages, nativeSearchMaxPromptBytes, toolLimits, defaultThinkingLevel });
   return Object.defineProperties(canonical, {
     responseModel: { value: responseModel, enumerable: false },
     includeGeminiThoughts: { value: includeGeminiThoughts, enumerable: false },

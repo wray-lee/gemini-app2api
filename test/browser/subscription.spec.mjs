@@ -82,9 +82,10 @@ test('Accounts checks status automatically, highlights History OFF, and supports
     expect(reads.slice().sort()).toEqual([...values.keys()]);
     expect(plans.slice().sort()).toEqual([...values.keys()]);
     expect(peak).toBeLessThanOrEqual(2);
-    await expect(page.locator('[data-status-strip="acc-0"]')).toContainText('Google AI Pro');
-    await expect(page.locator('[data-status-strip="acc-0"] .history-chip[data-history-state="on"]')).toContainText('History: On');
-    await expect(page.locator('[data-status-strip="acc-2"] .history-chip[data-history-state="off"]')).toContainText('History: Off');
+    await expect(page.locator('[data-status-strip="acc-0"] .plan-pill')).toHaveText('Pro');
+    await expect(page.locator('[data-status-strip="acc-0"] .plan-pill')).toHaveAttribute('title', 'Google AI Pro');
+    await expect(page.locator('[data-account-card="acc-0"] .history-chip')).toHaveCount(0);
+    await expect(page.locator('[data-account-card="acc-2"] .history-chip[data-history-state="off"]')).toContainText('History OFF');
     await expect(page.locator('#history-pulse')).toContainText('2 / 4');
     await expect(page.locator('#history-pulse')).toContainText('1 off');
     await expect(page.locator('#enable-all-history')).toBeVisible();
@@ -98,7 +99,7 @@ test('Accounts checks status automatically, highlights History OFF, and supports
     await page.locator('#dialog-confirm').click();
     await expect.poll(() => writes.length).toBe(1);
     expect(writes).toEqual([['acc-2', true]]);
-    await expect(page.locator('[data-status-strip="acc-2"] .history-chip[data-history-state="on"]')).toContainText('History: On');
+    await expect(page.locator('[data-account-card="acc-2"] .history-chip')).toHaveCount(0);
     await expect(page.locator('#enable-all-history')).toHaveCount(0);
     expect(f.seen).toHaveLength(0);
   } finally { await f.close(); }
@@ -190,8 +191,9 @@ test('A confirmed Jio promotion is shown alongside Pro and explains the Carbon e
     await expect(drawer.locator('[data-subscription-tier]')).toHaveText('Google AI Pro · Jio');
     await expect(drawer.locator('[data-subscription-feedback]')).toContainText('high-resolution images');
     await expect(drawer.locator('[data-provider-model="gemini-carbon"]')).toContainText('Jio · not routed');
-    await expect(card.locator('[data-model-chip="gemini-carbon"]')).toHaveClass(/unavailable/);
-    await expect(card.locator('[data-model-chip="gemini-neon"]')).not.toHaveClass(/unavailable/);
+    await expect(drawer.locator('[data-provider-model="gemini-neon"]')).not.toHaveAttribute('data-plan-excluded', 'true');
+    await expect(card.locator('[data-status-strip="acc-0"] .plan-pill')).toHaveText('Pro·Jio');
+    await expect(card.locator('[data-status-strip="acc-0"] .plan-pill')).toHaveAttribute('title', 'Google AI Pro · Jio');
   } finally { await f.close(); }
 });
 
@@ -219,8 +221,8 @@ test('confirmed Free subscription clears stale pre-Free Neon access badge on car
   try {
     await page.goto(f.base + '/admin/#accounts');
     const card = page.locator('[data-account-card="acc-0"]');
-    await expect(card.locator('[data-model-chip="gemini-neon"]')).toHaveClass(/ok/);
     await card.locator('[data-action="open-drawer"]').click();
+    await expect(page.locator('#account-drawer [data-provider-model="gemini-neon"]')).toHaveAttribute('data-provider-state', 'verified');
     const subRow = page.locator('#account-drawer [data-subscription="acc-0"]');
     await subRow.locator('[data-action="refresh-subscription"]').click();
     await expect(subRow.locator('[data-subscription-tier]')).toHaveText('Free');
@@ -240,14 +242,7 @@ test('confirmed Free subscription clears stale pre-Free Neon access badge on car
     await expect(autoRow).not.toHaveAttribute('data-plan-excluded', 'true');
     await expect(page.locator('#account-drawer [data-provider-model="gemini-helium-low"]')).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await expect(card.locator('[data-model-chip="gemini-neon"]')).toHaveClass(/unavailable/);
-    await expect(card.locator('[data-model-chip="gemini-neon"]')).not.toHaveClass(/\bok\b/);
-    await expect(card.locator('[data-model-chip="gemini-carbon"]')).toHaveClass(/unavailable/);
-    await expect(card.locator('[data-model-chip="gemini-carbon"]')).toHaveText('carbon');
-    await expect(card.locator('[data-model-chip="gemini-helium"]')).toHaveClass(/unavailable/);
-    await expect(card.locator('[data-model-chip="gemini-helium"]')).toHaveAttribute('data-plan-excluded', 'true');
-    await expect(card.locator('[data-model-chip="gemini-auto"]')).not.toHaveClass(/unavailable/);
-    await expect(card.locator('[data-model-chip="gemini-helium-low"]')).toHaveCount(0);
+    await expect(card.locator('[data-status-strip="acc-0"] .plan-pill')).toHaveText('Free');
   } finally { await f.close(); }
 });
 
@@ -266,12 +261,12 @@ test('Admin Memory panel strongly recommends turning off Memory and supports one
     await page.goto(f.base + '/admin/#accounts');
     await page.locator('#refresh-account-status').click();
     await expect(page.locator('#memory-panel')).toHaveAttribute('data-memory-risk', 'on');
-    await expect(page.locator('[data-status-strip="acc-0"] .memory-chip')).toHaveAttribute('data-memory-state', 'on');
-    await expect(page.locator('[data-status-strip="acc-1"] .memory-chip')).toHaveAttribute('data-memory-state', 'off');
+    await expect(page.locator('[data-account-card="acc-0"] .memory-chip')).toHaveAttribute('data-memory-state', 'on');
+    await expect(page.locator('[data-account-card="acc-1"] .memory-chip')).toHaveCount(0);
     await page.locator('#disable-all-memory').click();
     await page.locator('#action-dialog button.danger').first().click();
     await expect(page.locator('#memory-panel')).toHaveAttribute('data-memory-risk', 'clear');
-    await expect(page.locator('[data-status-strip="acc-0"] .memory-chip')).toHaveAttribute('data-memory-state', 'off');
+    await expect(page.locator('[data-account-card="acc-0"] .memory-chip')).toHaveCount(0);
     expect(updates).toEqual([['acc-0', false]]);
 
     await page.locator('[data-account-card="acc-0"] [data-action="open-drawer"]').click();

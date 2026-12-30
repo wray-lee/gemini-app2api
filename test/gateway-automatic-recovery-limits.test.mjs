@@ -400,3 +400,21 @@ test('pure refactored units: selectIdleDeadline, planRetry, wirePhase/attemptDis
   assert.notEqual(newlineHint, genericHint);
   assert.equal(toolRecoveryInstruction('INVALID_TOOL_JSON', 'untrusted_reason'), genericHint);
 });
+
+test('AccountPool snapshotAccounts tracks authoritative successes across run, failure, and runTest', async t => {
+  const f = await fixture({ accountCount: 1, turns: ['ok one', Object.assign(new Error('fail'), { code: 'NATIVE_PRECONDITION_REQUIRED', status: 502 }), 'ok test'] });
+  t.after(f.close);
+  f.store.data.settings.autoDeleteConversations = false;
+  f.store.save();
+  const res1 = await f.api('/v1/chat/completions', { method: 'POST', body: { model: 'gemini-helium', messages: [{ role: 'user', content: 'hi' }] } });
+  assert.equal(res1.status, 200);
+  const res2 = await f.api('/v1/chat/completions', { method: 'POST', body: { model: 'gemini-helium', messages: [{ role: 'user', content: 'hi2' }] } });
+  assert.equal(res2.status, 502);
+  const res3 = await f.admin('accounts/acc-0/test', { method: 'POST', body: { model: 'gemini-helium' } });
+  assert.equal(res3.status, 200);
+  const snap = f.app.pool.snapshotAccounts().find(a => a.id === 'acc-0');
+  assert.equal(snap.requests, 3);
+  assert.equal(snap.successes, 2);
+  assert.equal(snap.failures, 1);
+  assert.equal(snap.inFlight, 0);
+});

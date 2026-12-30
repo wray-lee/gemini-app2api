@@ -72,6 +72,8 @@ function sanitizeSettingsSummary(settings) {
     'queueWaitMs',
     'queueMaxPending',
     'downgradeBackoffRetries',
+    'maxRecoveryRetries',
+    'effectiveMaxRecoveryRetries',
     'sessionTtlMs',
     'maxSessions',
     'maxBodyBytes',
@@ -86,8 +88,17 @@ function sanitizeSettingsSummary(settings) {
     'allowRemoteImages',
     'mcpEnabled',
     'nativeYoutubeEnabled',
+    'chatStreamThoughts',
+    'quotaFailoverEnabled',
+    'emptyResponseFailoverEnabled',
+    'automaticRecoveryEnabled',
+    'liveValidationLocked',
   ]) {
     if (typeof settings[key] === 'boolean') out[key] = settings[key];
+  }
+  for (const key of ['defaultReasoningEffort', 'effectiveDefaultReasoningEffort']) {
+    const token = safeToken(settings[key]);
+    if (token) out[key] = token;
   }
   out.hostClass = classifyHost(settings.host);
   out.outboundUserAgentConfigured = Boolean(

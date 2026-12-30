@@ -168,12 +168,11 @@ test("upstream Google 401 errors on account actions never expire admin session o
   await page.locator('#account-drawer [data-subscription="acc-0"] [data-action="refresh-subscription"]').click();
   await expect(page.locator('#account-drawer [data-subscription="acc-0"] [data-subscription-feedback]')).toContainText("SUBSCRIPTION_AUTH_REJECTED");
   await expect(page.locator("#login-form")).toHaveCount(0);
+  await page.locator('#account-drawer [data-provider-model="gemini-helium"] [data-action="test-model"]').click();
+  await expect(page.locator('#account-drawer [data-provider-model="gemini-helium"] [data-model-test-result]')).toHaveText("Fail");
+  await expect(page.locator("#login-form")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.locator("#account-drawer")).toBeHidden();
-
-  await page.locator('[data-account-card="acc-0"] .daily-test [data-action="test-model"]').click();
-  await expect(page.locator('[data-account-card="acc-0"] .daily-test [data-model-test-result]')).toHaveText("Failed");
-  await expect(page.locator("#login-form")).toHaveCount(0);
   await expect(page.locator("#settings-draft-indicator")).toBeVisible();
 
   await route(page, "playground");

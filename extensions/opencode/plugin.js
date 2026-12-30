@@ -14,6 +14,8 @@ export function createGeminiAppOpenCodePlugin(deps = {}) {
       ...deps,
       ...(typeof options?.prefixCache === 'boolean' ? { prefixCache: options.prefixCache } : {}),
       ...(typeof options?.streamThoughts === 'boolean' ? { streamThoughts: options.streamThoughts } : {}),
+      ...(options?.defaultReasoningEffort !== undefined ? { defaultReasoningEffort: options.defaultReasoningEffort } : {}),
+      ...(options?.maxRecoveryRetries !== undefined ? { maxRecoveryRetries: options.maxRecoveryRetries } : {}),
       ...(hostTimeoutMs !== undefined ? { timeoutMs: hostTimeoutMs } : {}),
     });
 

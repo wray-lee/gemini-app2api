@@ -38,7 +38,7 @@ const revealedKeys = new Map();
 const D = { generation: 0, busy: false, returnFocus: null, cleanup: null };
 const OAuth = { attempt: null };
 const TELEMETRY_ERROR_CATEGORIES = ['quota', 'auth', 'precondition', 'transient', 'soft_error', 'protocol', 'other'];
-const editableSettings = ['timeoutMs', 'maxConcurrent', 'maxRequestImages', 'queueWaitMs', 'queueMaxPending', 'downgradeBackoffRetries', 'prefixCacheEnabled', 'autoDeleteConversations', 'continuation', 'allowRemoteImages', 'mcpEnabled', 'nativeYoutubeEnabled', 'sessionTtlMs', 'maxSessions', 'outboundUserAgent'];
+const editableSettings = ['timeoutMs', 'maxConcurrent', 'maxRequestImages', 'queueWaitMs', 'queueMaxPending', 'downgradeBackoffRetries', 'defaultReasoningEffort', 'maxRecoveryRetries', 'chatStreamThoughts', 'quotaFailoverEnabled', 'emptyResponseFailoverEnabled', 'automaticRecoveryEnabled', 'prefixCacheEnabled', 'autoDeleteConversations', 'continuation', 'allowRemoteImages', 'mcpEnabled', 'nativeYoutubeEnabled', 'sessionTtlMs', 'maxSessions', 'outboundUserAgent'];
 
 // Acyclic callback registry populated by higher-level modules at module load time.
 const hooks = {
@@ -59,6 +59,9 @@ const hooks = {
   accountModelChips: () => null,
   poolPulseGrid: () => null,
   reconcileAccountList: () => {},
+  openAccountDrawer: () => {},
+  toggleAccount: () => {},
+  isQuotaRefreshError: () => false,
   bottomDeck: () => null,
 };
 
@@ -445,6 +448,7 @@ function safeError(error) {
     KEY_NOT_FOUND: L('This API key is no longer active.', '此 API 金鑰已失效或已被撤銷。'),
     MCP_DISABLED: L('The MCP endpoint (POST /mcp) is disabled in Settings.', 'MCP 端點（POST /mcp）已在設定中停用。'),
     NATIVE_YOUTUBE_DISABLED: L('Native YouTube analysis (native_youtube) is disabled in Settings.', '原生 YouTube 影片分析（native_youtube）已在設定中停用。'),
+    LIVE_VALIDATION_LOCKED: L('Failover and automatic recovery are locked OFF while GATEWAY_LIVE_VALIDATION=1 is active. Restart without it to enable them.', '目前處於即時驗證模式（GATEWAY_LIVE_VALIDATION=1），故障轉移與自動恢復已鎖定關閉，請移除該環境變數並重啟。', '当前处于实时验证模式（GATEWAY_LIVE_VALIDATION=1），故障转移与自动恢复已锁定关闭，请移除该环境变量并重启。'),
     OAUTH_ACCOUNT_MISMATCH: L('Signed into a different Google account than the one selected. No account was modified; try again with the matching Google account.', '登入了與所選目標不同的 Google 帳戶，系統未作任何變更；請使用對應的 Google 帳戶重試。', '登录了与所选目标不同的 Google 账号，系统未作任何改动；请使用对应的 Google 账号重试。'),
     INVALID_CALLBACK_URL: L('Paste the full http://localhost/... redirect URL (or query string) from the browser address bar after Google sign-in.', '請貼上 Google 登入後瀏覽器網址列的完整 http://localhost/... 重新導向網址（或查詢參數）。', '请粘贴 Google 登录后浏览器地址栏的完整 http://localhost/... 重定向网址（或查询参数）。'),
     INVALID_LOGIN_STATE: L('This callback URL does not match the current sign-in flow. Copy the redirect URL from the latest Google sign-in tab and try again.', '此回呼網址與目前的登入流程不符，請複製最新 Google 登入分頁的重新導向網址再試。', '此回调网址与当前的登录流程不符，请复制最新 Google 登录标签页的重定向网址再试。'),

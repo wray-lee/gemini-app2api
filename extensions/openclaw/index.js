@@ -44,6 +44,13 @@ export const PLUGIN_CONFIG_SCHEMA = Object.freeze({
       description:
         'Stateless prefix caching using in-memory Robin continuation handles (on by default; set to false or GEMINI_OPENCLAW_PREFIX_CACHE=0 to opt out; saves prompt payload bytes and avoids creating a new Gemini history chat on every turn; explicit Neon/Carbon/Helium turns persist in Gemini history, only Auto/mode 6 stay temporaryChat).',
     }),
+    maxRecoveryRetries: Object.freeze({
+      type: 'integer',
+      minimum: 0,
+      maximum: 2,
+      description:
+        'Optional cap on bounded non-transport automatic-recovery retries (tool_protocol, structured_output, empty_response, provider_soft_error, incomplete_response): 0, 1, or 2 (or GEMINI_MAX_RECOVERY_RETRIES). Does not disable transport retries.',
+    }),
   }),
 });
 
@@ -94,7 +101,7 @@ export function buildGeminiAppOpenClawProvider(deps = {}) {
     id: PROVIDER_ID,
     label: PLUGIN_NAME,
     aliases: ['gemini-app2api'],
-    envVars: ['GEMINI_OAUTH_CLIENT_ID', 'GEMINI_OAUTH_CLIENT_SECRET', 'GEMINI_OPENCLAW_PREFIX_CACHE', 'GEMINI_AUTO_DELETE_CONVERSATIONS'],
+    envVars: ['GEMINI_OAUTH_CLIENT_ID', 'GEMINI_OAUTH_CLIENT_SECRET', 'GEMINI_OPENCLAW_PREFIX_CACHE', 'GEMINI_AUTO_DELETE_CONVERSATIONS', 'GEMINI_MAX_RECOVERY_RETRIES'],
     auth: [
       {
         id: 'oauth',

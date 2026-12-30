@@ -16,6 +16,7 @@ import {
   captureFocus,
   ensureVisibleInDrawer,
   restoreFocus,
+  restoreDisplacedAccountFocus,
   keepDrawerFocus,
   accountDisplayName,
   quotaRefreshBlockReason,
@@ -371,34 +372,14 @@ function historyPulse() {
 }
 
 function accountStatusStrip(a) {
-  const eligible = canManageStatus(a), h = eligible ? historyChecks.get(a.id) : null, m = eligible ? memoryChecks.get(a.id) : null;
   const sub = a.subscription;
-  const plan = sub?.source === 'official' && sub.status === 'ok' ? subscriptionLabel(sub) : null;
-  const checkingH = h?.pending || statusScan?.waiting.has(a.id);
-  const checkingM = m?.pending || statusScan?.waiting.has(a.id);
-  const history = !eligible ? L('Skipped', '略過', '跳过') : checkingH ? L('Checking…', '查詢中…', '查询中…')
-    : h?.enabled === false ? L('Off', '已關閉', '已关闭') : h?.enabled === true ? L('On', '已開啟', '已开启')
-    : h?.unconfirmed ? L('Unverified', '未確認', '未确认') : h?.throttled ? L('Wait 30s', '稍後重試', '稍后重试') : h?.failed ? L('Failed', '查詢失敗', '查询失败') : h?.checkedAt ? t('unknown') : L('Check', '查詢', '查询');
-  const historyLabel = L('History: ', '記錄：', '历史：') + history;
-  const historyDetail = h?.errorCode ? ` (${h.errorCode}${h.errorStatus ? ` · HTTP ${h.errorStatus}` : ''})` : '';
-  const memory = !eligible ? L('Skipped', '略過', '跳过') : checkingM ? L('Checking…', '查詢中…', '查询中…')
-    : m?.enabled === false ? L('Off', '已關閉', '已关闭') : m?.enabled === true ? L('On', '已開啟', '已开启')
-    : m?.unconfirmed ? L('Unverified', '未確認', '未确认') : m?.throttled ? L('Wait 30s', '稍後重試', '稍后重试') : m?.failed ? L('Failed', '查詢失敗', '查询失败') : m?.checkedAt ? t('unknown') : L('Check', '查詢', '查询');
-  const memoryLabel = L('Memory: ', '記憶：', '记忆：') + memory;
-  const memoryDetail = m?.errorCode ? ` (${m.errorCode}${m.errorStatus ? ` · HTTP ${m.errorStatus}` : ''})` : '';
+  const checkingPlan = Boolean(subscriptionPending.has(a.id) || statusScan?.waiting.has(a.id));
+  const officialOk = sub?.source === 'official' && sub.status === 'ok';
+  const shortPlan = officialOk ? compactSubscriptionLabel(sub) : (checkingPlan ? '…' : '?');
+  const fullPlan = officialOk ? subscriptionLabel(sub) : (checkingPlan ? L('Checking plan…', '查詢訂閱中…', '查询订阅中…') : L('Plan unknown', '訂閱未確認', '订阅未确认'));
   const planKey = accountSubscriptionKey(a);
   return el('span', { class: 'account-status-strip', 'data-status-strip': a.id },
-    el('span', { class: 'plan-pill', 'data-plan-tier': planKey }, plan || (checkingH ? L('Checking plan…', '查詢訂閱中…', '查询订阅中…') : L('Plan unknown', '訂閱未確認', '订阅未确认'))),
-    btn(historyLabel, () => requestHistory(a.id), {
-      class: 'history-chip', 'data-history-state': h?.enabled === true ? 'on' : h?.enabled === false ? 'off' : 'unknown',
-      'data-action': 'row-history', 'data-id': a.id, disabled: !eligible || Boolean(checkingH || accountBusy() || DEMO),
-      title: (h?.checkedAt ? L('Last checked: ', '上次查詢：', '上次查询：') + date(h.checkedAt) : historyLabel) + historyDetail,
-    }),
-    (m && (typeof m.enabled === 'boolean' || m.pending || m.failed || m.throttled || m.unconfirmed || m.checkedAt)) && btn(memoryLabel, () => requestMemory(a.id), {
-      class: 'memory-chip', 'data-memory-state': m?.enabled === false ? 'off' : m?.enabled === true ? 'on' : 'unknown',
-      'data-action': 'row-memory', 'data-id': a.id, disabled: !eligible || Boolean(checkingM || accountBusy() || DEMO),
-      title: (m?.checkedAt ? L('Last checked: ', '上次查詢：', '上次查询：') + date(m.checkedAt) : memoryLabel) + memoryDetail,
-    }));
+    el('span', { class: 'plan-pill', 'data-plan-tier': planKey, title: fullPlan }, shortPlan));
 }
 
 function paintStatus(id) {
@@ -412,9 +393,9 @@ function paintStatus(id) {
     if (row) row.replaceWith(accountStatusStrip(a));
   }
   $('pool-pulse')?.replaceWith(hooks.poolPulseGrid());
-  hooks.reconcileAccountList?.();
+  hooks.reconcileAccountList?.({ updateStatus: true, targetId: id || null });
   if (S.selectedAccountId && (!id || S.selectedAccountId === id)) hooks.renderAccountDrawer();
-  restoreFocus(saved); keepDrawerFocus(saved);
+  restoreFocus(saved); restoreDisplacedAccountFocus(saved); keepDrawerFocus(saved);
 }
 
 async function requestHistory(id, enabled, batch = false) {
@@ -565,6 +546,19 @@ function subscriptionLabel(s) {
   if (s.promo === 'student') return `${tier} · ${L('Student', '學生優惠', '学生优惠')}`;
   return tier;
 }
+function compactSubscriptionLabel(s) {
+  if (!s || s.status !== 'ok') return '?';
+  const base = ({
+    ultra: 'Ultra',
+    ultra_neon: 'Ultra',
+    pro: 'Pro',
+    plus: 'Plus',
+    free: L('Free', '免費', '免费'),
+  })[s.tier] || '?';
+  if (s.promo === 'jio') return `${base}·Jio`;
+  if (s.promo === 'student') return `${base}·Edu`;
+  return base;
+}
 function accountSubscriptionView(a) {
   const s = a.subscription || {}, pending = subscriptionPending.has(a.id);
   const refreshErr = subscriptionRefreshErrors.get(a.id);
@@ -636,12 +630,16 @@ export {
   memoryPanel,
   historyPulse,
   accountStatusStrip,
+  accountBusy,
+  confirmHistoryChange,
+  confirmMemoryChange,
   scanAccountStatus,
   SUBSCRIPTION_GROUP_ORDER,
   accountSubscriptionKey,
   subscriptionGroupLabel,
   subscriptionTierLabel,
   subscriptionLabel,
+  compactSubscriptionLabel,
   accountSubscriptionView,
   refreshAccountSubscription,
 };

@@ -517,11 +517,12 @@ export function createLocalController({
       if (spawnError || child.exitCode !== null || child.signalCode !== null) fail("SERVER_START_FAILED");
       try {
         const s = await status();
+        const pureLiveValidation =
+          c.quotaFailover !== true &&
+          c.emptyResponseFailover !== true &&
+          c.automaticRecovery !== true;
         if (s.running && s.healthStatus === 200 && s.generalFailoverDisabled &&
-            (c.quotaFailover === true ? s.quotaFailoverEnabled : true) &&
-            (c.emptyResponseFailover === true ? s.emptyResponseFailoverEnabled : true) &&
-            (c.automaticRecovery === true ? s.automaticRecoveryEnabled : true) &&
-            (c.quotaFailover === true || c.emptyResponseFailover === true || c.automaticRecovery === true || s.liveFailoverDisabled))
+            (!pureLiveValidation || s.liveFailoverDisabled))
           return { ...s, started: true };
       } catch {}
       await sleep(100);

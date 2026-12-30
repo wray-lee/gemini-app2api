@@ -2,7 +2,11 @@ import crypto from 'node:crypto';
 import { NativeDirectProvider } from '../../src/native-provider.mjs';
 import { openDirectTurn as defaultOpenDirectTurn } from '../../src/gateway/native-transport.mjs';
 import { createImageBlobCache } from '../../src/gateway/image-upload.mjs';
-import { automaticRecoveryKind as defaultAutomaticRecoveryKind } from '../../src/gateway/automatic-recovery.mjs';
+import {
+  automaticRecoveryKind as defaultAutomaticRecoveryKind,
+  maxAutomaticRecoveryRetries,
+  resolveMaxRecoveryRetriesEnv,
+} from '../../src/gateway/automatic-recovery.mjs';
 import {
   PLUGIN_PRE_OUTPUT_CONTINUATION_FALLBACK_CODES,
   continuationProviderOptions,
@@ -14,6 +18,7 @@ import {
   freeTierEffectiveModel,
   ignoresThinkingInput,
   normalizeChatRequest,
+  resolveDefaultThinkingLevelEnv,
 } from '../../src/openai-contract.mjs';
 import { normalizeOpenCodeModelId } from './models.js';
 import { normalizeMediaParts } from './media.js';
@@ -70,6 +75,8 @@ export function createOpenCodeFetch({
   ssePrefixBufferBytes = DEFAULT_SSE_PREFIX_BUFFER_BYTES,
   streamThoughts = false,
   prefixCache = true,
+  defaultReasoningEffort = undefined,
+  maxRecoveryRetries = undefined,
   continuationCache: providedContinuationCache = null,
   blobCache: providedBlobCache = null,
   autoDeleteConversations = undefined,
@@ -86,6 +93,8 @@ export function createOpenCodeFetch({
       ? (token, turnOpts) => defaultOpenDirectTurn(token, turnOpts, { env })
       : openTurn;
   const prefixCacheEnabled = Boolean(prefixCache);
+  const effectiveDefaultThinkingLevel = resolveDefaultThinkingLevelEnv(env, defaultReasoningEffort);
+  const effectiveMaxRecoveryRetries = resolveMaxRecoveryRetriesEnv(env, maxRecoveryRetries);
   let continuationCache = providedContinuationCache;
   const managedCleanup = providedAutoCleanup
     ? null
@@ -348,7 +357,10 @@ export function createOpenCodeFetch({
             activeCanonicalAuto !== isAuto
           ) {
             continuationTurn?.dispose();
-            activeCanonical = normalizeChatRequest(payload, { allowAutoModel: isAuto });
+            activeCanonical = normalizeChatRequest(payload, {
+              allowAutoModel: isAuto,
+              defaultThinkingLevel: effectiveDefaultThinkingLevel,
+            });
             activeCanonicalModel = effectiveModel;
             activeCanonicalAuto = isAuto;
             activeOwner = owner;
@@ -457,6 +469,7 @@ export function createOpenCodeFetch({
                 includeThoughts: Boolean(streamThoughts),
                 deferToolCalls: true,
                 rejectParallelCallSalvage: true,
+                defaultThinkingLevel: effectiveDefaultThinkingLevel,
                 signal,
                 recoveryCode,
                 recoveryReason,
@@ -500,7 +513,7 @@ export function createOpenCodeFetch({
               continue;
             }
             const kind = automaticRecoveryKind(err, payload.model, { allowAutoModel: isAuto });
-            const maxRetries = kind === 'tool_protocol' || kind === 'structured_output' ? 2 : 1;
+            const maxRetries = maxAutomaticRecoveryRetries(kind, effectiveMaxRecoveryRetries);
             if (kind && kind !== 'quota' && attempts < maxRetries) {
               attempts++;
               recoveryCode = err.code;

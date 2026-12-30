@@ -2,6 +2,21 @@
 
 Release notes for Gemini App2API.
 
+## 1.23.0 — 2026-12-30
+
+### Admin Panel V2 Compact Multi-Column Account Cards with Live Request Counts, Hot-Swappable Runtime Settings, Opt-In Quota-Saving Controls (#85), and `native_tool_report_reason` Error Signaling (#86) (`gemini-app2api@1.23.0`, `pi-gemini-app@0.1.41`, `openclaw-gemini-app@0.1.36`, `opencode-gemini-app@0.1.35`, `mcp-gemini-app@0.2.8`, `gemini-app-cli@0.1.25`, `agy-gemini-app@0.3.6`)
+
+- **Admin Panel V2 High-Contrast 4-Row Multi-Column Account Cards & Authoritative Success/Fail Counts** (`src/admin-v2/{account-cards.js,accounts.js,account-privacy.js,state.js,demo.js,styles.css}`, `src/gateway/{pool.mjs,app.mjs}`, `docs/ARCHITECTURE.md`):
+  - Replaced single-column account strips with a responsive multi-column grid (3 columns on `1440px` desktop, 2 on tablet, 1 on mobile) featuring elevated card contrast, a recessed 2-column `Now` / `Week` quota box with 6px progress bars and compact reset countdowns, inline model verification chips + live `OK %` / readiness pills, exception-only alerts (`Sign in again`, `ToS err`, `Cooldown`, `History OFF`, `Memory ON`, `Excluded`, `Quota err`), and Drawer-only secondary details (`Test`, Terms, observation timestamps, healthy privacy controls).
+  - Added authoritative per-account `stat.successes` tracking in `AccountPool` across `run`, `runTest`, and `benignPostIdle`, displayed on every card alongside failures, active concurrency (`⚡ n/2`), and cumulative output volume (`formatBytes`).
+- **Hot-Swappable Admin Panel V2 Runtime Settings & Read-Only Startup Runtime Facts** (`src/gateway/{settings-schema.mjs,state.mjs,admin-routes.mjs,app.mjs}`, `src/admin-v2/{views.js,state.js,demo.js,styles.css}`, `scripts/internal-server.mjs`, `docs/ARCHITECTURE.md`):
+  - Extracted `src/gateway/settings-schema.mjs` and moved 6 high-frequency runtime knobs into Admin Settings with immediate live-hot-swap (`defaultReasoningEffort`, `maxRecoveryRetries`, `chatStreamThoughts`, `quotaFailoverEnabled`, `emptyResponseFailoverEnabled`, `automaticRecoveryEnabled`) following `Admin saved > startup env > default` precedence, guarded by `409 LIVE_VALIDATION_LOCKED` during live-validation locks.
+  - Added a read-only, strictly sanitized `runtimeFacts` table surfacing startup-only env parameters (network, transport timeouts, prefix cache TTL/caps, continuation limits) without exposing secrets or raw User-Agent strings.
+- **Opt-In Quota-Saving Controls & Direct Bridge Prefix-Cache Diagnostics (Fixes #85 — thanks `@WhiCCX0`)** (`src/gateway/{environment.mjs,chat-execution.mjs,pool.mjs,automatic-recovery.mjs,app.mjs}`, `extensions/mcp/direct-bridge.js`, `.env.example`, `docs/{API_SUPPORT,OPERATIONS}.md`):
+  - Added `GEMINI_DEFAULT_REASONING_EFFORT` (`defaultReasoningEffort`) to lower default thinking effort on requests that omit explicit reasoning effort, `GEMINI_MAX_RECOVERY_RETRIES` (`maxRecoveryRetries`) to cap non-transport automatic recovery retries, and `X-Gemini-Prefix-Cache` / `X-Gemini-Prefix-Cache-Reason` diagnostic headers on Direct Bridge responses.
+- **Sanitized `error.native_tool_report_reason` on OpenCode JSON & SSE Errors (Fixes #86 — thanks `@WhiCCX0`)** (`extensions/opencode/{fetch-http,fetch-sse,fetch}.js`, `src/gateway/native-tool-guidance.mjs`):
+  - Exposed allowlisted `error.native_tool_report_reason` (`unexpected_tool`, `unverified_report`, `report_limit`, `invalid_report`) on `UNSUPPORTED_NATIVE_TOOL_REPORT` JSON responses and post-commit SSE error frames so downstream agents can programmatically distinguish unsupported built-in tool invocations from unverified/invalid status reports.
+
 ## 1.22.0 — 2026-12-29
 
 ### Omni 1.2 Multi-Reference Video Generation (#84), Explicit Search Grounding Verification (`grounding_verified`) (#83), `ListConversationsRequest` Native ToS Metadata Fix, Static GitHub Pages Live Demo, Automated MCP Registry OIDC Publishing, and Full Roll-Up of Extension Fixes (#71–#74, #81, #82) (`gemini-app2api@1.22.0`, `pi-gemini-app@0.1.40`, `openclaw-gemini-app@0.1.35`, `opencode-gemini-app@0.1.34`, `mcp-gemini-app@0.2.7`, `gemini-app-cli@0.1.24`, `agy-gemini-app@0.3.5`)

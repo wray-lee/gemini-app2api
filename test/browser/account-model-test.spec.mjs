@@ -35,7 +35,12 @@ test('compact account model buttons send once to the selected account, show OK/F
     expect(tokens).toEqual(['acc-0', 'acc-0']); expect(f.seen).toHaveLength(2);
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
-    await expect(page.locator('[data-account-card="acc-1"] [data-action="test-model"]').first()).toBeDisabled();
+    await expect(card.locator('[data-stat="successes"]')).toContainText('1');
+    await expect(card.locator('[data-stat="failures"]')).toContainText('1');
+    await page.locator('[data-account-card="acc-1"] [data-action="open-drawer"]').click();
+    await expect(drawer.locator('[data-provider-model="gemini-helium"] [data-action="test-model"]')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
     expect((await f.admin('accounts/acc-1/test', { method: 'POST', body: { model: 'gemini-helium' } })).status).toBe(403);
     expect((await f.request('/admin/api/accounts/acc-0/test', { method: 'POST', body: { model: 'gemini-helium' } })).status).toBe(403);
     expect(tokens).toEqual(['acc-0', 'acc-0']);
@@ -44,7 +49,7 @@ test('compact account model buttons send once to the selected account, show OK/F
     await expect(page.locator('#action-dialog')).not.toBeVisible();
     await expect(card.locator('[data-action="toggle-account"]')).toHaveText('Disable');
     await expect(card).toBeVisible();
-    expect((await card.boundingBox()).height).toBeLessThan(500);
+    expect((await card.boundingBox()).height).toBeLessThan(220);
     expect(errors).toEqual([]);
   } finally { await f.close(); }
 });

@@ -25,8 +25,8 @@ for (const width of [390, 1440]) test(`quota semantics preserve provenance, date
     await page.goto(f.base + '/admin/');
     await page.locator('#admin-password').fill(PASSWORD); await page.locator('#login-submit').click();
     await expect(page.locator('[data-page="accounts"]')).toBeVisible();
-    await expect(page.locator('[data-daily-quota="acc-0"] [data-slot="current"]')).toContainText('Unknown');
-    await expect(page.locator('[data-daily-quota="acc-0"] [data-slot="weekly"]')).toContainText('Unknown');
+    await expect(page.locator('[data-daily-quota="acc-0"] [data-slot="current"] .daily-value')).toHaveText('—');
+    await expect(page.locator('[data-daily-quota="acc-0"] [data-slot="weekly"] .daily-value')).toHaveText('—');
     await page.locator('[data-account-card="acc-0"] [data-action="open-drawer"]').click();
     const q = page.locator('#account-drawer [data-quota="acc-0"]');
     await expect(q.locator('[data-quota-percent]')).toHaveText(['0%', '25%', '37%', 'Not supplied']);

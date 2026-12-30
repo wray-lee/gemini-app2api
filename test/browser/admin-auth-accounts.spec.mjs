@@ -358,7 +358,7 @@ for (const width of [390, 1440]) {
     await login(page, f);
     const card = page.locator('[data-account-card="acc-0"]');
     const drawer = page.locator("#account-drawer");
-    await expect(card.locator('[data-slot="current"]')).toContainText("Unknown");
+    await expect(card.locator('[data-slot="current"] .daily-value')).toHaveText("—");
 
     await page.locator('[data-account-card="acc-0"] [data-action="open-drawer"]').click();
     await expect(drawer).toBeVisible();

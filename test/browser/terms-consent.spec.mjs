@@ -7,7 +7,11 @@ async function signIn(page, f, lang = 'en') {
   await page.locator('#admin-password').fill(PASSWORD); await page.locator('#login-submit').click();
   await expect(page.locator('[data-page="accounts"]')).toBeVisible();
 }
-const row = (page, id = 'acc-0') => page.locator(`[data-account-terms="${id}"]`);
+const openDrawer = async (page, id = 'acc-0') => {
+  await page.locator(`[data-account-card="${id}"] [data-action="open-drawer"]`).click();
+  await expect(page.locator('#account-drawer')).toBeVisible();
+};
+const row = (page, id = 'acc-0') => page.locator(`#account-drawer [data-account-terms="${id}"]`);
 const accept = (page, id = 'acc-0') => row(page, id).locator('[data-action="accept-terms"]');
 
 for (const optedIn of [false, true]) test(`login consent ${optedIn}: exact payload, captured choice, receipt and reset`, async ({ page }) => {
@@ -31,6 +35,7 @@ for (const optedIn of [false, true]) test(`login consent ${optedIn}: exact paylo
     await expect(page.locator('#account-onboarding-note')).toContainText(optedIn ? 'terms completed' : 'No terms acceptance was requested');
     await expect(page.locator('#login-accept-terms')).not.toBeChecked();
     const id = f.store.data.accounts.at(-1).id;
+    await openDrawer(page, id);
     await expect(row(page, id)).toContainText(optedIn ? 'Acceptance recorded' : 'Not confirmed');
     expect(f.seen).toHaveLength(0);
   } finally { await f.close(); }
@@ -55,7 +60,7 @@ test('manual acceptance requires separate confirmation, is selected-only, persis
   const f = await fixture({ termsAccept: async () => { calls++; return { status: 'accepted', version: 9, acceptedAt: new Date().toISOString() }; } });
   page.on('request', r => { if (r.url().endsWith('/terms/accept')) posts.push(r.postDataJSON()); });
   try {
-    await signIn(page, f); await expect(row(page)).toContainText('Not confirmed');
+    await signIn(page, f); await openDrawer(page); await expect(row(page)).toContainText('Not confirmed');
     await expect(row(page).locator('a')).toHaveAttribute('href', 'https://gemini.google.com/');
     await accept(page).click(); await expect(page.locator('#dialog-title')).toHaveText('Accept Gemini terms for this account?');
     expect(calls).toBe(0); await page.locator('#dialog-cancel').click(); expect(posts).toEqual([]);
@@ -72,10 +77,13 @@ test('manual failure shows a non-accepted status and can be retried explicitly',
   let calls = 0;
   const f = await fixture({ termsAccept: async () => { if (++calls === 1) throw Object.assign(Error('synthetic only'), { code: 'TOS_UPSTREAM_REJECTED', status: 502 }); return { status: 'accepted', version: 9, acceptedAt: new Date().toISOString() }; } });
   try {
-    await signIn(page, f); await accept(page).click(); await page.locator('#dialog-confirm').click();
+    await signIn(page, f); await openDrawer(page); await accept(page).click(); await page.locator('#dialog-confirm').click();
     await expect(page.locator('#dialog-error')).toContainText('TOS_UPSTREAM_REJECTED');
-    await expect(row(page)).toContainText('Acceptance failed'); expect(calls).toBe(1);
+    await expect(row(page)).toContainText('Acceptance failed');
+    await expect(page.locator('[data-account-card="acc-0"] [data-alert="terms-error"]')).toBeVisible();
+    expect(calls).toBe(1);
     await page.locator('#dialog-confirm').click(); await expect(row(page)).toContainText('Acceptance recorded');
+    await expect(page.locator('[data-account-card="acc-0"] [data-alert="terms-error"]')).toHaveCount(0);
     expect(calls).toBe(2); expect(f.seen).toHaveLength(0);
   } finally { await f.close(); }
 });
@@ -87,12 +95,17 @@ for (const lang of ['en', 'zh-HK']) test(`terms controls at 390px in ${lang}: to
     await page.locator('.terms-help').focus(); await expect(page.locator('[role="tooltip"]')).toBeVisible();
     await expect(page.locator('[role="tooltip"]')).toContainText(lang === 'en' ? 'requires accepted terms' : '未接受 Gemini 條款就無法使用');
     const tip = await page.locator('[role="tooltip"]').boundingBox(); expect(tip.x).toBeGreaterThanOrEqual(0); expect(tip.x + tip.width).toBeLessThanOrEqual(390);
+    await openDrawer(page);
     await expect(row(page)).toContainText(lang === 'en' ? 'Not confirmed' : '未確認');
     await accept(page).click(); await expect(page.locator('#dialog-description')).toContainText(lang === 'en' ? 'not a model request' : '不會發送模型請求');
-    await page.locator('#dialog-cancel').click(); await page.locator('#theme-toggle').click();
+    await page.locator('#dialog-cancel').click();
+    await page.keyboard.press('Escape');
+    await page.locator('#theme-toggle').click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    const termsBox = await row(page).boundingBox(), detailsBox = await page.locator('[data-account-card="acc-0"] [data-action="open-drawer"]').boundingBox();
-    expect(detailsBox.y).toBeGreaterThanOrEqual(termsBox.y + termsBox.height - 1);
+    await openDrawer(page);
+    const termsBox = await row(page).boundingBox();
+    expect(termsBox.x).toBeGreaterThanOrEqual(0);
+    expect(termsBox.x + termsBox.width).toBeLessThanOrEqual(390);
     expect(errors).toEqual([]); expect(f.seen).toHaveLength(0);
   } finally { await f.close(); }
 });
@@ -102,6 +115,7 @@ test('demo terms acceptance is synthetic and network-free', async ({ page }) => 
   page.on('request', r => { if (r.method() !== 'GET') mutations.push(r.url()); });
   try {
     await page.goto(f.base + '/admin/?demo=1'); await expect(page.locator('#login-accept-terms')).not.toBeChecked();
+    await openDrawer(page, 'acct_primary');
     await accept(page, 'acct_primary').click(); await expect(page.locator('#action-dialog')).toContainText('Synthetic demo only');
     await page.locator('#dialog-confirm').click(); await expect(row(page, 'acct_primary')).toContainText('Acceptance recorded');
     expect(mutations).toEqual([]); expect(f.seen).toHaveLength(0);

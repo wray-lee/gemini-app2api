@@ -5,13 +5,20 @@ import crypto from "node:crypto";
 import * as protocol from "../native-provider.mjs";
 import {
   resolveNativeSearchMaxPromptBytes,
+  resolveDefaultThinkingLevelEnv,
   MODEL_MODES,
   temporaryChatForMode,
 } from "../openai-contract.mjs";
-import { resolvePromptToolLimits } from "../prompt-tool-schema.mjs";
+import { PROMPT_TOOL_LIMITS, resolvePromptToolLimits } from "../prompt-tool-schema.mjs";
 import { Security } from "./security.mjs";
 import { createUpdateChecker } from "./update-check.mjs";
-import { openDirectTurn } from "./native-transport.mjs";
+import {
+  openDirectTurn,
+  DEFAULT_HTTP2_PING_INTERVAL_MS,
+  HTTP2_PING_INTERVAL_ENV,
+  parseHttp2PingIntervalEnv,
+} from "./native-transport.mjs";
+import { resolveMaxRecoveryRetriesEnv } from "./automatic-recovery.mjs";
 import {
   clearRuntimeOutboundUserAgent,
   resolveOutboundUserAgent,
@@ -88,6 +95,7 @@ const assets = new Map([
   ["/admin/state.js", "state.js"],
   ["/admin/demo.js", "demo.js"],
   ["/admin/account-privacy.js", "account-privacy.js"],
+  ["/admin/account-cards.js", "account-cards.js"],
   ["/admin/accounts.js", "accounts.js"],
   ["/admin/requests.js", "requests.js"],
   ["/admin/views.js", "views.js"],
@@ -110,10 +118,12 @@ export function createGateway({
   pollVideoTurn = defaultPollVideoTurn,
   videoPollIntervalMs,
   allowFailover = true,
-  allowQuotaFailover = false,
-  allowEmptyResponseFailover = false,
-  allowAutomaticRecovery = false,
+  allowQuotaFailover = undefined,
+  allowEmptyResponseFailover = undefined,
+  allowAutomaticRecovery = undefined,
   allowPersistentChat = false,
+  defaultReasoningEffort = undefined,
+  maxRecoveryRetries = undefined,
   routingAccountIds = null,
   probeHosts = null,
   secureCookies = false,
@@ -133,7 +143,7 @@ export function createGateway({
   downgradeBackoffScheduleMs = DEFAULT_DOWNGRADE_BACKOFF_SCHEDULE_MS,
   downgradeBackoffJitter = 0.15,
   nativeSearchMaxPromptBytes = undefined,
-  chatStreamThoughts = false,
+  chatStreamThoughts = undefined,
   prefixCacheLimits = undefined,
   toolLimits = undefined,
 } = {}) {
@@ -144,7 +154,7 @@ export function createGateway({
   if (provider && provider.persistentChat === true && !allowPersistentChat) {
     throw fault("PROVIDER_PERSISTENT_CHAT_MISMATCH");
   }
-  if (typeof chatStreamThoughts !== "boolean") {
+  if (chatStreamThoughts !== undefined && typeof chatStreamThoughts !== "boolean") {
     throw fault("INVALID_CHAT_STREAM_THOUGHTS", 400);
   }
   const effectiveNativeSearchMaxPromptBytes = resolveNativeSearchMaxPromptBytes(
@@ -161,9 +171,83 @@ export function createGateway({
     throw fault("INVALID_DOWNGRADE_BACKOFF_RETRIES");
   }
   const hasStoredSetting = (key) => Object.hasOwn(store.data?.settings || {}, key);
+  const startupQuotaFailover = allowQuotaFailover ?? store.quotaFailoverDefault;
+  const startupEmptyResponseFailover = allowEmptyResponseFailover ?? store.emptyResponseFailoverDefault;
+  const startupAutomaticRecovery = allowAutomaticRecovery ?? store.automaticRecoveryDefault;
+  const liveValidationLocked =
+    allowFailover === false &&
+    startupQuotaFailover !== true &&
+    startupEmptyResponseFailover !== true &&
+    startupAutomaticRecovery !== true;
   const liveQueueWaitMs = () => (queueWaitMs !== undefined && !hasStoredSetting("queueWaitMs") ? queueWaitMs : store.settings().queueWaitMs);
   const liveQueueMaxPending = () => (queueMaxPending !== undefined && !hasStoredSetting("queueMaxPending") ? queueMaxPending : store.settings().queueMaxPending);
   const liveDowngradeBackoffRetries = () => (downgradeBackoffRetries !== undefined && !hasStoredSetting("downgradeBackoffRetries") ? downgradeBackoffRetries : store.settings().downgradeBackoffRetries);
+  const liveChatStreamThoughts = () =>
+    hasStoredSetting("chatStreamThoughts")
+      ? store.settings().chatStreamThoughts === true
+      : chatStreamThoughts !== undefined
+        ? chatStreamThoughts === true
+        : store.settings().chatStreamThoughts === true;
+  const liveQuotaFailover = () =>
+    liveValidationLocked
+      ? false
+      : hasStoredSetting("quotaFailoverEnabled")
+        ? store.settings().quotaFailoverEnabled === true
+        : startupQuotaFailover !== undefined
+          ? startupQuotaFailover === true
+          : store.settings().quotaFailoverEnabled === true;
+  const liveEmptyResponseFailover = () =>
+    liveValidationLocked
+      ? false
+      : hasStoredSetting("emptyResponseFailoverEnabled")
+        ? store.settings().emptyResponseFailoverEnabled === true
+        : startupEmptyResponseFailover !== undefined
+          ? startupEmptyResponseFailover === true
+          : store.settings().emptyResponseFailoverEnabled === true;
+  const liveAutomaticRecovery = () =>
+    liveValidationLocked
+      ? false
+      : hasStoredSetting("automaticRecoveryEnabled")
+        ? store.settings().automaticRecoveryEnabled === true
+        : startupAutomaticRecovery !== undefined
+          ? startupAutomaticRecovery === true
+          : store.settings().automaticRecoveryEnabled === true;
+  const liveDefaultThinkingLevel = () => {
+    const storedEffort = hasStoredSetting("defaultReasoningEffort")
+      ? String(store.settings().defaultReasoningEffort || "").trim().toLowerCase()
+      : "";
+    if (storedEffort) return resolveDefaultThinkingLevelEnv(process.env, storedEffort);
+    return resolveDefaultThinkingLevelEnv(process.env, defaultReasoningEffort);
+  };
+  const THINKING_LEVEL_LABELS = Object.freeze({ 0: "none", 1: "low", 2: "high", 4: "medium" });
+  const VALID_EFFORT_LABELS = new Set(["none", "minimal", "low", "medium", "high", "xhigh"]);
+  const liveEffectiveDefaultReasoningEffort = () => {
+    for (const candidate of [
+      hasStoredSetting("defaultReasoningEffort") ? store.settings().defaultReasoningEffort : "",
+      defaultReasoningEffort,
+      process.env.GEMINI_DEFAULT_REASONING_EFFORT,
+    ]) {
+      if (typeof candidate === "string") {
+        const trimmed = candidate.trim().toLowerCase();
+        if (VALID_EFFORT_LABELS.has(trimmed)) return trimmed;
+        if (trimmed === "off") return "none";
+      }
+    }
+    return THINKING_LEVEL_LABELS[liveDefaultThinkingLevel()] || "high";
+  };
+  const liveMaxRecoveryRetries = () => {
+    if (hasStoredSetting("maxRecoveryRetries") && store.settings().maxRecoveryRetries !== null) {
+      return store.settings().maxRecoveryRetries;
+    }
+    return resolveMaxRecoveryRetriesEnv(process.env, maxRecoveryRetries);
+  };
+  const resolvedHttp2PingIntervalMs = (() => {
+    try {
+      return parseHttp2PingIntervalEnv(process.env[HTTP2_PING_INTERVAL_ENV]) ?? DEFAULT_HTTP2_PING_INTERVAL_MS;
+    } catch {
+      return DEFAULT_HTTP2_PING_INTERVAL_MS;
+    }
+  })();
   const normalizedProbeHosts = parseProbeHosts(probeHosts);
   const startedAt = Date.now(),
     requests = [],
@@ -283,9 +367,14 @@ export function createGateway({
   const pool = new AccountPool(accounts, {
     settings: () => store.settings(),
     allowFailover,
-    allowQuotaFailover,
-    allowEmptyResponseFailover,
-    allowAutomaticRecovery,
+    allowQuotaFailover: liveQuotaFailover(),
+    allowEmptyResponseFailover: liveEmptyResponseFailover(),
+    allowAutomaticRecovery: liveAutomaticRecovery(),
+    getAllowQuotaFailover: liveQuotaFailover,
+    getAllowEmptyResponseFailover: liveEmptyResponseFailover,
+    getAllowAutomaticRecovery: liveAutomaticRecovery,
+    maxRecoveryRetries: liveMaxRecoveryRetries(),
+    getMaxRecoveryRetries: liveMaxRecoveryRetries,
     downgradeBackoffRetries: liveDowngradeBackoffRetries(),
     getDowngradeBackoffRetries: liveDowngradeBackoffRetries,
     downgradeBackoffScheduleMs,
@@ -356,16 +445,40 @@ export function createGateway({
   if (store.settings().outboundUserAgent) {
     syncOutboundUserAgent(store.settings().outboundUserAgent);
   }
-  const effectiveSettings = () => ({
-    ...store.settings(),
-    effectiveOutboundUserAgent: resolveOutboundUserAgent(),
-    queueWaitMs: liveQueueWaitMs(),
-    queueMaxPending: liveQueueMaxPending(),
-    downgradeBackoffRetries: liveDowngradeBackoffRetries(),
-    ...(server.listening
-      ? { port: server.address().port, host: server.address().address }
-      : {}),
-  });
+  const effectiveSettings = () => {
+    const pcSnap = continuationCache.snapshot({ enabled: store.settings().prefixCacheEnabled === true });
+    const activeToolLimits = effectiveToolLimits ?? PROMPT_TOOL_LIMITS;
+    const rp = pool.routingPolicy();
+    return {
+      ...store.settings(),
+      effectiveOutboundUserAgent: resolveOutboundUserAgent(),
+      effectiveDefaultReasoningEffort: liveEffectiveDefaultReasoningEffort(),
+      effectiveMaxRecoveryRetries: liveMaxRecoveryRetries(),
+      chatStreamThoughts: liveChatStreamThoughts(),
+      quotaFailoverEnabled: liveQuotaFailover(),
+      emptyResponseFailoverEnabled: liveEmptyResponseFailover(),
+      automaticRecoveryEnabled: liveAutomaticRecovery(),
+      liveValidationLocked,
+      queueWaitMs: liveQueueWaitMs(),
+      queueMaxPending: liveQueueMaxPending(),
+      downgradeBackoffRetries: liveDowngradeBackoffRetries(),
+      runtimeFacts: {
+        prefixCacheMaxEntries: pcSnap.maxEntries,
+        prefixCacheMaxPerOwner: pcSnap.maxEntriesPerOwner,
+        prefixCacheIdleTtlMinutes: Math.round((pcSnap.idleTtlMs ?? 3600000) / 60000),
+        prefixCacheMaxAgeMinutes: Math.round((pcSnap.maxAgeMs ?? 10800000) / 60000),
+        maxTools: activeToolLimits.tools,
+        maxToolDeclarationBytes: activeToolLimits.declarationBytes,
+        nativeSearchMaxPromptBytes: effectiveNativeSearchMaxPromptBytes,
+        http2PingIntervalMs: resolvedHttp2PingIntervalMs,
+        routingPolicyMode: rp.mode,
+        configuredAccountCount: rp.configuredAccountCount,
+      },
+      ...(server.listening
+        ? { port: server.address().port, host: server.address().address }
+        : {}),
+    };
+  };
   const ready = () =>
     !closing &&
     !!store.data.profile &&
@@ -400,7 +513,7 @@ export function createGateway({
       quotaFailoverEnabled: pool.allowQuotaFailover,
       emptyResponseFailoverEnabled: pool.allowEmptyResponseFailover,
       automaticRecoveryEnabled: pool.allowAutomaticRecovery,
-      requestResumption: { enabled: allowAutomaticRecovery, ...resumption.snapshot() },
+      requestResumption: { enabled: pool.allowAutomaticRecovery, ...resumption.snapshot() },
       trafficShaping: {
         queueEnabled: admission.enabled(),
         downgradeBackoffRetries: pool.downgradeBackoffRetries,
@@ -443,7 +556,8 @@ export function createGateway({
   };
   const { execute, normalizeGatewayBody, assertPromptByteLimit } = createChatExecutor({
     ...sharedCtx, nativeDiagnostic, effectiveNativeSearchMaxPromptBytes,
-    effectiveToolLimits, chatStreamThoughts, keepaliveHeadersDelayMs,
+    effectiveToolLimits, getDefaultThinkingLevel: liveDefaultThinkingLevel,
+    getChatStreamThoughts: liveChatStreamThoughts, keepaliveHeadersDelayMs,
     persistentLedger, persistentDispatch,
   });
   const { executeImageGeneration, executeMusicGeneration, executeVideoGeneration } = createMediaExecutor({
@@ -454,18 +568,19 @@ export function createGateway({
   const handleAdminRoute = createAdminRouteHandler({
     ...sharedCtx, quotaRefreshJobs, checkUpdates, listAllConversations, clearAllConversations,
     auditEvent, invalidateProviderSessions, syncOutboundUserAgent, effectiveSettings, overview, execute,
+    liveValidationLocked,
   });
   const handleOpenAiRoute = createOpenAiRouteHandler({
-    ...sharedCtx, resumption, allowAutomaticRecovery, assertPromptByteLimit,
+    ...sharedCtx, resumption, getAllowAutomaticRecovery: liveAutomaticRecovery, assertPromptByteLimit,
     normalizeGatewayBody, execute, executeImageGeneration, executeMusicGeneration,
     executeVideoGeneration,
   });
   const handleAnthropicRoute = createAnthropicRouteHandler({
-    ...sharedCtx, resumption, allowAutomaticRecovery, assertPromptByteLimit,
+    ...sharedCtx, resumption, getAllowAutomaticRecovery: liveAutomaticRecovery, assertPromptByteLimit,
     normalizeGatewayBody, execute,
   });
   const handleGeminiRoute = createGeminiRouteHandler({
-    ...sharedCtx, resumption, allowAutomaticRecovery, assertPromptByteLimit,
+    ...sharedCtx, resumption, getAllowAutomaticRecovery: liveAutomaticRecovery, assertPromptByteLimit,
     normalizeGatewayBody, execute,
   });
   const handleMcpHttp = createMcpHttpHandler({
