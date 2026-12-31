@@ -205,6 +205,7 @@ export function errorPayload(error) {
       message: terminal ? 'Generation ended without output. Gateway recovery is exhausted; this turn has failed.'
         : code === 'MALFORMED_TOOL_CALL' && toolProtocolReason === 'hallucinated_caller_result' ? `${code}: upstream emitted a synthetic caller tool result marker. No tool call was released.`
         : code === 'MALFORMED_TOOL_CALL' && toolProtocolReason ? `${code}: invalid ${toolProtocolReason} layout. No tool call was released.`
+        : code === 'TOOL_CALL_LIMIT' ? 'TOOL_CALL_LIMIT: upstream emitted more than 32 tool calls in a single turn. No tool call was released.'
         : code === 'UNSUPPORTED_PARAMETER' && param ? `UNSUPPORTED_PARAMETER: ${param}`
         : code === 'UNSUPPORTED_MODEL' ? (typeof error?.publicMessage === 'string' && error.publicMessage.length > 0 ? `${code}: ${error.publicMessage}` : `UNSUPPORTED_MODEL: supported models are ${protocol.NATIVE_MODELS.join(', ')} (alias: gemini-argon -> gemini-neon)`)
         : code === 'NATIVE_UPSTREAM_UNAVAILABLE' ? 'NATIVE_UPSTREAM_UNAVAILABLE: upstream Google service temporarily unavailable (HTTP 503 / gRPC UNAVAILABLE)'

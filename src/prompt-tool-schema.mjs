@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 export const DEFAULT_MAX_PROMPT_TOOLS = 256;
 export const MIN_PROMPT_TOOLS = 1;
 export const MAX_PROMPT_TOOLS = 512;
@@ -461,6 +463,25 @@ export function validatePromptToolArguments(value, schema) {
     checkSchema(schema);
   }
   return validateValueAgainstSchema(value, schema, 'TOOL_ARGUMENT_SCHEMA_MISMATCH', 'Tool arguments do not match schema');
+}
+
+export const SAFE_TOOL_CALL_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
+export const MAX_TOOL_CALL_ID_BYTES = 65536;
+
+/** Normalize a historical tool-call ID across OpenAI, Responses, Anthropic, and Gemini.
+ * Standard safe IDs pass through unchanged (idempotent); non-standard non-empty strings
+ * such as LiteLLM `call_<uuid>__thought__<base64>` signatures map deterministically to
+ * a compact 33-char `call_ext_<24hex>` identifier so pairing and prefix-cache keys remain
+ * stable without dumping multi-kilobyte base64 blobs into the model prompt. */
+export function normalizeToolCallId(value, param = null) {
+  if (typeof value !== 'string' || !value.trim() || !value.isWellFormed() || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw error('INVALID_TOOL_CALL_ID', 'INVALID_TOOL_CALL_ID', 400, param);
+  }
+  if (SAFE_TOOL_CALL_ID_RE.test(value)) return value;
+  if (Buffer.byteLength(value, 'utf8') > MAX_TOOL_CALL_ID_BYTES) {
+    throw error('INVALID_TOOL_CALL_ID', 'INVALID_TOOL_CALL_ID', 400, param);
+  }
+  return 'call_ext_' + crypto.createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 24);
 }
 
 /** Validate parsed structured output JSON against a bounded JSON Schema. */

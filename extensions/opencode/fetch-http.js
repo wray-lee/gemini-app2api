@@ -134,6 +134,9 @@ function explainOpenCodeError(code, error) {
   if (code === 'NATIVE_UPSTREAM_UNAVAILABLE') {
     return `Google Gemini upstream service is temporarily unavailable${attempts}.`;
   }
+  if (code === 'TOOL_CALL_LIMIT') {
+    return `Gemini emitted more than 32 tool calls in a single turn${attempts}.`;
+  }
   if (TOOL_ERRORS.has(code)) {
     const reason = error?.toolProtocolReason ?? error?.nativeEvidence?.toolProtocolReason;
     const detail = TOOL_JSON_REASONS.includes(reason) ? `: ${reason}` : '';

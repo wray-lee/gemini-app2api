@@ -17,6 +17,7 @@ import {
   MAX_STDIN_SEARCH_BYTES,
   MAX_SYSTEM_FILE_BYTES,
   loadAttachedTextFiles,
+  partitionAttachedFiles,
   loadResponseFormatFromSchemaArg,
   readPipedStdin,
   readRegularFileBounded,
@@ -26,7 +27,8 @@ import {
 export async function handleAsk({ parsed, handlers, stdin, stdout, stderr, signal, streamState }) {
   const positionalPrompt = parsed.positionals.join(' ').trim();
   const pipedText = (await readPipedStdin(stdin, MAX_STDIN_ASK_BYTES, { signal })).trim();
-  const attachedFilesBlock = loadAttachedTextFiles(parsed.files);
+  const { inlineTextEntries, mediaFiles } = partitionAttachedFiles(parsed.files);
+  const attachedFilesBlock = loadAttachedTextFiles(inlineTextEntries);
   const basePrompt = positionalPrompt && pipedText
     ? `${positionalPrompt}\n\n${pipedText}`
     : positionalPrompt || pipedText;
@@ -53,18 +55,23 @@ export async function handleAsk({ parsed, handlers, stdin, stdout, stderr, signa
       ...(system !== undefined ? { system } : {}),
       ...(parsed.model !== undefined ? { model: parsed.model } : {}),
       ...(parsed.thinking !== undefined ? { thinking_level: parseThinkingArg(parsed.thinking) } : {}),
+      ...(mediaFiles.length ? { files: buildImageArgs(mediaFiles) } : {}),
       ...(parsed.images.length ? { images: buildImageArgs(parsed.images) } : {}),
       ...(parsed.documents.length ? { documents: buildImageArgs(parsed.documents) } : {}),
     };
     let imageCache;
     let normalizedAsk;
     const hasAsyncLoaders =
+      (mediaFiles.length && typeof handlers.loadLocalOrInlineFilePartsAsync === 'function') ||
       (parsed.images.length && typeof handlers.loadLocalOrInlineImagePartsAsync === 'function') ||
       (parsed.documents.length && typeof handlers.loadLocalOrInlineDocumentPartsAsync === 'function');
     if (hasAsyncLoaders) {
-      normalizeAskGeminiArgs(askArgs, { allowedModels, loadImages: () => [], loadDocuments: () => [], deferThinking: true });
+      normalizeAskGeminiArgs(askArgs, { allowedModels, loadFiles: () => [], loadImages: () => [], loadDocuments: () => [], deferThinking: true });
       imageCache = typeof handlers.createImageCache === 'function' ? handlers.createImageCache() : undefined;
       const byteBudget = typeof handlers.createAttachmentByteBudget === 'function' ? handlers.createAttachmentByteBudget() : undefined;
+      const preloadedFiles = mediaFiles.length
+        ? await handlers.loadLocalOrInlineFilePartsAsync(askArgs.files, { imageCache, byteBudget })
+        : [];
       const preloadedImages = parsed.images.length
         ? await handlers.loadLocalOrInlineImagePartsAsync(askArgs.images, { imageCache, byteBudget })
         : [];
@@ -73,6 +80,7 @@ export async function handleAsk({ parsed, handlers, stdin, stdout, stderr, signa
         : [];
       normalizedAsk = normalizeAskGeminiArgs(askArgs, {
         allowedModels,
+        loadFiles: () => preloadedFiles,
         loadImages: () => preloadedImages,
         loadDocuments: () => preloadedDocuments,
         deferThinking: true,
@@ -81,6 +89,9 @@ export async function handleAsk({ parsed, handlers, stdin, stdout, stderr, signa
       normalizedAsk = normalizeAskGeminiArgs(askArgs, {
         allowedModels,
         deferThinking: true,
+        ...(typeof handlers.loadLocalOrInlineFileParts === 'function'
+          ? { loadFiles: handlers.loadLocalOrInlineFileParts }
+          : {}),
         ...(typeof handlers.loadLocalOrInlineImageParts === 'function'
           ? { loadImages: handlers.loadLocalOrInlineImageParts }
           : {}),
@@ -127,6 +138,7 @@ export async function handleAsk({ parsed, handlers, stdin, stdout, stderr, signa
         ...(system !== undefined ? { system } : {}),
         ...(parsed.model !== undefined ? { model: parsed.model } : {}),
         ...(parsed.thinking !== undefined ? { thinking_level: parseThinkingArg(parsed.thinking) } : {}),
+        ...(mediaFiles.length ? { files: buildImageArgs(mediaFiles) } : {}),
         ...(parsed.images.length ? { images: buildImageArgs(parsed.images) } : {}),
         ...(parsed.documents.length ? { documents: buildImageArgs(parsed.documents) } : {}),
       },

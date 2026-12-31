@@ -6,7 +6,7 @@
  */
 import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { MAX_NATIVE_TOOL_STATUS_REPORTS, NATIVE_PERSISTENT_CLIENT_VERSION } from '../native-wire/robin-current.mjs';
+import { MAX_NATIVE_TOOL_STATUS_REPORTS, NATIVE_PERSISTENT_CLIENT_VERSION, attachmentKindForMime } from '../native-wire/robin-current.mjs';
 import { ProtocolError, protocolError, compileToolPolicy, isCompiledToolPolicy, createToolCallSplitter, extractLiteralSelfLinks, validateToolCompletion } from './tool-protocol.mjs';
 import { resolvePromptToolLimits } from './prompt-tool-schema.mjs';
 import { MODEL_ALIASES, MODEL_ATTRIBUTION, MODEL_MODES, MODEL_SPECS, NATIVE_MODELS, ATTRIBUTION_TESTS, PROMPT_MAX_BYTES, CANONICAL_BUILT, requiresAttribution, canonicalModel, normalizeChatRequest, normalizeResponsesRequest, buildCanonicalPrompt, writeChatResponse, writeResponsesResponse, temporaryChatForMode } from './openai-contract.mjs';
@@ -215,6 +215,10 @@ export class NativeDirectProvider {
       typeof context.deltaWire === 'object' &&
       Array.isArray(context.deltaWire.messages) &&
       context.deltaWire.messages.length === 1;
+    // Compute from full canonical conversation attachments before delta-wire narrowing so
+    // Turn 2+ follow-ups on a cached .xlsx conversation keep read-only data_analysis_tool allowed.
+    const allowDataAnalysis = !body.native_search && !body.native_youtube &&
+      images.some(img => (img?.kind ?? attachmentKindForMime(img?.mimeType)) === 'document');
     if (hasDeltaWire) {
       const deltaImages = Array.isArray(context.deltaWire.images) ? context.deltaWire.images : [];
       if (deltaImages.some(image => image?.url)) fail('UNSUPPORTED_CONTINUATION_MEDIA', 400);
@@ -545,6 +549,7 @@ export class NativeDirectProvider {
             includeThoughts,
             preferWrappedThought: thoughtBuffer.preferWrappedThought,
             nativeToolTurn: turn[INSPECTED_TOOL_REPORTS] === true,
+            allowDataAnalysis,
             toolStatusRemaining: MAX_NATIVE_TOOL_STATUS_REPORTS - toolStatusCount,
           });
           if (info?.toolStatusCount) toolStatusCount += info.toolStatusCount;
@@ -907,18 +912,21 @@ export class NativeDirectProvider {
       if (incremental && !isSoftError && !liveStream.toolError && modeVerified && !sinkFailed) {
         try { await liveStream.flush({ interrupted: true, final: releaseHeld, releaseSoftErrorHold: releaseSoftErrorMode }); }
         catch (flushError) {
-          if (sinkFailed || flushError?.code === 'PARALLEL_TOOL_CALLS_DISABLED') error = flushError;
+          if (sinkFailed || flushError?.code === 'PARALLEL_TOOL_CALLS_DISABLED' || flushError?.code === 'TOOL_CALL_LIMIT') error = flushError;
           else if (releaseHeld && liveStream.deferCalls) {
-            try { await liveStream.publish([], { final: true, releaseSoftErrorHold: releaseSoftErrorMode }); } catch (releaseError) { if (sinkFailed || releaseError?.code === 'PARALLEL_TOOL_CALLS_DISABLED') error = releaseError; }
+            try { await liveStream.publish([], { final: true, releaseSoftErrorHold: releaseSoftErrorMode }); } catch (releaseError) { if (sinkFailed || releaseError?.code === 'PARALLEL_TOOL_CALLS_DISABLED' || releaseError?.code === 'TOOL_CALL_LIMIT') error = releaseError; }
           }
           /* Otherwise (e.g. TRUNCATED_TOOL_CALL / parse error): retain already-published text without releasing an invalid/incomplete tool body. */
         }
       }
       // Deferred tool-protocol errors (or transport reset/timeout after a bad tail) leave
-      // earlier validated calls from the same accepted snapshot eligible for salvage.
+      // earlier validated calls from the same accepted snapshot eligible for salvage,
+      // except turn-level batch cardinality violations (TOOL_CALL_LIMIT / PARALLEL_TOOL_CALLS_DISABLED).
+      const isBatchViolation = (c) => c === 'TOOL_CALL_LIMIT' || c === 'PARALLEL_TOOL_CALLS_DISABLED';
+      const noBatchSalvage = isBatchViolation(error?.code) || isBatchViolation(liveStream.toolError?.code);
       if (liveStream.deferCalls && modeVerified && !sinkFailed && snapshotAccepted && liveStream.publishedCalls < liveStream.calls.length &&
-          (TOOL_ERRORS.has(error?.code) || releaseHeld)) {
-        try { await liveStream.publish([], { final: true }); } catch (releaseError) { if (sinkFailed || releaseError?.code === 'PARALLEL_TOOL_CALLS_DISABLED') error = releaseError; }
+          !noBatchSalvage && (TOOL_ERRORS.has(error?.code) || releaseHeld)) {
+        try { await liveStream.publish([], { final: true }); } catch (releaseError) { if (sinkFailed || isBatchViolation(releaseError?.code)) error = releaseError; }
       }
       if (incremental && error?.postToolIdleStall && liveStream.publishedCalls === 0) delete error.postToolIdleStall;
       if (incremental && error?.postOutputIdleStall && !liveStream.publishedContent.trim().length) delete error.postOutputIdleStall;

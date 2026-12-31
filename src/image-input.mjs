@@ -12,6 +12,20 @@ export const SUPPORTED_IMAGE_MIMES = Object.freeze(
   Object.keys(NATIVE_ATTACHMENT_EXTENSIONS).filter(mime => attachmentKindForMime(mime) === 'image'),
 );
 const SUPPORTED_IMAGE_MIME_SET = new Set(SUPPORTED_IMAGE_MIMES);
+export const SUPPORTED_DOCUMENT_MIMES = Object.freeze(
+  Object.keys(NATIVE_ATTACHMENT_EXTENSIONS).filter(mime => attachmentKindForMime(mime) === 'document'),
+);
+const SUPPORTED_DOCUMENT_MIME_SET = new Set(SUPPORTED_DOCUMENT_MIMES);
+const OOXML_DOCUMENT_MIME_SET = new Set([
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+const TEXT_DOCUMENT_MIME_SET = new Set([
+  'text/plain', 'text/markdown', 'text/csv', 'application/json', 'text/html', 'application/xml', 'text/xml',
+]);
+const ZIP_EOCD_SIG = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 export const MAX_GIF_BLOCKS = 16384;
 export const MAX_GIF_SUBBLOCKS = 262144;
 export const AUDIO_FORMAT_MIMES = Object.freeze({
@@ -23,6 +37,15 @@ export const AUDIO_FORMAT_MIMES = Object.freeze({
   opus: 'audio/ogg',
   flac: 'audio/flac',
   webm: 'audio/webm',
+});
+export const AUDIO_MIME_FORMATS = Object.freeze({
+  'audio/mpeg': 'mp3',
+  'audio/wav': 'wav',
+  'audio/mp4': 'm4a',
+  'audio/aac': 'aac',
+  'audio/ogg': 'ogg',
+  'audio/flac': 'flac',
+  'audio/webm': 'webm',
 });
 export const VIDEO_MIME_ALIASES = Object.freeze({
   'video/mp4': 'video/mp4',
@@ -351,6 +374,19 @@ export function validateMediaContainer(bytes, mimeType) {
     if (eofIdx < 0 || tailStart + eofIdx <= headMatch.index + headMatch[0].length) fail('INVALID_MEDIA_BYTES');
     return;
   }
+  if (OOXML_DOCUMENT_MIME_SET.has(mimeType)) {
+    // Require ZIP local file header at offset 0 and a >=22-byte EOCD within trailing 65557 bytes (reject bare empty ZIP).
+    if (bytes.length < 30 || bytes.readUInt32LE(0) !== 0x04034b50) fail('INVALID_MEDIA_BYTES');
+    const tailStart = Math.max(4, bytes.length - 65557);
+    const eocdRel = bytes.subarray(tailStart).lastIndexOf(ZIP_EOCD_SIG);
+    if (eocdRel < 0 || bytes.length - (tailStart + eocdRel) < 22) fail('INVALID_MEDIA_BYTES');
+    return;
+  }
+  if (TEXT_DOCUMENT_MIME_SET.has(mimeType)) {
+    if (bytes.includes(0)) fail('INVALID_MEDIA_BYTES');
+    try { strictUtf8Decoder.decode(bytes); } catch { fail('INVALID_MEDIA_BYTES'); }
+    return;
+  }
   fail('UNSUPPORTED_MEDIA_FORMAT');
 }
 function decodeStrictBase64(b64, invalidCode, tooLargeCode) {
@@ -452,6 +488,29 @@ export function createValidatedImageCache() {
       });
       store.set(url, record);
       return { kind: 'document', mimeType: record.mimeType, url };
+    },
+    encodeAudioBytes(data, mimeType, format) {
+      if (!Buffer.isBuffer(data) || !data.length) fail('INVALID_MEDIA_BYTES');
+      const ownBytes = Buffer.from(data);
+      const decoded = decodeMediaBytes(ownBytes, mimeType);
+      if (decoded.kind !== 'audio') fail('UNSUPPORTED_AUDIO_FORMAT');
+      const b64 = ownBytes.toString('base64');
+      const cacheKey = `data:${decoded.mimeType};base64,${b64}`;
+      if (Buffer.byteLength(cacheKey) > MAX_IMAGE_URL_BYTES) fail('MEDIA_TOO_LARGE', 413);
+      const record = Object.freeze({ kind: 'audio', mimeType: decoded.mimeType, data: ownBytes, url: cacheKey });
+      store.set(cacheKey, record);
+      return { kind: 'audio', mimeType: record.mimeType, format: format || AUDIO_MIME_FORMATS[decoded.mimeType] || 'mp3', base64: b64 };
+    },
+    encodeVideoBytes(data, mimeType) {
+      if (!Buffer.isBuffer(data) || !data.length) fail('INVALID_MEDIA_BYTES');
+      const ownBytes = Buffer.from(data);
+      const decoded = decodeMediaBytes(ownBytes, mimeType);
+      if (decoded.kind !== 'video') fail('UNSUPPORTED_VIDEO_FORMAT');
+      const url = `data:${decoded.mimeType};base64,${ownBytes.toString('base64')}`;
+      if (Buffer.byteLength(url) > MAX_IMAGE_URL_BYTES) fail('MEDIA_TOO_LARGE', 413);
+      const record = Object.freeze({ kind: 'video', mimeType: decoded.mimeType, data: ownBytes, url });
+      store.set(url, record);
+      return { kind: 'video', mimeType: record.mimeType, url };
     },
   });
   validatedImageCaches.set(handle, store);
@@ -557,7 +616,7 @@ export function decodeDocumentDataUrl(url, decodedCache) {
   const match = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(url);
   if (!match) fail('INVALID_DOCUMENT_DATA_URL');
   const mimeType = match[1].toLowerCase();
-  if (mimeType !== 'application/pdf') fail('UNSUPPORTED_DOCUMENT_FORMAT');
+  if (!SUPPORTED_DOCUMENT_MIME_SET.has(mimeType)) fail('UNSUPPORTED_DOCUMENT_FORMAT');
   const b64 = match[2];
   const canonicalUrl = `data:${mimeType};base64,${b64}`;
   const canonicalCached = canonicalUrl !== url ? lookupValidatedCache(decodedCache, canonicalUrl, 'document') : null;

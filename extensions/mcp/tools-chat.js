@@ -23,8 +23,10 @@ import {
   SAFE_GATEWAY_MODEL_RE,
 } from './settings.js';
 import {
+  validateFileEntryList,
   validateImageEntryList,
   createAttachmentByteBudget,
+  loadLocalOrInlineFilePartsAsync,
   loadLocalOrInlineImagePartsAsync,
   validateDocumentEntryList,
   loadLocalOrInlineDocumentPartsAsync,
@@ -306,23 +308,28 @@ export function createChatToolHandlers({
     // Validate non-attachment args synchronously first so argument/model errors precede filesystem reads.
     let payload = normalizeAskGeminiArgs(args, {
       allowedModels,
+      loadFiles: () => [],
       loadImages: () => [],
       loadDocuments: () => [],
       deferThinking: true,
     });
     let imageCache;
     let loadedAttachmentsAsync = false;
-    if (args?.images !== undefined || args?.documents !== undefined) {
+    if (args?.files !== undefined || args?.images !== undefined || args?.documents !== undefined) {
+      const fileList = validateFileEntryList(args?.files);
       const imgList = validateImageEntryList(args?.images);
       const docList = validateDocumentEntryList(args?.documents);
-      if ((imgList?.length ?? 0) + (docList?.length ?? 0) > MAX_MCP_TOOL_IMAGES) {
+      if ((fileList?.length ?? 0) + (imgList?.length ?? 0) + (docList?.length ?? 0) > MAX_MCP_TOOL_IMAGES) {
         throw Object.assign(
-          new Error(`Too many attachments (max ${MAX_MCP_TOOL_IMAGES} combined images and PDF documents)`),
+          new Error(`Too many attachments (max ${MAX_MCP_TOOL_IMAGES} combined files, images, and documents)`),
           { code: 'IMAGE_COUNT_EXCEEDED' },
         );
       }
       imageCache = createValidatedImageCache();
       const byteBudget = createAttachmentByteBudget();
+      const preloadedFiles = fileList
+        ? await loadLocalOrInlineFilePartsAsync(fileList, { imageCache, byteBudget })
+        : [];
       const preloadedImages = imgList
         ? await loadLocalOrInlineImagePartsAsync(imgList, { imageCache, byteBudget })
         : [];
@@ -330,9 +337,10 @@ export function createChatToolHandlers({
         ? await loadLocalOrInlineDocumentPartsAsync(docList, { imageCache, byteBudget })
         : [];
       loadedAttachmentsAsync = true;
-      if (preloadedImages.length > 0 || preloadedDocuments.length > 0) {
+      if (preloadedFiles.length > 0 || preloadedImages.length > 0 || preloadedDocuments.length > 0) {
         payload = normalizeAskGeminiArgs(args, {
           allowedModels,
+          loadFiles: () => preloadedFiles,
           loadImages: () => preloadedImages,
           loadDocuments: () => preloadedDocuments,
           deferThinking: true,

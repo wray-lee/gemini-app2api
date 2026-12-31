@@ -47,6 +47,8 @@ import {
 } from './direct-bridge-config.js';
 import {
   createAttachmentByteBudget,
+  loadLocalOrInlineFileParts,
+  loadLocalOrInlineFilePartsAsync,
   loadLocalOrInlineImageParts,
   loadLocalOrInlineImagePartsAsync,
   loadLocalOrInlineDocumentParts,
@@ -681,6 +683,8 @@ export function createMcpToolHandlers({
     handleGeminiQuota,
     handleGeminiAccount,
     handleGeminiAccountUiAction,
+    loadLocalOrInlineFileParts,
+    loadLocalOrInlineFilePartsAsync,
     loadLocalOrInlineImageParts,
     loadLocalOrInlineImagePartsAsync,
     loadLocalOrInlineDocumentParts,

@@ -611,3 +611,30 @@ test('OpenCode streaming preserves neutral wording, non-retryability, zero leake
     assert.equal(terminal?.error?.native_tool_report_reason, expectedReason);
   }
 });
+
+test('document-scoped read-only data_analysis_tool allowance permits .xlsx progress without polluting implicitGoogleReports and fails closed on plain text / mutations (#93)', () => {
+  const mkFrame = (extra) => m(1003, m(1, Buffer.concat([
+    m(1, m(2, m(1, Buffer.from('Row total is 42.')))),
+    v(9, 1), v(11, 0), m(30, Buffer.from('Used 4 Neon High model')), v(31, 0), v(41, 3), v(42, 2),
+    ...extra,
+  ])));
+  const readOnlyReport = m(6, m(2, Buffer.concat([m(1, Buffer.from('data_analysis_tool')), v(3, 4)])));
+  const mutatingReport = m(6, Buffer.concat([m(2, Buffer.concat([m(1, Buffer.from('data_analysis_tool')), v(3, 4)])), v(4, 1)]));
+  const frameReadOnly = mkFrame([readOnlyReport]);
+  const frameMutating = mkFrame([mutatingReport]);
+
+  // Plain text (allowDataAnalysis: false) still fails closed with unexpected_tool
+  assert.throws(
+    () => frameInfo(frameReadOnly, { allowDataAnalysis: false }),
+    (err) => err?.code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' && err?.nativeToolReportReason === 'unexpected_tool',
+  );
+  // Document turn (allowDataAnalysis: true) accepts read-only data_analysis_tool without counting as implicitGoogleReports
+  const ok = frameInfo(frameReadOnly, { allowDataAnalysis: true });
+  assert.equal(ok.toolStatusCount, 1);
+  assert.equal(ok.implicitGoogleReports, 0);
+  // Mutating flag (mutatingOpStarted=1) STILL fails closed even when allowDataAnalysis: true
+  assert.throws(
+    () => frameInfo(frameMutating, { allowDataAnalysis: true }),
+    (err) => err?.code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' && err?.nativeToolReportReason === 'unexpected_tool',
+  );
+});

@@ -64,13 +64,28 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
   const documentItemProperties = {
     url: {
       type: 'string',
-      description: 'data:application/pdf;base64,... URL.',
+      description: 'data:(application/pdf|Office OOXML|text/*);base64,... URL.',
     },
     ...(allowLocalImagePaths
       ? {
           path: {
             type: 'string',
-            description: 'Local PDF path (max 20 MiB).',
+            description: 'Local PDF, Office (.docx/.xlsx/.pptx), or UTF-8 text/code file path (max 20 MiB).',
+          },
+        }
+      : {}),
+  };
+
+  const fileItemProperties = {
+    url: {
+      type: 'string',
+      description: 'data:<mime>;base64,... URL (image, PDF/Office/UTF-8 document, audio, or video).',
+    },
+    ...(allowLocalImagePaths
+      ? {
+          path: {
+            type: 'string',
+            description: 'Local file path: image, PDF, Office (.docx/.xlsx/.pptx), UTF-8 text/code, audio, or video (max 20 MiB).',
           },
         }
       : {}),
@@ -79,7 +94,7 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
   return Object.freeze([
     {
       name: 'ask_gemini',
-      description: 'Ask Gemini (256k Neon/Carbon/Helium; 128k Flash Lite or Auto) for review, long-context, PDF, or image analysis.',
+      description: 'Ask Gemini (256k Neon/Carbon/Helium; 128k Flash Lite or Auto) for review, long-context, image, PDF, Office (.docx/.xlsx/.pptx), text, audio, or video analysis.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -107,12 +122,24 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
             ],
             description: 'Thinking depth: 0/off/minimal, 1/low, 4/medium, 2/high/xhigh (default: 2). Ignored by models without a thinking control (gemini-auto).',
           },
+          files: {
+            type: 'array',
+            maxItems: MAX_MCP_TOOL_IMAGES,
+            description: allowLocalImagePaths
+              ? 'Optional unified attachments: images, PDF, Office (.docx/.xlsx/.pptx), UTF-8 text/code, audio, or video via local path or data: URL (max 16 combined with images/documents).'
+              : 'Optional unified inline data:<mime>;base64,... attachments: images, PDF, Office (.docx/.xlsx/.pptx), UTF-8 text/code, audio, or video (max 16 combined with images/documents).',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: fileItemProperties,
+            },
+          },
           images: {
             type: 'array',
             maxItems: MAX_MCP_TOOL_IMAGES,
             description: allowLocalImagePaths
-              ? 'Optional PNG/JPEG/WebP/GIF files or data URLs (max 16 combined with documents).'
-              : 'Optional inline data:image/... URLs (max 16 combined with documents).',
+              ? 'Optional PNG/JPEG/WebP/GIF files or data URLs (max 16 combined with files/documents).'
+              : 'Optional inline data:image/... URLs (max 16 combined with files/documents).',
             items: {
               type: 'object',
               additionalProperties: false,
@@ -123,8 +150,8 @@ export function buildMcpToolDefinitions({ allowLocalImagePaths = false, allowOut
             type: 'array',
             maxItems: MAX_MCP_TOOL_IMAGES,
             description: allowLocalImagePaths
-              ? 'Optional PDF files or data:application/pdf;base64,... URLs (max 16 combined with images).'
-              : 'Optional inline data:application/pdf;base64,... URLs (max 16 combined with images).',
+              ? 'Optional PDF, Office (.docx/.xlsx/.pptx), or UTF-8 text/code files or data: URLs (max 16 combined with files/images).'
+              : 'Optional inline data:(application/pdf|Office OOXML|text/*);base64,... URLs (max 16 combined with files/images).',
             items: {
               type: 'object',
               additionalProperties: false,

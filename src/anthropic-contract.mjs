@@ -3,18 +3,20 @@
  * via normalizeChatRequest, failing closed on unsupported server tools, MCP servers, or block types.
  */
 import { plainObject, protocolError } from './tool-protocol.mjs';
+import { normalizeToolCallId } from './prompt-tool-schema.mjs';
 import {
   NATIVE_MODELS, PROMPT_MAX_BYTES, REQUEST_MAX_NON_IMAGE_BYTES, MAX_STRIPPED_REASONING_BYTES,
   MAX_MESSAGES, canonicalModel, ignoresThinkingInput, normalizeChatRequest,
 } from './openai-contract.mjs';
-import { MAX_IMAGES, MAX_IMAGE_URL_BYTES, MAX_TOTAL_IMAGE_URL_BYTES, resolveMaxImages } from './image-input.mjs';
+import { MAX_IMAGES, MAX_IMAGE_URL_BYTES, MAX_TOTAL_IMAGE_URL_BYTES, SUPPORTED_DOCUMENT_MIMES, resolveMaxImages } from './image-input.mjs';
+
+const SUPPORTED_DOCUMENT_MIME_SET = new Set(SUPPORTED_DOCUMENT_MIMES);
 
 const fail = (code, status = 400, param = null) => { throw protocolError(code, status, param); };
 const REQUEST_MAX_NODES = 131072;
 const CLAUDE_HAIKU_RE = /^claude-[a-z0-9.-]*haiku[a-z0-9.-]*$/i;
 const CLAUDE_SONNET_OPUS_RE = /^claude-(?:[a-z0-9.-]*(?:opus|sonnet)[a-z0-9.-]*|[34](?:[.-][0-9a-z]+)*)$/i;
 const TOOL_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const TOOL_CALL_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
 const ANTHROPIC_SERVICE_TIERS = new Set(['auto', 'standard_only']);
 const ANTHROPIC_EFFORTS = new Set(['low', 'medium', 'high', 'max']);
 
@@ -204,7 +206,8 @@ function normalizeDocumentBlock(block, { prefix = 'messages.content' } = {}) {
   if (!plainObject(block.source)) fail('UNSUPPORTED_DOCUMENT_SOURCE', 400, `${prefix}.source`);
   if (block.source.type === 'base64') {
     keys(block.source, ['type', 'media_type', 'data'], `${prefix}.source`);
-    if (typeof block.source.media_type !== 'string' || block.source.media_type.toLowerCase() !== 'application/pdf') {
+    const mediaType = typeof block.source.media_type === 'string' ? block.source.media_type.toLowerCase() : '';
+    if (!SUPPORTED_DOCUMENT_MIME_SET.has(mediaType)) {
       fail('UNSUPPORTED_DOCUMENT_FORMAT', 400, `${prefix}.source.media_type`);
     }
     if (typeof block.source.data !== 'string' || !block.source.data.length) {
@@ -212,7 +215,7 @@ function normalizeDocumentBlock(block, { prefix = 'messages.content' } = {}) {
     }
     const filePart = {
       type: 'file',
-      file: { file_data: `data:application/pdf;base64,${block.source.data}`, ...(safeTitle ? { filename: safeTitle } : {}) },
+      file: { file_data: `data:${mediaType};base64,${block.source.data}`, ...(safeTitle ? { filename: safeTitle } : {}) },
     };
     return safeContext ? [{ type: 'text', text: safeContext }, filePart] : [filePart];
   }
@@ -420,10 +423,10 @@ export function normalizeAnthropicMessagesRequest(
         } else if (block.type === 'tool_use') {
           keys(block, ['type', 'id', 'name', 'input', 'cache_control'], 'messages.content');
           validateCacheControl(block.cache_control, 'messages.content.cache_control');
-          if (typeof block.id !== 'string' || !TOOL_CALL_ID_RE.test(block.id)) fail('INVALID_TOOL_CALL_ID', 400, 'messages.content.id');
+          const toolUseId = normalizeToolCallId(block.id, 'messages.content.id');
           if (typeof block.name !== 'string' || !TOOL_NAME_RE.test(block.name)) fail('INVALID_TOOL_CALL', 400, 'messages.content.name');
           if (!plainObject(block.input)) fail('INVALID_TOOL_ARGUMENTS', 400, 'messages.content.input');
-          toolCalls.push({ id: block.id, type: 'function', function: { name: block.name, arguments: JSON.stringify(block.input) } });
+          toolCalls.push({ id: toolUseId, type: 'function', function: { name: block.name, arguments: JSON.stringify(block.input) } });
         } else {
           fail('UNSUPPORTED_CONTENT_TYPE', 400, 'messages.content.type');
         }
@@ -454,9 +457,7 @@ export function normalizeAnthropicMessagesRequest(
           if (seenUserContent) fail('INVALID_TOOL_RESULT', 400, 'messages.content');
           keys(block, ['type', 'tool_use_id', 'content', 'is_error', 'cache_control'], 'messages.content');
           validateCacheControl(block.cache_control, 'messages.content.cache_control');
-          if (typeof block.tool_use_id !== 'string' || !TOOL_CALL_ID_RE.test(block.tool_use_id)) {
-            fail('INVALID_TOOL_CALL_ID', 400, 'messages.content.tool_use_id');
-          }
+          const toolUseId = normalizeToolCallId(block.tool_use_id, 'messages.content.tool_use_id');
           if (block.is_error !== undefined && typeof block.is_error !== 'boolean') fail('INVALID_TOOL_RESULT', 400, 'messages.content.is_error');
           let resultText = '';
           if (block.content === undefined || block.content === null) {
@@ -475,14 +476,14 @@ export function normalizeAnthropicMessagesRequest(
                 subTexts.push(sub.text);
               } else if (sub.type === 'image') {
                 const imgPart = normalizeImageBlock(sub, { allowRemoteImages, prefix: 'messages.content.content' });
-                const label = `[Tool image ${++toolAttachmentSeq} for ${block.tool_use_id}]`;
+                const label = `[Tool image ${++toolAttachmentSeq} for ${toolUseId}]`;
                 subTexts.push(subTexts.length ? `\n${label}\n` : label);
                 deferredToolParts.push({ type: 'text', text: `${label}:` }, imgPart);
               } else if (sub.type === 'document') {
                 for (const dp of normalizeDocumentBlock(sub, { prefix: 'messages.content.content' })) {
                   if (dp.type === 'text') subTexts.push(dp.text);
                   else {
-                    const label = `[Tool document ${++toolAttachmentSeq} for ${block.tool_use_id}]`;
+                    const label = `[Tool document ${++toolAttachmentSeq} for ${toolUseId}]`;
                     subTexts.push(subTexts.length ? `\n${label}\n` : label);
                     deferredToolParts.push({ type: 'text', text: `${label}:` }, dp);
                   }
@@ -496,7 +497,7 @@ export function normalizeAnthropicMessagesRequest(
             fail('INVALID_TOOL_RESULT', 400, 'messages.content.content');
           }
           const formatted = block.is_error === true ? (resultText ? `[Tool error]\n${resultText}` : '[Tool error]') : resultText;
-          toolResultMsgs.push({ role: 'tool', tool_call_id: block.tool_use_id, content: formatted });
+          toolResultMsgs.push({ role: 'tool', tool_call_id: toolUseId, content: formatted });
         } else {
           fail('UNSUPPORTED_CONTENT_TYPE', 400, 'messages.content.type');
         }

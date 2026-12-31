@@ -393,3 +393,57 @@ test('Native PDF input (application/pdf): structural validation, wire FileType=1
   })).json();
   assert.equal(jMcpBadPdf.result?.isError, true);
 });
+
+test('Office OOXML (.docx/.xlsx/.pptx), UTF-8 text documents, FileType=11 for .xlsx, and unified /mcp files (#93)', async (t) => {
+  // Minimal valid ZIP structure with Local File Header (PK\x03\x04) + EOCD (PK\x05\x06)
+  const fakeOoxml = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(24), Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]);
+  const bareEmptyZip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(26)]);
+  const xlsxMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const docxMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const xlsxUrl = `data:${xlsxMime};base64,${fakeOoxml.toString('base64')}`;
+  const docxUrl = `data:${docxMime};base64,${fakeOoxml.toString('base64')}`;
+  const csvUrl = `data:text/csv;base64,${Buffer.from('a,b\n1,2\n', 'utf8').toString('base64')}`;
+
+  // Reject bare empty ZIP for OOXML and NUL byte past 8 KiB for text/plain
+  rejected(() => normalizeChatRequest({ messages: [user([{ type: 'file', file: { file_data: `data:${xlsxMime};base64,${bareEmptyZip.toString('base64')}` } }])] }), 'INVALID_MEDIA_BYTES');
+  const nulAfter8k = Buffer.concat([Buffer.alloc(9000, 0x61), Buffer.from([0x00]), Buffer.from('tail')]);
+  rejected(() => normalizeChatRequest({ messages: [user([{ type: 'file', file: { file_data: `data:text/plain;base64,${nulAfter8k.toString('base64')}` } }])] }), 'INVALID_MEDIA_BYTES');
+
+  // Wire FileType: .xlsx -> 11, .docx & text/csv -> 1
+  const wire = buildClientGenerate({
+    userText: 'check docs',
+    images: [
+      { blobId: 'b_xlsx', mimeType: xlsxMime },
+      { blobId: 'b_docx', mimeType: docxMime },
+      { blobId: 'b_csv', mimeType: 'text/csv' },
+    ],
+    temporaryChat: true,
+    disableNativeTools: true,
+  });
+  const atts = parse(parse(wire).find(f => f.number === 1).payload).filter(f => f.number === 3);
+  assert.deepEqual(atts.map(a => parse(field(a.payload, 1)).find(f => f.number === 2).payload[0]), [11, 1, 1]);
+
+  // Unified /mcp files accepts Office + CSV + blocks local path (LFI) + rejects .zip
+  const f = await fixture({ turns: ['Unified files OK'] });
+  t.after(f.close);
+  const rOk = await f.api('/mcp', {
+    method: 'POST',
+    body: { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'ask_gemini', arguments: { prompt: 'Read all', files: [{ url: xlsxUrl }, { url: docxUrl }, { url: csvUrl }] } } },
+  });
+  assert.equal(rOk.status, 200);
+  assert.notEqual((await rOk.json()).result?.isError, true);
+
+  const jLfi = await (await f.api('/mcp', {
+    method: 'POST',
+    body: { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'ask_gemini', arguments: { prompt: 'LFI', files: [{ path: '/etc/passwd' }] } } },
+  })).json();
+  assert.equal(jLfi.result?.isError, true);
+  assert.match(jLfi.result?.content?.[0]?.text || '', /disabled on HTTP \/mcp/i);
+
+  const jZip = await (await f.api('/mcp', {
+    method: 'POST',
+    body: { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'ask_gemini', arguments: { prompt: 'Zip', files: [{ url: `data:application/zip;base64,${fakeOoxml.toString('base64')}` }] } } },
+  })).json();
+  assert.equal(jZip.result?.isError, true);
+  assert.match(jZip.result?.content?.[0]?.text || '', /ZIP archives are not unpacked/i);
+});

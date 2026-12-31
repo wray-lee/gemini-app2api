@@ -10,11 +10,127 @@ import {
   MAX_IMAGE_BYTES,
   MAX_TOTAL_IMAGE_BYTES,
 } from '../../src/image-input.mjs';
-import { MAX_MCP_TOOL_IMAGES } from '../../src/gateway/mcp-core.mjs';
+import { MAX_MCP_TOOL_IMAGES, parseInlineFileDataUrl } from '../../src/gateway/mcp-core.mjs';
+
+const OOXML_EXT_MIMES = Object.freeze({
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+});
+const TEXT_EXT_MIMES = Object.freeze({
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.markdown': 'text/markdown',
+  '.csv': 'text/csv',
+  '.json': 'application/json',
+  '.html': 'text/html',
+  '.htm': 'text/html',
+  '.xml': 'application/xml',
+});
+const ARCHIVE_EXTS = new Set(['.zip', '.jar', '.apk']);
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+
+function ftypMajorBrand(bytes) {
+  if (bytes.length < 16 || bytes.toString('latin1', 4, 8) !== 'ftyp') return null;
+  const boxSize = bytes.readUInt32BE(0);
+  const brandOffset = boxSize === 1 ? 16 : 8;
+  return bytes.length >= brandOffset + 4 ? bytes.toString('latin1', brandOffset, brandOffset + 4) : null;
+}
+
+export function classifyLocalFileBytes(bytes, filePath = '') {
+  const ext = path.extname(filePath || '').toLowerCase();
+  if (ARCHIVE_EXTS.has(ext)) {
+    throw Object.assign(
+      new Error('ZIP archives are not unpacked automatically; extract the needed files and pass them individually.'),
+      { code: 'UNSUPPORTED_MEDIA_FORMAT' },
+    );
+  }
+  // 1. Images
+  if (
+    (bytes.length >= 8 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) ||
+    (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) ||
+    (bytes.length >= 12 && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') ||
+    (bytes.length >= 6 && (bytes.toString('latin1', 0, 6) === 'GIF87a' || bytes.toString('latin1', 0, 6) === 'GIF89a'))
+  ) {
+    return { kind: 'image', mimeType: detectImageMime(bytes, filePath) };
+  }
+  // 2. PDF
+  if (bytes.length >= 5 && /%PDF-[12]\.[0-7]/.test(bytes.toString('latin1', 0, Math.min(bytes.length, 1024)))) {
+    return { kind: 'document', mimeType: 'application/pdf' };
+  }
+  // 3. Office OOXML (require explicit .docx/.xlsx/.pptx extension on ZIP magic; fail closed on raw ZIP)
+  if (bytes.length >= 4 && bytes.readUInt32LE(0) === 0x04034b50) {
+    if (Object.hasOwn(OOXML_EXT_MIMES, ext)) {
+      return { kind: 'document', mimeType: OOXML_EXT_MIMES[ext] };
+    }
+    throw Object.assign(
+      new Error('ZIP archives are not unpacked automatically; extract the needed files (or use .docx/.xlsx/.pptx extension for Office files).'),
+      { code: 'UNSUPPORTED_MEDIA_FORMAT' },
+    );
+  }
+  // 4. Audio (must check M4A/M4B/M4P ftyp brands BEFORE video/mp4!)
+  if (bytes.length >= 12 && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WAVE') {
+    return { kind: 'audio', mimeType: 'audio/wav', format: 'wav' };
+  }
+  if (bytes.length >= 4 && bytes.toString('latin1', 0, 4) === 'fLaC') {
+    return { kind: 'audio', mimeType: 'audio/flac', format: 'flac' };
+  }
+  if (bytes.length >= 4 && bytes.toString('latin1', 0, 4) === 'OggS') {
+    return { kind: 'audio', mimeType: 'audio/ogg', format: ext === '.opus' ? 'opus' : 'ogg' };
+  }
+  const brand = ftypMajorBrand(bytes);
+  if (brand === 'M4A ' || brand === 'M4B ' || brand === 'M4P ' || (brand && ext === '.m4a')) {
+    return { kind: 'audio', mimeType: 'audio/mp4', format: 'm4a' };
+  }
+  if (
+    (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
+    (ext === '.mp3' && bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
+  ) {
+    return { kind: 'audio', mimeType: 'audio/mpeg', format: 'mp3' };
+  }
+  if (
+    (bytes.length >= 4 && bytes.toString('latin1', 0, 4) === 'ADIF') ||
+    (ext === '.aac' && bytes.length >= 7 && bytes[0] === 0xff && (bytes[1] & 0xf6) === 0xf0)
+  ) {
+    return { kind: 'audio', mimeType: 'audio/aac', format: 'aac' };
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3 && ext === '.weba') {
+    return { kind: 'audio', mimeType: 'audio/webm', format: 'webm' };
+  }
+  // 5. Video (including ftyp-less QuickTime .mov atoms accepted by validateMediaContainer)
+  const qtAtom = bytes.length >= 12 ? bytes.toString('latin1', 4, 8) : '';
+  const isQuickTimeAtom = ext === '.mov' && ['moov', 'mdat', 'wide', 'free', 'skip', 'pnot'].includes(qtAtom);
+  if (
+    brand !== null ||
+    isQuickTimeAtom ||
+    (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) ||
+    (bytes.length >= 4 && bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0x01 && (bytes[3] === 0xba || bytes[3] === 0xb3 || bytes[3] === 0xbb)) ||
+    (bytes.length >= 192 && bytes[0] === 0x47 && bytes[188] === 0x47)
+  ) {
+    return { kind: 'video', mimeType: detectVideoMime(bytes, filePath) };
+  }
+  // 6. UTF-8 text / code
+  if (!bytes.includes(0)) {
+    try {
+      strictUtf8.decode(bytes);
+      const mimeType = Object.hasOwn(TEXT_EXT_MIMES, ext) ? TEXT_EXT_MIMES[ext] : 'text/plain';
+      return { kind: 'document', mimeType, isText: true };
+    } catch {
+      throw Object.assign(
+        new Error(`File is not valid UTF-8 text (unsupported binary file format ${ext || 'unknown'}); supported: PNG/JPEG/WebP/GIF, PDF, Office (.docx/.xlsx/.pptx), UTF-8 text/code, audio, and video.`),
+        { code: 'UNSUPPORTED_MEDIA_FORMAT' },
+      );
+    }
+  }
+  throw Object.assign(
+    new Error(`Unsupported binary file format (${ext || 'unknown'}); supported: PNG/JPEG/WebP/GIF, PDF, Office (.docx/.xlsx/.pptx), UTF-8 text/code, audio, and video.`),
+    { code: 'UNSUPPORTED_MEDIA_FORMAT' },
+  );
+}
 
 export function detectVideoMime(bytes, filePath) {
-  if (bytes.length >= 12 && bytes.toString('latin1', 4, 8) === 'ftyp') {
-    const brand = bytes.toString('latin1', 8, 12);
+  const brand = ftypMajorBrand(bytes);
+  if (brand !== null) {
     return brand === 'qt  ' ? 'video/quicktime' : 'video/mp4';
   }
   if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
@@ -331,9 +447,15 @@ export function loadLocalOrInlineDocumentParts(documents, { imageCache, byteBudg
     }
     const bytes = readLocalImageBounded(entry.value, budget);
     consumeAttachmentBytes(budget, bytes.length);
+    const classified = classifyLocalFileBytes(bytes, entry.value);
+    if (classified.kind !== 'document') {
+      throw Object.assign(new Error(`Unsupported document format (${classified.mimeType}); pass media via \`files\`.`), {
+        code: 'UNSUPPORTED_DOCUMENT_FORMAT',
+      });
+    }
     const url = imageCache
-      ? imageCache.encodeDocumentBytes(bytes, 'application/pdf').url
-      : (decodeMediaBytes(bytes, 'application/pdf'), `data:application/pdf;base64,${bytes.toString('base64')}`);
+      ? imageCache.encodeDocumentBytes(bytes, classified.mimeType).url
+      : (decodeMediaBytes(bytes, classified.mimeType), `data:${classified.mimeType};base64,${bytes.toString('base64')}`);
     parts.push({ type: 'file', file: { file_data: url } });
   }
   return parts;
@@ -354,10 +476,94 @@ export async function loadLocalOrInlineDocumentPartsAsync(documents, { imageCach
     }
     const bytes = await readLocalImageBoundedAsync(entry.value, budget);
     consumeAttachmentBytes(budget, bytes.length);
+    const classified = classifyLocalFileBytes(bytes, entry.value);
+    if (classified.kind !== 'document') {
+      throw Object.assign(new Error(`Unsupported document format (${classified.mimeType}); pass media via \`files\`.`), {
+        code: 'UNSUPPORTED_DOCUMENT_FORMAT',
+      });
+    }
     const url = imageCache
-      ? imageCache.encodeDocumentBytes(bytes, 'application/pdf').url
-      : (decodeMediaBytes(bytes, 'application/pdf'), `data:application/pdf;base64,${bytes.toString('base64')}`);
+      ? imageCache.encodeDocumentBytes(bytes, classified.mimeType).url
+      : (decodeMediaBytes(bytes, classified.mimeType), `data:${classified.mimeType};base64,${bytes.toString('base64')}`);
     parts.push({ type: 'file', file: { file_data: url } });
+  }
+  return parts;
+}
+
+export function validateFileEntryList(files, { maxFiles = MAX_MCP_TOOL_IMAGES } = {}) {
+  if (files === undefined) return null;
+  if (!Array.isArray(files)) {
+    throw Object.assign(new Error('`files` must be an array'), { code: 'INVALID_ARGUMENTS' });
+  }
+  if (files.length > maxFiles) {
+    throw Object.assign(new Error(`Too many files (max ${maxFiles})`), { code: 'IMAGE_COUNT_EXCEEDED' });
+  }
+  return files;
+}
+
+function encodeClassifiedLocalFilePart(bytes, classified, imageCache) {
+  if (classified.kind === 'image') {
+    const url = imageCache
+      ? imageCache.encodeBytes(bytes, classified.mimeType).url
+      : `data:${classified.mimeType};base64,${decodeImageBytes(bytes, classified.mimeType).data.toString('base64')}`;
+    return { type: 'image_url', image_url: { url, detail: 'auto' } };
+  }
+  if (classified.kind === 'video') {
+    const url = imageCache
+      ? imageCache.encodeVideoBytes(bytes, classified.mimeType).url
+      : (decodeMediaBytes(bytes, classified.mimeType), `data:${classified.mimeType};base64,${bytes.toString('base64')}`);
+    return { type: 'video_url', video_url: { url } };
+  }
+  if (classified.kind === 'audio') {
+    const encoded = imageCache
+      ? imageCache.encodeAudioBytes(bytes, classified.mimeType, classified.format)
+      : (decodeMediaBytes(bytes, classified.mimeType), { base64: bytes.toString('base64'), format: classified.format });
+    return { type: 'input_audio', input_audio: { data: encoded.base64, format: encoded.format } };
+  }
+  const url = imageCache
+    ? imageCache.encodeDocumentBytes(bytes, classified.mimeType).url
+    : (decodeMediaBytes(bytes, classified.mimeType), `data:${classified.mimeType};base64,${bytes.toString('base64')}`);
+  return { type: 'file', file: { file_data: url } };
+}
+
+export function loadLocalOrInlineFileParts(files, { imageCache, byteBudget } = {}) {
+  const list = validateFileEntryList(files);
+  if (!list) return [];
+  const budget = byteBudget ?? createAttachmentByteBudget();
+  const parts = [];
+  for (const item of list) {
+    const entry = parseDocumentEntry(item);
+    if (entry.kind === 'url') {
+      const parsed = parseInlineFileDataUrl(entry.value, { validate: true, decodedCache: imageCache });
+      consumeAttachmentBytes(budget, parsed.bytes);
+      parts.push(parsed.part);
+      continue;
+    }
+    const bytes = readLocalImageBounded(entry.value, budget);
+    consumeAttachmentBytes(budget, bytes.length);
+    const classified = classifyLocalFileBytes(bytes, entry.value);
+    parts.push(encodeClassifiedLocalFilePart(bytes, classified, imageCache));
+  }
+  return parts;
+}
+
+export async function loadLocalOrInlineFilePartsAsync(files, { imageCache, byteBudget } = {}) {
+  const list = validateFileEntryList(files);
+  if (!list) return [];
+  const budget = byteBudget ?? createAttachmentByteBudget();
+  const parts = [];
+  for (const item of list) {
+    const entry = parseDocumentEntry(item);
+    if (entry.kind === 'url') {
+      const parsed = parseInlineFileDataUrl(entry.value, { validate: true, decodedCache: imageCache });
+      consumeAttachmentBytes(budget, parsed.bytes);
+      parts.push(parsed.part);
+      continue;
+    }
+    const bytes = await readLocalImageBoundedAsync(entry.value, budget);
+    consumeAttachmentBytes(budget, bytes.length);
+    const classified = classifyLocalFileBytes(bytes, entry.value);
+    parts.push(encodeClassifiedLocalFilePart(bytes, classified, imageCache));
   }
   return parts;
 }

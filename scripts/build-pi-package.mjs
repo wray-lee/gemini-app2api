@@ -34,6 +34,7 @@ export const ALLOWED_PI_RUNTIME_FILES = Object.freeze([
   'native-wire/robin-current.mjs',
   'src/native-provider.mjs',
   'src/openai-contract.mjs',
+  'src/openai-response-writers.mjs',
   'src/openai-usage.mjs',
   'src/prompt-tool-schema.mjs',
   'src/responses-tool-namespaces.mjs',

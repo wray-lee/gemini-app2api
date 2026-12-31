@@ -4,13 +4,15 @@
  */
 import { TextDecoder } from 'node:util';
 import { plainObject, protocolError } from './tool-protocol.mjs';
-import { compilePromptTools, stripSchemaAnnotations } from './prompt-tool-schema.mjs';
+import { compilePromptTools, normalizeToolCallId, stripSchemaAnnotations } from './prompt-tool-schema.mjs';
 import {
   NATIVE_MODELS, MODEL_SPECS, PROMPT_MAX_BYTES, REQUEST_MAX_NON_IMAGE_BYTES,
   MAX_STRIPPED_REASONING_BYTES, MAX_MESSAGES, REASONING_EFFORT_LEVELS,
   canonicalModel, ignoresThinkingInput, normalizeChatRequest,
 } from './openai-contract.mjs';
-import { MAX_IMAGES, MAX_IMAGE_URL_BYTES, MAX_TOTAL_IMAGE_URL_BYTES, hasCanonicalBase64Tail, resolveMaxImages } from './image-input.mjs';
+import { MAX_IMAGES, MAX_IMAGE_URL_BYTES, MAX_TOTAL_IMAGE_URL_BYTES, SUPPORTED_DOCUMENT_MIMES, hasCanonicalBase64Tail, resolveMaxImages } from './image-input.mjs';
+
+const SUPPORTED_DOCUMENT_MIME_SET = new Set(SUPPORTED_DOCUMENT_MIMES);
 
 export const GEMINI_REQUEST_META = Symbol('geminiRequestMeta');
 
@@ -23,7 +25,9 @@ const GEMINI_FLASH_RE = /^gemini-[a-z0-9._-]*flash[a-z0-9._-]*$/i;
 const GEMINI_PRO_RE = /^gemini-[a-z0-9._-]*pro[a-z0-9._-]*$/i;
 const MODEL_TOKEN_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const TOOL_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const TOOL_CALL_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
+const tryNormalizeCallId = (raw) => {
+  try { return normalizeToolCallId(raw); } catch { return null; }
+};
 
 const AUDIO_MIME_TO_FORMAT = Object.freeze({
   'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav',
@@ -337,7 +341,7 @@ function normalizeInlineDataPart(inline, prefix = 'contents.parts.inlineData') {
   }
   if (!data.length) fail('INVALID_INLINE_DATA', 400, `${prefix}.data`);
   if (mime.startsWith('image/')) return { type: 'image_url', image_url: { url: `data:${mime};base64,${data}`, detail: 'auto' } };
-  if (mime === 'application/pdf') return { type: 'file', file: { file_data: `data:application/pdf;base64,${data}`, ...(safeName ? { filename: safeName } : {}) } };
+  if (SUPPORTED_DOCUMENT_MIME_SET.has(mime)) return { type: 'file', file: { file_data: `data:${mime};base64,${data}`, ...(safeName ? { filename: safeName } : {}) } };
   if (mime.startsWith('audio/')) {
     if (!Object.hasOwn(AUDIO_MIME_TO_FORMAT, mime)) fail('UNSUPPORTED_AUDIO_FORMAT', 400, `${prefix}.mimeType`);
     return { type: 'input_audio', input_audio: { data, format: AUDIO_MIME_TO_FORMAT[mime] } };
@@ -601,7 +605,10 @@ export function normalizeGeminiGenerateContentRequest(rawPayload, { model, pathM
     if (!plainObject(item) || !Array.isArray(item.parts)) continue;
     for (const part of item.parts) {
       const fc = plainObject(part) ? (plainObject(part.functionCall) ? part.functionCall : plainObject(part.function_call) ? part.function_call : null) : null;
-      if (fc && typeof fc.id === 'string') explicitCallIds.add(fc.id);
+      if (fc && typeof fc.id === 'string') {
+        const norm = tryNormalizeCallId(fc.id);
+        if (norm !== null) explicitCallIds.add(norm);
+      }
     }
   }
 
@@ -657,8 +664,7 @@ export function normalizeGeminiGenerateContentRequest(rawPayload, { model, pathM
 
           let callId;
           if (fc.id !== undefined && fc.id !== null) {
-            if (typeof fc.id !== 'string' || !TOOL_CALL_ID_RE.test(fc.id)) fail('INVALID_TOOL_CALL_ID', 400, 'contents.parts.functionCall.id');
-            callId = fc.id;
+            callId = normalizeToolCallId(fc.id, 'contents.parts.functionCall.id');
           } else do { callId = `call_gem_${++synthSeq}`; } while (explicitCallIds.has(callId) || seenCallIds.has(callId));
           if (seenCallIds.has(callId)) fail('INVALID_TOOL_CALL', 400, 'contents.parts.functionCall.id');
           seenCallIds.add(callId);
@@ -675,7 +681,10 @@ export function normalizeGeminiGenerateContentRequest(rawPayload, { model, pathM
       const toolResultMsgs = [], userParts = [], reservedIds = new Set();
       for (const p of item.parts) {
         const cand = plainObject(p) ? (plainObject(p.functionResponse) ? p.functionResponse : plainObject(p.function_response) ? p.function_response : null) : null;
-        if (cand && typeof cand.id === 'string') reservedIds.add(cand.id);
+        if (cand && typeof cand.id === 'string') {
+          const norm = tryNormalizeCallId(cand.id);
+          if (norm !== null) reservedIds.add(norm);
+        }
       }
       let seenUserContent = false;
       for (const part of item.parts) {
@@ -700,8 +709,8 @@ export function normalizeGeminiGenerateContentRequest(rawPayload, { model, pathM
 
           let matchIdx = -1;
           if (fr.id !== undefined && fr.id !== null) {
-            if (typeof fr.id !== 'string' || !TOOL_CALL_ID_RE.test(fr.id)) fail('INVALID_TOOL_CALL_ID', 400, 'contents.parts.functionResponse.id');
-            matchIdx = pendingCalls.findIndex((c) => c.id === fr.id);
+            const responseId = normalizeToolCallId(fr.id, 'contents.parts.functionResponse.id');
+            matchIdx = pendingCalls.findIndex((c) => c.id === responseId);
             if (matchIdx < 0 || pendingCalls[matchIdx].name !== fr.name) fail('INVALID_TOOL_RESULT', 400, 'contents.parts.functionResponse');
           } else {
             matchIdx = pendingCalls.findIndex((c) => c.name === fr.name && !reservedIds.has(c.id));

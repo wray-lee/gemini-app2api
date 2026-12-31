@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture, toolBlock, textFrame } from './gateway-fixture.mjs';
+import { fixture, tools, toolBlock, textFrame } from './gateway-fixture.mjs';
 import { automaticRecoveryKind, toolRecoveryInstruction } from '../src/gateway/automatic-recovery.mjs';
 import { openDirectTurn } from '../src/gateway/native-transport.mjs';
 import { lengthDelimited as m, varintField as v } from '../native-wire/protobuf.mjs';
@@ -404,5 +404,53 @@ test('pre-commit 502 OAUTH_REFRESH_FAILED fails over to a healthy account under 
     assert.equal((await denied.json()).error.code, authCode);
     assert.equal(blockedCalls, 1);
     assert.equal(fAuth.seen.length, 0);
+  }
+});
+
+test('multi-frame >32 tool calls discards held calls cleanly as TOOL_CALL_LIMIT and auto-recovers on both JSON and SSE (#94)', async t => {
+  const mkCalls = (n, offset = 0) =>
+    Array.from({ length: n }, (_, i) => `\`\`\`tool_call\n{"name":"fixture_lookup","arguments":{"key":"k${offset + i}"}}\n\`\`\``).join('\n');
+  for (const stream of [false, true]) {
+    const f = await fixture({ accountCount: 2, allowFailover: false, allowAutomaticRecovery: true });
+    t.after(f.close);
+    let attempts = 0;
+    f.app.provider.openTurn = (_token, opts) => {
+      const idx = ++attempts;
+      if (idx === 1) {
+        // Multi-frame runaway: 30 valid calls in frame 1 (completed=0), then calls 31..40 in final completed frame
+        const progressFrame = m(1003, m(1, Buffer.concat([
+          m(1, m(2, m(1, Buffer.from(mkCalls(30, 0))))),
+          m(2, m(1, Buffer.from('synthetic-conversation'))),
+          v(9, 0),
+          v(11, 0),
+          m(30, Buffer.from('Used 4 Neon High model')),
+          v(31, 0),
+          v(41, opts.modeCategory ?? 3),
+          v(42, opts.thinkingLevel ?? 2),
+        ])));
+        return openGenTurn(async function* () {
+          yield { type: 'frame', bytes: progressFrame };
+          yield { type: 'frame', bytes: textFrame(mkCalls(40, 0), opts.modeCategory, opts.thinkingLevel) };
+          yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+        });
+      }
+      // Second attempt must include the 32-call recovery hint
+      const lastMsg = opts.messages?.at(-1)?.content || '';
+      assert.match(lastMsg, /at most 32 tool_call blocks/i);
+      return openGenTurn(async function* () {
+        yield { type: 'frame', bytes: textFrame(mkCalls(2, 100), opts.modeCategory, opts.thinkingLevel) };
+        yield { type: 'end', httpStatus: 200, grpcStatus: 0 };
+      });
+    };
+    const res = await f.api('/v1/chat/completions', {
+      method: 'POST',
+      body: { model: 'gemini-argon', stream, tools, messages: [{ role: 'user', content: 'Run lookups' }] },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-gemini-provider-attempts'), '2');
+    assert.equal(res.headers.get('x-gemini-recovery-errors'), 'TOOL_CALL_LIMIT');
+    const bodyText = await res.text();
+    assert.match(bodyText, /k100/);
+    assert.doesNotMatch(bodyText, /\\"k0\\"/, 'held calls from runaway >32 turn must not leak');
   }
 });

@@ -71,6 +71,7 @@ export const ALLOWED_CLI_RUNTIME_FILES = Object.freeze([
   'native-wire/robin-video.mjs',
   'src/native-provider.mjs',
   'src/openai-contract.mjs',
+  'src/openai-response-writers.mjs',
   'src/openai-usage.mjs',
   'src/prompt-tool-schema.mjs',
   'src/responses-tool-namespaces.mjs',

@@ -46,7 +46,7 @@ export function decodeContinuationHandle(bytes) {
   return { handle: { conversationId: decoded.conversationId, bytes: decoded.bytes }, reason: null };
 }
 
-export function frameInfo(bytes, { includeThoughts = false, preferWrappedThought = false, nativeToolTurn = false, toolStatusRemaining = MAX_NATIVE_TOOL_STATUS_REPORTS } = {}) {
+export function frameInfo(bytes, { includeThoughts = false, preferWrappedThought = false, nativeToolTurn = false, allowDataAnalysis = false, toolStatusRemaining = MAX_NATIVE_TOOL_STATUS_REPORTS } = {}) {
   if (!Buffer.isBuffer(bytes) || bytes.length > RESPONSE_LIMITS.frameBytes) fail('INVALID_NATIVE_RESPONSE');
   const wrapper = one(parse(bytes), 1003);
   if (!wrapper) return null; // Opaque continuation handles deliberately ignored.
@@ -74,7 +74,7 @@ export function frameInfo(bytes, { includeThoughts = false, preferWrappedThought
   let implicitGoogleReports = 0;
   if (!nativeToolTurn && fields.some(f => f.number === 6 || f.number === 8)) {
     let reports;
-    try { reports = inspectNativeToolReports(fields, 'google', toolStatusRemaining); }
+    try { reports = inspectNativeToolReports(fields, 'google', toolStatusRemaining, { allowDataAnalysis }); }
     catch (reportErr) {
       const err = protocolError('UNSUPPORTED_NATIVE_TOOL_REPORT', 502);
       err.nativeToolReportReason = reportErr?.code === 'NATIVE_TOOL_STATUS_LIMIT' ? 'report_limit' : 'invalid_report';
@@ -86,7 +86,7 @@ export function frameInfo(bytes, { includeThoughts = false, preferWrappedThought
       throw err;
     }
     toolStatusCount = reports.count;
-    implicitGoogleReports = reports.events.length;
+    implicitGoogleReports = reports.events.filter(e => e.toolId === 'google').length;
   }
   info.toolStatusCount = toolStatusCount;
   info.implicitGoogleReports = implicitGoogleReports;

@@ -132,6 +132,7 @@ test('CLI ask --pdf and standalone MCP ask_gemini documents load local PDFs safe
   fs.symlinkSync(pdfPath, symPath);
 
   const uploaded = [];
+  const seenTurns = [];
   const authManager = makeDirectAuth({
     refresh: 'r-pdf',
     access: 'tok-pdf',
@@ -145,8 +146,8 @@ test('CLI ask --pdf and standalone MCP ask_gemini documents load local PDFs safe
       return items.map((i, idx) => ({ blobId: `cli-pdf-blob-${idx}`, mimeType: i.mimeType }));
     },
     openTurn: (_tok, opts) => {
-      assert.equal(opts.images?.length, 1);
-      assert.equal(opts.images[0].mimeType, 'application/pdf');
+      assert.ok(Array.isArray(opts.images) && opts.images.length >= 1);
+      seenTurns.push(opts.images.map((i) => i.mimeType));
       return makeNativeTurn([
         { type: 'frame', bytes: makeNativeFrame('PDF summary complete.', { responseId: 'resp-pdf-1' }) },
         { type: 'end', httpStatus: 200, grpcStatus: 0 },
@@ -172,16 +173,45 @@ test('CLI ask --pdf and standalone MCP ask_gemini documents load local PDFs safe
   assert.equal(symRes.isError, true);
   assert.match(symRes.content[0].text, /symlink|not found/i);
 
-  // 3. Passing a binary file with NUL bytes to `-f` guides user to `-i` / `--pdf`
-  const binPath = path.join(dir, 'binary.pdf');
-  fs.writeFileSync(binPath, Buffer.concat([VALID_TEST_PDF, Buffer.from([0x00, 0x01])]));
-  const binRes = await runCli(['ask', '-f', binPath, 'Read'], {
+  // 3. `-f` natively routes PDF & Office (.xlsx) via unified files, classifies .m4a as audio/mp4 (not video/mp4), and rejects unknown binaries & .zip cleanly
+  const fakeXlsx = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(24), Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]);
+  const xlsxPath = path.join(dir, 'sheet.xlsx');
+  fs.writeFileSync(xlsxPath, fakeXlsx);
+  uploaded.length = 0;
+  const xlsxRes = await runCli(['ask', '-f', xlsxPath, '-f', pdfPath, 'Read both'], {
     cwd: dir,
     authManager,
     toolHandlers: handlers,
   });
+  assert.equal(xlsxRes.code, 0, xlsxRes.err);
+  assert.deepEqual(seenTurns.at(-1), [
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/pdf',
+  ]);
+  assert.deepEqual(uploaded.map((u) => u.mimeType), [
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ]);
+
+  // .m4a (ftyp M4A ) classifies as audio/mp4 (input_audio), not video/mp4
+  const m4aBuf = Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypM4A ', 'latin1'), Buffer.alloc(16)]);
+  const m4aPath = path.join(dir, 'clip.m4a');
+  fs.writeFileSync(m4aPath, m4aBuf);
+  const m4aParts = await handlers.loadLocalOrInlineFilePartsAsync([{ path: m4aPath }]);
+  assert.equal(m4aParts[0].type, 'input_audio');
+  assert.equal(m4aParts[0].input_audio.format, 'm4a');
+
+  // Unknown binary and .zip fail cleanly
+  const binPath = path.join(dir, 'binary.bin');
+  fs.writeFileSync(binPath, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01, 0x02, 0x03]));
+  const binRes = await runCli(['ask', '-f', binPath, 'Read'], { cwd: dir, authManager, toolHandlers: handlers });
   assert.equal(binRes.code, 1);
-  assert.match(binRes.err, /--pdf/);
+  assert.match(binRes.err, /Unsupported binary file format/i);
+
+  const zipPath = path.join(dir, 'archive.zip');
+  fs.writeFileSync(zipPath, fakeXlsx);
+  const zipRes = await runCli(['ask', '-f', zipPath, 'Read'], { cwd: dir, authManager, toolHandlers: handlers });
+  assert.equal(zipRes.code, 1);
+  assert.match(zipRes.err, /ZIP archives are not unpacked/i);
 
   // 4. Review P2-3: shared cumulative byteBudget rejects combined image+PDF preload early before reading oversized next file
   const tightBudget = handlers.createAttachmentByteBudget(VALID_TEST_PDF.length + 10);

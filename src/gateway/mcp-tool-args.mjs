@@ -1,5 +1,13 @@
 import { MODEL_SPECS, REASONING_EFFORT_LEVELS, canonicalModel, ignoresThinkingInput, isNativeYoutubeModeAllowed, isSynchronousThinkingLevel, extractPublicYouTubeVideoId } from '../openai-contract.mjs';
-import { decodeDocumentDataUrl, decodeImageDataUrl, decodeVideoDataUrl } from '../image-input.mjs';
+import {
+  AUDIO_MIME_FORMATS,
+  SUPPORTED_DOCUMENT_MIMES,
+  VIDEO_MIME_ALIASES,
+  decodeAudioInput,
+  decodeDocumentDataUrl,
+  decodeImageDataUrl,
+  decodeVideoDataUrl,
+} from '../image-input.mjs';
 import { MAX_IMAGE_GEN_REFERENCE_IMAGES, normalizeImageGenerationRequest } from './native-image-generation.mjs';
 import { normalizeMusicGenerationRequest } from './native-music-generation.mjs';
 import {
@@ -57,7 +65,7 @@ export function applyAskGeminiThinking(payload, effectiveModel, { nativeTool = f
   return payload.thinking_level === level ? payload : { ...payload, thinking_level: level };
 }
 
-export function normalizeAskGeminiArgs(args, { allowedModels = Object.keys(MODEL_SPECS), loadImages, loadDocuments, deferInlineDecode = false, deferThinking = false } = {}) {
+export function normalizeAskGeminiArgs(args, { allowedModels = Object.keys(MODEL_SPECS), loadFiles, loadImages, loadDocuments, deferInlineDecode = false, deferThinking = false } = {}) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
     throw Object.assign(new Error('Invalid arguments object'), { code: 'INVALID_ARGUMENTS' });
   }
@@ -84,22 +92,23 @@ export function normalizeAskGeminiArgs(args, { allowedModels = Object.keys(MODEL
   const ignoreThinking = ignoresThinkingInput(model);
   const deferThinkingNow = deferThinking && !ignoreThinking;
   const thinkingLevel = ignoreThinking || deferThinkingNow ? null : normalizeMcpThinkingLevel(args.thinking_level);
-  if (
-    Array.isArray(args.images) &&
-    Array.isArray(args.documents) &&
-    args.images.length + args.documents.length > MAX_MCP_TOOL_IMAGES
-  ) {
+  const totalDeclared =
+    (Array.isArray(args.files) ? args.files.length : 0) +
+    (Array.isArray(args.images) ? args.images.length : 0) +
+    (Array.isArray(args.documents) ? args.documents.length : 0);
+  if (totalDeclared > MAX_MCP_TOOL_IMAGES) {
     throw Object.assign(
-      new Error(`Too many attachments (max ${MAX_MCP_TOOL_IMAGES} combined images and PDF documents)`),
+      new Error(`Too many attachments (max ${MAX_MCP_TOOL_IMAGES} combined files, images, and documents)`),
       { code: 'IMAGE_COUNT_EXCEEDED' },
     );
   }
+  const fileParts = loadFiles ? loadFiles(args.files) : loadInlineOnlyFileParts(args.files, { validate: !deferInlineDecode });
   const imageParts = loadImages ? loadImages(args.images) : loadInlineOnlyImageParts(args.images, { validate: !deferInlineDecode });
   const documentParts = loadDocuments ? loadDocuments(args.documents) : loadInlineOnlyDocumentParts(args.documents, { validate: !deferInlineDecode });
-  const attachments = [...imageParts, ...documentParts];
+  const attachments = [...fileParts, ...imageParts, ...documentParts];
   if (attachments.length > MAX_MCP_TOOL_IMAGES) {
     throw Object.assign(
-      new Error(`Too many attachments (max ${MAX_MCP_TOOL_IMAGES} combined images and PDF documents)`),
+      new Error(`Too many attachments (max ${MAX_MCP_TOOL_IMAGES} combined files, images, and documents)`),
       { code: 'IMAGE_COUNT_EXCEEDED' },
     );
   }
@@ -488,23 +497,107 @@ export function loadInlineOnlyDocumentParts(documents, { validate = true } = {})
     }
     if (item.path !== undefined) {
       throw Object.assign(
-        new Error('Local filesystem `documents[].path` is disabled on HTTP /mcp; pass inline `data:application/pdf;base64,...` in `url` instead.'),
+        new Error('Local filesystem `documents[].path` is disabled on HTTP /mcp; pass inline `data:<mime>;base64,...` (PDF, Office OOXML, or UTF-8 text) in `url` instead.'),
         { code: 'LOCAL_DOCUMENT_PATH_DISABLED' },
       );
     }
     if (typeof item.url !== 'string' || !item.url.trim()) {
-      throw Object.assign(new Error('Each document entry must specify an inline `data:application/pdf;base64,...` `url`'), {
+      throw Object.assign(new Error('Each document entry must specify an inline `data:<mime>;base64,...` `url`'), {
         code: 'INVALID_ARGUMENTS',
       });
     }
     const rawUrl = item.url.trim();
     if (!validate && !rawUrl.startsWith('data:')) {
-      throw Object.assign(new Error('Each document entry must specify an inline `data:application/pdf;base64,...` `url`'), {
+      throw Object.assign(new Error('Each document entry must specify an inline `data:<mime>;base64,...` `url`'), {
         code: 'UNSUPPORTED_DOCUMENT_URL',
       });
     }
     const url = validate ? decodeDocumentDataUrl(rawUrl).url : rawUrl;
     parts.push({ type: 'file', file: { file_data: url } });
+  }
+  return parts;
+}
+
+const INLINE_DOC_MIME_SET = new Set(SUPPORTED_DOCUMENT_MIMES);
+const INLINE_AUDIO_MIME_ALIASES = Object.freeze({
+  ...AUDIO_MIME_FORMATS,
+  'audio/mp3': 'mp3',
+  'audio/x-wav': 'wav',
+  'audio/wave': 'wav',
+  'audio/m4a': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/opus': 'opus',
+  'audio/x-flac': 'flac',
+});
+
+export function parseInlineFileDataUrl(rawUrl, { validate = true, decodedCache } = {}) {
+  if (typeof rawUrl !== 'string' || !rawUrl.startsWith('data:')) {
+    throw Object.assign(new Error('Each file entry must specify an inline `data:<mime>;base64,...` `url`'), {
+      code: 'UNSUPPORTED_MEDIA_FORMAT',
+    });
+  }
+  const match = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(rawUrl);
+  if (!match) {
+    throw Object.assign(new Error('Invalid inline `data:<mime>;base64,...` file URL'), {
+      code: 'INVALID_MEDIA_BYTES',
+    });
+  }
+  const mime = match[1].toLowerCase();
+  const b64 = match[2];
+  if (mime === 'application/zip' || mime === 'application/x-zip-compressed') {
+    throw Object.assign(
+      new Error('ZIP archives are not unpacked server-side; extract the needed files and pass them in `files`.'),
+      { code: 'UNSUPPORTED_MEDIA_FORMAT' },
+    );
+  }
+  if (mime.startsWith('image/')) {
+    const decoded = validate ? decodeImageDataUrl(rawUrl) : null;
+    const url = decoded
+      ? (decodedCache ? decodedCache.decodeDataUrl(decoded.url).url : decoded.url)
+      : rawUrl;
+    return { part: { type: 'image_url', image_url: { url, detail: 'auto' } }, bytes: decoded?.data.length ?? 0 };
+  }
+  if (Object.hasOwn(VIDEO_MIME_ALIASES, mime)) {
+    const decoded = validate ? decodeVideoDataUrl(rawUrl, decodedCache) : null;
+    return { part: { type: 'video_url', video_url: { url: decoded ? decoded.url : rawUrl } }, bytes: decoded?.data.length ?? 0 };
+  }
+  if (Object.hasOwn(INLINE_AUDIO_MIME_ALIASES, mime)) {
+    const format = INLINE_AUDIO_MIME_ALIASES[mime];
+    const decoded = validate ? decodeAudioInput({ data: b64, format }, decodedCache) : null;
+    return { part: { type: 'input_audio', input_audio: { data: b64, format } }, bytes: decoded?.data.length ?? 0 };
+  }
+  if (INLINE_DOC_MIME_SET.has(mime)) {
+    const decoded = validate ? decodeDocumentDataUrl(rawUrl, decodedCache) : null;
+    return { part: { type: 'file', file: { file_data: decoded ? decoded.url : rawUrl } }, bytes: decoded?.data.length ?? 0 };
+  }
+  throw Object.assign(new Error(`Unsupported file MIME type: ${mime}`), { code: 'UNSUPPORTED_MEDIA_FORMAT' });
+}
+
+export function loadInlineOnlyFileParts(files, { validate = true } = {}) {
+  if (files === undefined) return [];
+  if (!Array.isArray(files)) {
+    throw Object.assign(new Error('`files` must be an array'), { code: 'INVALID_ARGUMENTS' });
+  }
+  if (files.length > MAX_MCP_TOOL_IMAGES) {
+    throw Object.assign(new Error(`Too many files (max ${MAX_MCP_TOOL_IMAGES})`), { code: 'IMAGE_COUNT_EXCEEDED' });
+  }
+  const parts = [];
+  for (const item of files) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw Object.assign(new Error('Each file entry must be an object with `url`'), { code: 'INVALID_ARGUMENTS' });
+    }
+    if (item.path !== undefined) {
+      throw Object.assign(
+        new Error('Local filesystem `files[].path` is disabled on HTTP /mcp; pass inline `data:<mime>;base64,...` in `url` instead.'),
+        { code: 'LOCAL_FILE_PATH_DISABLED' },
+      );
+    }
+    if (typeof item.url !== 'string' || !item.url.trim()) {
+      throw Object.assign(new Error('Each file entry must specify an inline `data:<mime>;base64,...` `url`'), {
+        code: 'INVALID_ARGUMENTS',
+      });
+    }
+    parts.push(parseInlineFileDataUrl(item.url.trim(), { validate }).part);
   }
   return parts;
 }

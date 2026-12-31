@@ -5,15 +5,14 @@
  * Safe Codex metadata is inert; tools use caller-owned protocol.
  * `native_search` is a documented Gemini-native opt-in, not OpenAI web_search.
  */
-import crypto from 'node:crypto';
 import { TOOL_LIMITS } from '../native-wire/consumer-tool-codec.mjs';
 import { plainObject, protocolError, parseBoundedJson, compileToolPolicy, isCompiledToolPolicy, getCompiledSerializedTools, validateToolCall, flattenMessages, buildToolInstruction } from './tool-protocol.mjs';
-import { PROMPT_TOOL_LIMITS, resolvePromptToolLimits, stripSchemaAnnotations } from './prompt-tool-schema.mjs';
+import { PROMPT_TOOL_LIMITS, MAX_TOOL_CALL_ID_BYTES, normalizeToolCallId, resolvePromptToolLimits, stripSchemaAnnotations } from './prompt-tool-schema.mjs';
 import { normalizeChatResponseFormat, normalizeResponsesText, normalizeOutputConfig, buildStructuredOutputInstruction } from './gateway/structured-output.mjs';
 import { isSafeWebUrl } from './image-url.mjs';
 import { MAX_IMAGES, MAX_IMAGE_URL_BYTES, MAX_TOTAL_IMAGE_URL_BYTES, createValidatedImageCache, normalizeImageUrl, normalizeAudioInput, normalizeVideoUrl, normalizeDocumentFile, resolveMaxImages, collectImageInputs } from './image-input.mjs';
-import { RESPONSE_TOOL_IDENTITIES, normalizeResponsesTools, responsesCallFields } from './responses-tool-namespaces.mjs';
-import { toResponsesUsage } from './openai-usage.mjs';
+import { RESPONSE_TOOL_IDENTITIES, normalizeResponsesTools } from './responses-tool-namespaces.mjs';
+export { toChatAnnotations, writeChatResponse, writeResponsesResponse } from './openai-response-writers.mjs';
 
 export const CANONICAL_BUILT = Symbol('canonicalBuilt');
 const fail = (code, status = 400, param = null) => { throw protocolError(code, status, param); };
@@ -357,9 +356,8 @@ function strippedText(value, param = null) {
   if (!value.isWellFormed()) fail('INVALID_TEXT', 400, param);
   return value;
 }
-function id(value) {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(value)) fail('INVALID_TOOL_CALL_ID');
-  return value;
+function id(value, param = null) {
+  return normalizeToolCallId(value, param);
 }
 const MAX_ANNOTATIONS = 64;
 function validateUrlCitation(citation) {
@@ -779,14 +777,14 @@ export function normalizeChatRequest(payload, { allowAutoModel = false, maxImage
 // Keeps inert wire metadata consistent across message, reasoning, tool calls, and tool outputs.
 const MAX_REASONING_PARTS = 256;
 const TOOL_IDENTIFIER_RE = /^[A-Za-z0-9_-]{1,64}$/;
-function validateReplayItemId(value) {
+function validateReplayItemId(value, maxBytes = 256) {
   if (value === undefined || value === null) return;
-  if (!validBoundedChars(value, 256, 256) || /[\u0000-\u001f\u007f]/.test(value)) {
+  if (!validBoundedChars(value, maxBytes, maxBytes) || /[\u0000-\u001f\u007f]/.test(value)) {
     fail('INVALID_INPUT_ITEM', 400, 'input.id');
   }
 }
-function validateReplayItemMeta(item, { allowCaller = false, allowAsync = false } = {}) {
-  validateReplayItemId(item.id);
+function validateReplayItemMeta(item, { allowCaller = false, allowAsync = false, maxIdBytes = 256 } = {}) {
+  validateReplayItemId(item.id, maxIdBytes);
   if (item.status !== undefined && item.status !== null && item.status !== 'completed') {
     fail('INVALID_INPUT_STATUS', 400, 'input.status');
   }
@@ -890,7 +888,7 @@ export function normalizeResponsesRequest(payload, { allowAutoModel = false, max
       if (item.type === 'function_call') {
         keys(item, ['type', 'id', 'status', 'call_id', 'namespace', 'name', 'arguments', 'parsed_arguments', 'caller', 'async'], 'input');
         if (item.parsed_arguments !== undefined && item.parsed_arguments !== null) fail('UNSUPPORTED_PARAMETER', 400, 'input.parsed_arguments');
-        validateReplayItemMeta(item, { allowCaller: true, allowAsync: true });
+        validateReplayItemMeta(item, { allowCaller: true, allowAsync: true, maxIdBytes: MAX_TOOL_CALL_ID_BYTES });
         const callId = id(item.call_id);
         if (seenCalls.has(callId)) fail('INVALID_TOOL_CALL');
         const resolvedName = callName(item.name, item.namespace);
@@ -899,7 +897,7 @@ export function normalizeResponsesRequest(payload, { allowAutoModel = false, max
         call = { id: callId, type: 'function', function: { name: resolvedName, arguments: item.arguments } };
       } else {
         keys(item, ['type', 'id', 'status', 'call_id', 'namespace', 'name', 'input', 'caller', 'async'], 'input');
-        validateReplayItemMeta(item, { allowCaller: true, allowAsync: true });
+        validateReplayItemMeta(item, { allowCaller: true, allowAsync: true, maxIdBytes: MAX_TOOL_CALL_ID_BYTES });
         const callId = id(item.call_id);
         if (seenCalls.has(callId)) fail('INVALID_TOOL_CALL');
         const rawInput = text(item.input);
@@ -924,7 +922,7 @@ export function normalizeResponsesRequest(payload, { allowAutoModel = false, max
           : ['type', 'id', 'status', 'call_id', 'output', 'caller'],
         'input',
       );
-      validateReplayItemMeta(item, { allowCaller: true });
+      validateReplayItemMeta(item, { allowCaller: true, maxIdBytes: MAX_TOOL_CALL_ID_BYTES });
       if (isFunctionOutput) {
         if (item.name !== undefined && item.name !== null && (typeof item.name !== 'string' || !TOOL_IDENTIFIER_RE.test(item.name))) {
           fail('INVALID_TOOL_RESULT', 400, 'input.name');
@@ -999,84 +997,4 @@ export function normalizeResponsesRequest(payload, { allowAutoModel = false, max
     systemPrompt: projected.filter(m => ['system', 'developer'].includes(m.role)).map(m => m.content).join('\n'),
     userPrompt: projected.filter(m => m.role === 'user').map(m => m.content).join('\n'),
   };
-}
-
-const thinkingHeaders = result => ({
-  'X-Thinking-Level': String(result.thinkingLevel ?? ''),
-  ...(result.requestedThinkingLevel === undefined || result.requestedThinkingLevel === null ? {} : {'X-Requested-Thinking-Level': String(result.requestedThinkingLevel)}),
-  ...(result.requestedReasoningEffort === undefined ? {} : {'X-Reasoning-Effort': result.requestedReasoningEffort}),
-  ...(result.ignoredTokenParameters?.length ? { 'X-Gemini-Token-Limit': 'not-enforced', 'X-Gemini-Ignored-Parameters': result.ignoredTokenParameters.join(', ') } : {}),
-});
-const jsonHeaders = result => ({ 'Content-Type': 'application/json', ...thinkingHeaders(result), ...(result.incomplete ? { 'X-Gemini-Incomplete': 'true' } : {}) });
-const streamHeaders = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' };
-const created = result => result.created ?? Math.floor(Date.now() / 1000);
-const unique = prefix => prefix + crypto.randomBytes(12).toString('hex');
-
-export const toChatAnnotations = (annotations = []) => annotations.map(a => ({
-  type: 'url_citation',
-  url_citation: { url: a.url, title: a.title, start_index: a.start_index, end_index: a.end_index },
-}));
-
-/** Completed or explicitly incomplete results; never label partial output completed. */
-export function writeChatResponse(res, result, { stream = false, includeUsage = false } = {}) {
-  const base = { id: result.id, object: stream ? 'chat.completion.chunk' : 'chat.completion', created: created(result), model: result.model, ...(result.requestedReasoningEffort === undefined ? {} : {reasoning_effort:result.requestedReasoningEffort}) };
-  const finish = result.incomplete ? null : result.calls.length ? 'tool_calls' : 'stop';
-  const chatAnnotations = !result.incomplete && Array.isArray(result.annotations) && result.annotations.length ? toChatAnnotations(result.annotations) : null;
-  if (!stream) {
-    const message = { role: 'assistant', content: result.calls.length && !result.content.length ? null : result.content };
-    if (typeof result.reasoning_content === 'string' && result.reasoning_content.length) message.reasoning_content = result.reasoning_content;
-    if (result.calls.length) message.tool_calls = result.calls;
-    if (chatAnnotations) message.annotations = chatAnnotations;
-    res.writeHead(200, jsonHeaders(result));
-    res.end(JSON.stringify({ ...base, ...(result.nativeSearch ? {native_search: result.nativeSearch} : {}), ...(result.nativeYoutube ? {native_youtube: result.nativeYoutube} : {}), ...(result.incomplete ? { status: 'incomplete', incomplete_details: result.incompleteDetails, error: result.outputError } : {}), choices: [{ index: 0, message, finish_reason: finish }], usage: result.usage ?? null }));
-    return;
-  }
-  res.writeHead(200, { ...streamHeaders, ...thinkingHeaders(result) });
-  const send = (delta, finish_reason = null) => res.write('data: ' + JSON.stringify({ ...base, ...(finish_reason && result.nativeSearch ? {native_search: result.nativeSearch} : {}), ...(finish_reason && result.nativeYoutube ? {native_youtube: result.nativeYoutube} : {}), choices: [{ index: 0, delta, finish_reason }], ...(includeUsage ? { usage: null } : {}) }) + '\n\n');
-  send({ role: 'assistant' });
-  if (typeof result.reasoning_content === 'string' && result.reasoning_content.length) send({ reasoning_content: result.reasoning_content });
-  if (result.content) send({ content: result.content });
-  result.calls.forEach((call, index) => send({ tool_calls: [{ index, ...call }] }));
-  if (result.incomplete) { res.end('data: ' + JSON.stringify({ error: result.outputError, incomplete: true }) + '\n\n'); return; }
-  send(chatAnnotations ? { annotations: chatAnnotations } : {}, finish);
-  // Usage is a labelled local estimate when the provider reported none; the caller
-  // request size and the delivered output are the only observables on this path.
-  if (includeUsage) res.write('data: ' + JSON.stringify({ ...base, choices: [], usage: result.usage ?? null }) + '\n\n');
-  res.end('data: [DONE]\n\n');
-}
-
-export function writeResponsesResponse(res, result, { stream = false } = {}) {
-  const output = [];
-  const itemStatus = result.incomplete ? 'incomplete' : 'completed';
-  const annotations = !result.incomplete && Array.isArray(result.annotations) ? result.annotations.map(a => ({ ...a })) : [];
-  if (result.content.length) output.push({ id: unique('msg_'), type: 'message', status: itemStatus, role: 'assistant', content: [{ type: 'output_text', text: result.content, annotations, logprobs: [] }] });
-  for (const call of result.calls) output.push({ id: unique('fc_'), type: 'function_call', status: itemStatus, ...responsesCallFields(call, result) });
-  const response = { id: result.id.startsWith('resp_') ? result.id : 'resp_' + result.id.replace(/^chatcmpl-/, ''), object: 'response', created_at: created(result), status: itemStatus, error: result.outputError ?? null, incomplete_details: result.incompleteDetails ?? null, model: result.model, output, usage: toResponsesUsage(result.usage), parallel_tool_calls: result.parallelToolCalls ?? true, ...(result.nativeSearch ? {native_search: result.nativeSearch} : {}), ...(result.nativeYoutube ? {native_youtube: result.nativeYoutube} : {}), ...(result.requestedReasoningEffort === undefined ? {} : {reasoning:{effort:result.requestedReasoningEffort}}) };
-  if (!stream) { res.writeHead(200, jsonHeaders(result)); res.end(JSON.stringify(response)); return; }
-  res.writeHead(200, { ...streamHeaders, ...thinkingHeaders(result) });
-  let sequence = 0;
-  const send = (type, data) => res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, sequence_number: sequence++, ...data }) + '\n\n');
-  const initial = { ...response, status: 'in_progress', output: [] };
-  send('response.created', { response: initial });
-  send('response.in_progress', { response: initial });
-  output.forEach((item, output_index) => {
-    const locator = { item_id: item.id, output_index };
-    send('response.output_item.added', { output_index, item: item.type === 'message' ? { ...item, status: 'in_progress', content: [] } : { ...item, status: 'in_progress', arguments: '' } });
-    if (item.type === 'message') {
-      const part = item.content[0], position = { ...locator, content_index: 0 };
-      send('response.content_part.added', { ...position, part: { ...part, text: '', annotations: [] } });
-      send('response.output_text.delta', { ...position, delta: part.text, logprobs: [] });
-      if (!result.incomplete) {
-        part.annotations.forEach((annotation, annotation_index) => send('response.output_text.annotation.added', { ...position, annotation_index, annotation }));
-        send('response.output_text.done', { ...position, text: part.text, logprobs: [] });
-        send('response.content_part.done', { ...position, part });
-      }
-    } else {
-      send('response.function_call_arguments.delta', { ...locator, delta: item.arguments });
-      if (!result.incomplete) send('response.function_call_arguments.done', { ...locator, name: item.name, arguments: item.arguments });
-    }
-    if (!result.incomplete) send('response.output_item.done', { output_index, item });
-  });
-  send(result.incomplete ? 'response.incomplete' : 'response.completed', { response });
-  res.end();
 }

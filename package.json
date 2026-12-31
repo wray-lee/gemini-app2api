@@ -1,6 +1,6 @@
 {
   "name": "gemini-app2api",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "description": "Zero-dependency native Gemini App HTTP/2 gateway, Antigravity plugin, MCP server, CLI & coding-agent extensions (Pi, OpenClaw, OpenCode) — Gemini 4 Neon/Carbon/Helium, native Search, Nano Banana images, Lyria music, Veo video/GIF & multimodal PDF/media.",
   "private": true,
   "repository": {
@@ -47,6 +47,7 @@
     "src/tool-protocol.mjs",
     "src/prompt-tool-schema.mjs",
     "src/openai-contract.mjs",
+    "src/openai-response-writers.mjs",
     "src/anthropic-contract.mjs",
     "src/gemini-api-contract.mjs",
     "src/openai-usage.mjs",

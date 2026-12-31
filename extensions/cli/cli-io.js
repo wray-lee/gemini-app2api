@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { normalizeChatResponseFormat } from '../../src/gateway/structured-output.mjs';
+import { classifyLocalFileBytes } from '../mcp/tools-attachments.js';
 import { usageError } from './cli-args.js';
 
 export const MAX_STDIN_ASK_BYTES = 4 * 1024 * 1024;
@@ -249,13 +250,88 @@ export function loadResponseFormatFromSchemaArg(rawSchema) {
   }
 }
 
-export function loadAttachedTextFiles(filePaths) {
-  if (!filePaths.length) return '';
+const strictUtf8Cli = new TextDecoder('utf-8', { fatal: true });
+
+export function partitionAttachedFiles(filePaths) {
+  const inlineTextEntries = [];
+  const mediaFiles = [];
+  for (const filePath of filePaths) {
+    if (filePath.startsWith('data:')) {
+      mediaFiles.push(filePath);
+      continue;
+    }
+    const resolved = path.resolve(filePath);
+    const preStat = fs.lstatSync(resolved, { throwIfNoEntry: false });
+    if (preStat?.isSymbolicLink()) {
+      throw Object.assign(new Error(`Attached file not found or symlink refused: ${filePath}`), {
+        code: 'INVALID_FILE_PATH',
+      });
+    }
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
+    let fd;
+    try {
+      fd = fs.openSync(resolved, flags);
+    } catch (err) {
+      throw Object.assign(new Error(`Attached file not found or symlink refused: ${filePath}`), {
+        code: 'INVALID_FILE_PATH',
+        cause: err,
+      });
+    }
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) {
+        throw Object.assign(new Error(`Attached file is not a regular file: ${filePath}`), {
+          code: 'INVALID_FILE_PATH',
+        });
+      }
+      if (stat.size > MAX_ATTACH_FILE_BYTES) {
+        mediaFiles.push(filePath);
+        continue;
+      }
+      // Single-open chunked read up to MAX_ATTACH_FILE_BYTES + 1 avoids fixed stat.size
+      // truncation mid-UTF-8 codepoint and eliminates double-open TOCTOU on inline text files.
+      const chunks = [];
+      let total = 0;
+      const buf = Buffer.allocUnsafe(64 * 1024);
+      let exceededInline = false;
+      while (true) {
+        const n = fs.readSync(fd, buf, 0, buf.length, null);
+        if (n === 0) break;
+        total += n;
+        if (total > MAX_ATTACH_FILE_BYTES) {
+          exceededInline = true;
+          break;
+        }
+        chunks.push(Buffer.from(buf.subarray(0, n)));
+      }
+      if (exceededInline) {
+        mediaFiles.push(filePath);
+        continue;
+      }
+      const sample = Buffer.concat(chunks, total);
+      const classified = classifyLocalFileBytes(sample, filePath);
+      if (classified.isText === true) {
+        inlineTextEntries.push({ path: filePath, content: strictUtf8Cli.decode(sample) });
+      } else {
+        mediaFiles.push(filePath);
+      }
+    } finally {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+  return { inlineTextEntries, mediaFiles };
+}
+
+export function loadAttachedTextFiles(fileEntries) {
+  if (!fileEntries.length) return '';
   const boundary = `ATTACHMENT_${crypto.randomBytes(6).toString('hex')}`;
   const blocks = [];
   let totalBytes = 0;
-  for (const filePath of filePaths) {
-    const content = readRegularFileBounded(filePath, MAX_ATTACH_FILE_BYTES, 'Attached file', { strictUtf8: true });
+  for (const entry of fileEntries) {
+    const filePath = typeof entry === 'string' ? entry : entry.path;
+    const content = typeof entry === 'string'
+      ? readRegularFileBounded(filePath, MAX_ATTACH_FILE_BYTES, 'Attached file', { strictUtf8: true })
+      : entry.content;
     totalBytes += Buffer.byteLength(content, 'utf8');
     if (totalBytes > MAX_TOTAL_ATTACH_BYTES) {
       throw Object.assign(new Error(`Total attached --file size exceeds maximum (${MAX_TOTAL_ATTACH_BYTES} bytes)`), {

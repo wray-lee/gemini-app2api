@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeChatRequest, normalizeResponsesRequest, buildCanonicalPrompt } from '../src/openai-contract.mjs';
+import { normalizeAnthropicMessagesRequest } from '../src/anthropic-contract.mjs';
+import { normalizeGeminiGenerateContentRequest } from '../src/gemini-api-contract.mjs';
+import { normalizeToolCallId } from '../src/prompt-tool-schema.mjs';
+import { buildContinuationPlan } from '../src/gateway/continuation-cache.mjs';
 import { compileToolPolicy, validateToolCall } from '../src/tool-protocol.mjs';
 import { fixture, tools, responseTools, toolBlock } from './gateway-fixture.mjs';
 const current = { type: 'function', function: { name: 'Read', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } } };
@@ -304,4 +308,99 @@ test('Gateway enforces maxPromptBytes before request-resumption cache lookup', a
   const errBody = await second.json();
   assert.equal(errBody.error.code, 'PROMPT_SIZE_LIMIT');
   assert.equal(f.seen.length, 1);
+});
+
+test('Replayed non-standard tool call IDs (LiteLLM __thought__ base64 signatures) normalize deterministically across all 4 protocols and preserve prefix-cache hits (#95)', () => {
+  const sigId = 'call_abc123__thought__' + 'Ab+/'.repeat(2000) + '==';
+  const expectedNorm = normalizeToolCallId(sigId);
+  assert.match(expectedNorm, /^call_ext_[a-f0-9]{24}$/);
+  assert.equal(normalizeToolCallId(expectedNorm), expectedNorm, 'normalization must be idempotent');
+  assert.equal(normalizeToolCallId('call_safe_1'), 'call_safe_1');
+
+  // Invalid inputs still rejected with 400 INVALID_TOOL_CALL_ID
+  for (const invalid of ['', '   ', 'call_a\nb', 'call_a\x00b', 'x'.repeat(65537)]) {
+    bad(() => normalizeToolCallId(invalid), 'INVALID_TOOL_CALL_ID');
+  }
+
+  // 1. OpenAI Chat Completions + Prefix-Cache stability
+  const chat1 = normalizeChatRequest({
+    model: 'gemini-neon',
+    tools: [current],
+    messages: [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: null, tool_calls: [call('Read', '{"path":"a.txt"}', sigId)] },
+      { role: 'tool', tool_call_id: sigId, content: 'ok' },
+      { role: 'assistant', content: 'done' },
+      { role: 'user', content: 'next' },
+    ],
+  });
+  assert.equal(chat1.messages[1].tool_calls[0].id, expectedNorm);
+  assert.equal(chat1.messages[2].tool_call_id, expectedNorm);
+  const builtPrompt = buildCanonicalPrompt(chat1).messages.map(m => m.content).join('\n');
+  assert.ok(!builtPrompt.includes('__thought__'), 'raw 8KB thought signature must not bloat model prompt');
+  const plan1 = buildContinuationPlan(chat1);
+  assert.equal(plan1.eligible, true);
+  // Same-request collision between raw ID and its normalized call_ext_<hash> is rejected
+  bad(() => normalizeChatRequest({
+    model: 'gemini-neon',
+    tools: [current],
+    messages: [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: null, tool_calls: [call('Read', '{"path":"a"}', sigId), call('Read', '{"path":"b"}', expectedNorm)] },
+      { role: 'tool', tool_call_id: sigId, content: 'ok1' },
+      { role: 'tool', tool_call_id: expectedNorm, content: 'ok2' },
+    ],
+  }), 'INVALID_TOOL_CALL');
+
+  // 2. OpenAI Responses API (including long fc_...__thought__ item.id)
+  const resp = normalizeResponsesRequest({
+    model: 'gemini-neon',
+    tools: [{ type: 'function', ...current.function }],
+    input: [
+      { role: 'user', content: 'hi' },
+      { type: 'function_call', id: 'fc_' + sigId, call_id: sigId, name: 'Read', arguments: '{"path":"a.txt"}' },
+      { type: 'function_call_output', call_id: sigId, output: 'ok' },
+    ],
+  }).body;
+  assert.equal(resp.messages[1].tool_calls[0].id, expectedNorm);
+  assert.equal(resp.messages[2].tool_call_id, expectedNorm);
+
+  // 3. Anthropic /v1/messages (including deferred tool_result label)
+  const anth = normalizeAnthropicMessagesRequest({
+    model: 'claude-sonnet-4-5',
+    max_tokens: 64,
+    tools: [{ name: 'Read', input_schema: current.function.parameters }],
+    messages: [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: sigId, name: 'Read', input: { path: 'a.txt' } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: sigId, content: 'ok' }] },
+    ],
+  });
+  assert.equal(anth.messages[1].tool_calls[0].id, expectedNorm);
+  assert.equal(anth.messages[2].tool_call_id, expectedNorm);
+
+  // 4. Google Gemini /v1beta (mixed explicit LiteLLM ID + ID-less functionResponse preserves reservedIds pairing)
+  const gem = normalizeGeminiGenerateContentRequest({
+    tools: [{ functionDeclarations: [{ name: 'Read', parameters: current.function.parameters }] }],
+    contents: [
+      { role: 'user', parts: [{ text: 'hi' }] },
+      {
+        role: 'model',
+        parts: [
+          { functionCall: { id: sigId, name: 'Read', args: { path: 'first.txt' } } },
+          { functionCall: { name: 'Read', args: { path: 'second.txt' } } },
+        ],
+      },
+      {
+        role: 'user',
+        parts: [
+          { functionResponse: { name: 'Read', response: { out: 'for-second' } } },
+          { functionResponse: { id: sigId, name: 'Read', response: { out: 'for-first' } } },
+        ],
+      },
+    ],
+  }, { model: 'gemini-2.5-pro' });
+  assert.equal(gem.messages[1].tool_calls[0].id, expectedNorm);
+  assert.equal(gem.messages[2].tool_call_id, gem.messages[1].tool_calls[1].id, 'ID-less response must not steal explicit LiteLLM ID call');
+  assert.equal(gem.messages[3].tool_call_id, expectedNorm);
 });
