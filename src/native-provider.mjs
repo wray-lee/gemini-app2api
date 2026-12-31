@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { MAX_NATIVE_TOOL_STATUS_REPORTS, NATIVE_PERSISTENT_CLIENT_VERSION } from '../native-wire/robin-current.mjs';
-import { ProtocolError, protocolError, compileToolPolicy, isCompiledToolPolicy, createToolCallSplitter, validateToolCompletion } from './tool-protocol.mjs';
+import { ProtocolError, protocolError, compileToolPolicy, isCompiledToolPolicy, createToolCallSplitter, extractLiteralSelfLinks, validateToolCompletion } from './tool-protocol.mjs';
 import { resolvePromptToolLimits } from './prompt-tool-schema.mjs';
 import { MODEL_ALIASES, MODEL_ATTRIBUTION, MODEL_MODES, MODEL_SPECS, NATIVE_MODELS, ATTRIBUTION_TESTS, PROMPT_MAX_BYTES, CANONICAL_BUILT, requiresAttribution, canonicalModel, normalizeChatRequest, normalizeResponsesRequest, buildCanonicalPrompt, writeChatResponse, writeResponsesResponse, temporaryChatForMode } from './openai-contract.mjs';
 import { RESPONSE_TOOL_IDENTITIES } from './responses-tool-namespaces.mjs';
@@ -299,7 +299,8 @@ export class NativeDirectProvider {
       [RESPONSE_TOOL_IDENTITIES]: body[RESPONSE_TOOL_IDENTITIES],
       requestedThinkingLevel: body.thinking_level, ignoredTokenParameters: ['max_tokens', 'max_completion_tokens'].filter(key => body[key] !== undefined),
       ...((body.reasoning_effort ?? body.reasoning?.effort) === undefined ? {} : { requestedReasoningEffort: body.reasoning_effort ?? body.reasoning?.effort }) };
-    const makeSplitter = () => createToolCallSplitter({ policy, stripGroundingSpans: !body.response_format });
+    const preserveSelfLinks = policy.enabled ? extractLiteralSelfLinks(body) : null;
+    const makeSplitter = () => createToolCallSplitter({ policy, stripGroundingSpans: !body.response_format, preserveSelfLinks });
     let validatedIdleOutput = null, readExit = 'none', sinkFailed = false;
     const deliver = async event => {
       try { await onDelta(event); }

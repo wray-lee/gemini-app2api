@@ -247,10 +247,10 @@ export function createChatExecutor({
       );
       const availableAccountIds = prefixCacheActive
         ? (grant?.reservation?.accountId
-            ? (!(isNonTemporaryTurn && state.activeClearAccounts.has(grant.reservation.accountId))
+            ? (pool.accountAllowed(grant.reservation.accountId, owner) && !(isNonTemporaryTurn && state.activeClearAccounts.has(grant.reservation.accountId))
                 ? new Set([grant.reservation.accountId])
                 : new Set())
-            : new Set(pool.available(canonical.model, { publishedModel: canonical.model, excludeClearing: isNonTemporaryTurn }).map((a) => a.id)))
+            : new Set(pool.available(canonical.model, { owner, publishedModel: canonical.model, excludeClearing: isNonTemporaryTurn }).map((a) => a.id)))
         : null;
       continuationTurn = createContinuationTurn({
         cache: continuationCache,
@@ -333,6 +333,10 @@ export function createChatExecutor({
               }
             },
             dispatch: async (wireOptions) => {
+              // Stale-cursor fallback re-dispatches without re-entering pool selection.
+              if (!accountTestId && !pool.accountAllowed(acc, owner)) {
+                throw fault("NO_AVAILABLE_ACCOUNTS", 503);
+              }
               if (isNonTemporaryTurn) {
                 if (state.activeClearAccounts.has(acc)) {
                   throw fault("ACCOUNT_CLEAR_IN_PROGRESS", 503);
@@ -441,12 +445,14 @@ export function createChatExecutor({
         }
       }
       await delivery.complete(result);
-      continuationTurn.commit(result, { incomplete: outputIncomplete });
-      prefixCacheCommitRejection = continuationTurn.commitRejection;
-      if (persistentActive && !playground && !accountTestId) {
-        if (result.continuationHandle?.conversationId && continuationTurn.commitRejection === null && !outputIncomplete) {
-          persistentLiveConvId = result.continuationHandle.conversationId;
-          persistentLedger.touch(accountId, persistentLiveConvId);
+      if (accountTestId || pool.accountAllowed(accountId, owner)) {
+        continuationTurn.commit(result, { incomplete: outputIncomplete });
+        prefixCacheCommitRejection = continuationTurn.commitRejection;
+        if (persistentActive && !playground && !accountTestId) {
+          if (result.continuationHandle?.conversationId && continuationTurn.commitRejection === null && !outputIncomplete) {
+            persistentLiveConvId = result.continuationHandle.conversationId;
+            persistentLedger.touch(accountId, persistentLiveConvId);
+          }
         }
       }
     } catch (error) {

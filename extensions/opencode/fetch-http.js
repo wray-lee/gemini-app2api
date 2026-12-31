@@ -1,3 +1,5 @@
+import { TOOL_ERRORS } from '../../src/gateway/automatic-recovery.mjs';
+import { TOOL_JSON_REASONS } from '../../src/tool-protocol.mjs';
 import {
   MODEL_MODES,
   REASONING_EFFORT_LEVELS,
@@ -98,6 +100,48 @@ export function resolveQuotaRetryAfterSeconds(
   return null;
 }
 
+function explainOpenCodeError(code, error) {
+  const attempts = Number.isSafeInteger(error?.providerAttempts) && error.providerAttempts > 1
+    ? ` after ${error.providerAttempts} attempts`
+    : '';
+  if (code === 'NATIVE_QUOTA_INSUFFICIENT') {
+    return 'Gemini usage is running low: Google offered a lower-tier model instead. Wait for the quota window to reset or switch to gemini-app/gemini-auto.';
+  }
+  if (code === 'NATIVE_QUOTA_EXHAUSTED') {
+    return 'Gemini usage limit reached. Wait for the next quota reset.';
+  }
+  if (code === 'NATIVE_RATE_LIMITED' || code === 'RATE_LIMITED') {
+    return 'Google is rate-limiting requests right now. Try again shortly or reduce concurrent requests.';
+  }
+  if (code === 'NATIVE_RESPONSE_REFUSED') {
+    return 'Google refused to answer this request (native refusal signal).';
+  }
+  if (code === 'NATIVE_TURN_TIMEOUT' || code === 'REQUEST_DEADLINE') {
+    const raw = typeof error?.message === 'string' ? error.message.trim() : '';
+    return raw && raw !== 'Native response failed verification' && raw !== code
+      ? raw
+      : 'Gemini request timed out before completing.';
+  }
+  if (code === 'EMPTY_NATIVE_RESPONSE') {
+    return `Gemini returned an empty response${attempts}.`;
+  }
+  if (code === 'INCOMPLETE_NATIVE_RESPONSE') {
+    return `Gemini response ended before completion${attempts}.`;
+  }
+  if (code === 'NATIVE_SOFT_ERROR_RESPONSE') {
+    return `Gemini returned a transient generic error response${attempts}.`;
+  }
+  if (code === 'NATIVE_UPSTREAM_UNAVAILABLE') {
+    return `Google Gemini upstream service is temporarily unavailable${attempts}.`;
+  }
+  if (TOOL_ERRORS.has(code)) {
+    const reason = error?.toolProtocolReason ?? error?.nativeEvidence?.toolProtocolReason;
+    const detail = TOOL_JSON_REASONS.includes(reason) ? `: ${reason}` : '';
+    return `Gemini produced an unreadable or invalid tool call${detail}${attempts}.`;
+  }
+  return null;
+}
+
 export function formatOpenCodeErrorMessage(code, error, upstreamMessage = extractSafeUpstreamMessage(error, { singleLine: true })) {
   if (code === 'NATIVE_PRECONDITION_REQUIRED') {
     return `[${code}] Google rejected this request as a precondition failure${upstreamMessage ? ` (upstream: ${upstreamMessage})` : ''}. Try gemini-app/gemini-auto to check whether an explicit model mode is restricted, or if native Gemini Terms of Service have not been accepted, run /connect again (with GEMINI_OPENCODE_ACCEPT_TERMS unset or 1) or accept terms in the official Gemini mobile app.`;
@@ -111,9 +155,13 @@ export function formatOpenCodeErrorMessage(code, error, upstreamMessage = extrac
       reportReason: code === 'UNSUPPORTED_NATIVE_TOOL_REPORT' ? error?.nativeToolReportReason : null,
     })}`;
   }
-  return upstreamMessage
-    ? `${code} (upstream: ${upstreamMessage})`
-    : error?.message || code;
+  const explained = explainOpenCodeError(code, error);
+  const fallback = !explained && !upstreamMessage && typeof error?.message === 'string' && error.message && error.message !== code && error.message !== 'Native response failed verification'
+    ? error.message
+    : '';
+  const text = explained || fallback;
+  const upstream = upstreamMessage ? `(upstream: ${upstreamMessage})` : '';
+  return [`[${code}]`, text, upstream].filter(Boolean).join(' ');
 }
 
 export function jsonErrorResponse(error) {

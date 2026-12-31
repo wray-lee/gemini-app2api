@@ -31,7 +31,7 @@ import { fetchWithProxy } from './outbound-proxy.mjs';
 import { sanitizeUpstreamMessage } from './native-evidence.mjs';
 
 export const MAX_IMAGE_GEN_PROMPT_BYTES = 32 * 1024;
-export const MAX_IMAGE_GEN_REFERENCE_IMAGES = 4;
+export const MAX_IMAGE_GEN_REFERENCE_IMAGES = 10;
 export const MAX_GENERATED_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_HTTP_MCP_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_IMAGE_GEN_TIMEOUT_MS = 180_000;

@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createOpenCodeFetch } from '../extensions/opencode/fetch.js';
-import { measurePromptChars } from '../extensions/opencode/fetch-http.js';
+import {
+  createOpenCodeFetch,
+  parseOpenCodeSsePrefixBufferBytes,
+  resolveOpenCodeSsePrefixBufferBytes,
+} from '../extensions/opencode/fetch.js';
+import { formatOpenCodeErrorMessage, measurePromptChars } from '../extensions/opencode/fetch-http.js';
 import {
   installIsolatedOpenCodeHome,
   loadV1PluginFetch,
@@ -431,4 +435,96 @@ test('OpenCode usage sizing (#72): UTF-8 byte parity on prompts and exact JSON v
 
   assert.deepEqual(jsonUsage, sseUsage, 'JSON and SSE usage must match identically for UTF-8 prompts and tool_calls');
   assert.ok(jsonUsage.prompt_tokens > Math.ceil(('你好世界🚀'.repeat(40).length) / 4), 'prompt_tokens must reflect UTF-8 bytes, not UTF-16 .length');
+});
+
+test('OpenCode #91-3 & #91-2: clear protocol error copy and opt-in SSE prefix buffer (default 2 KiB, env/option up to 64 KiB)', async () => {
+  // 1. formatOpenCodeErrorMessage surfaces actionable explanations + allowlisted reason + attempts
+  const toolErr = Object.assign(new Error('Native response failed verification'), {
+    code: 'INVALID_TOOL_JSON',
+    toolProtocolReason: 'raw_newline_in_string',
+    providerAttempts: 3,
+  });
+  const toolMsg = formatOpenCodeErrorMessage('INVALID_TOOL_JSON', toolErr);
+  assert.match(toolMsg, /^\[INVALID_TOOL_JSON\]/);
+  assert.match(toolMsg, /raw_newline_in_string/);
+  assert.match(toolMsg, /after 3 attempts/);
+  assert.doesNotMatch(toolMsg, /Native response failed verification/);
+
+  // Untrusted reason strings are dropped (allowlist only)
+  const untrustedToolMsg = formatOpenCodeErrorMessage('INVALID_TOOL_JSON', {
+    code: 'INVALID_TOOL_JSON',
+    toolProtocolReason: 'raw model secret output',
+  });
+  assert.doesNotMatch(untrustedToolMsg, /raw model secret output/);
+
+  assert.match(formatOpenCodeErrorMessage('NATIVE_QUOTA_INSUFFICIENT', {}), /\[NATIVE_QUOTA_INSUFFICIENT\].*lower-tier model/);
+  assert.doesNotMatch(formatOpenCodeErrorMessage('NATIVE_QUOTA_INSUFFICIENT', {}), /5-hour/i);
+  assert.match(formatOpenCodeErrorMessage('NATIVE_QUOTA_EXHAUSTED', {}), /\[NATIVE_QUOTA_EXHAUSTED\].*usage limit reached/);
+  assert.match(formatOpenCodeErrorMessage('NATIVE_RATE_LIMITED', {}), /\[NATIVE_RATE_LIMITED\].*rate-limiting/);
+  assert.match(formatOpenCodeErrorMessage('NATIVE_RESPONSE_REFUSED', {}), /\[NATIVE_RESPONSE_REFUSED\].*native refusal signal/);
+  assert.doesNotMatch(formatOpenCodeErrorMessage('NATIVE_RESPONSE_REFUSED', {}), /files changed/i);
+  assert.match(formatOpenCodeErrorMessage('EMPTY_NATIVE_RESPONSE', { providerAttempts: 2 }), /\[EMPTY_NATIVE_RESPONSE\].*empty response after 2 attempts/);
+  assert.equal(formatOpenCodeErrorMessage('CUSTOM_ERR', { message: 'Native response failed verification' }), '[CUSTOM_ERR]');
+
+  // 2. parseOpenCodeSsePrefixBufferBytes & env resolution
+  assert.equal(parseOpenCodeSsePrefixBufferBytes(0), 0);
+  assert.equal(parseOpenCodeSsePrefixBufferBytes(16384), 16384);
+  assert.equal(parseOpenCodeSsePrefixBufferBytes('65536'), 65536);
+  assert.equal(parseOpenCodeSsePrefixBufferBytes(-1), undefined);
+  assert.equal(parseOpenCodeSsePrefixBufferBytes(65537), undefined);
+  assert.equal(parseOpenCodeSsePrefixBufferBytes('16kb'), undefined);
+  assert.equal(resolveOpenCodeSsePrefixBufferBytes({}), 2048);
+  assert.equal(resolveOpenCodeSsePrefixBufferBytes({ GEMINI_OPENCODE_SSE_PREFIX_BUFFER_BYTES: '16384' }), 16384);
+  assert.equal(resolveOpenCodeSsePrefixBufferBytes({ GEMINI_OPENCODE_SSE_PREFIX_BUFFER_BYTES: '16384' }, 8192), 8192);
+
+  // 3. End-to-end SSE: a 3,000-byte preamble + malformed tool call recovers silently when buffer >= 4096 via env/option
+  const preamble = 'P'.repeat(3000) + '\n';
+  const badReply = preamble + '```tool_call\n{"name":"lookup","arguments":{"key":}\n```';
+  const goodReply = 'Recovered cleanly\n```tool_call\n{"name":"lookup","arguments":{"key":"ok"}}\n```';
+  let attempts = 0;
+  const fn = createOpenCodeFetch({
+    resolveAccessToken: async () => 'tok-91',
+    prefixCache: false,
+    autoDeleteConversations: false,
+    env: { GEMINI_OPENCODE_SSE_PREFIX_BUFFER_BYTES: '8192' },
+    openTurn: () => makeOkTurn(++attempts === 1 ? badReply : goodReply, { mode: 6, thinking: 0, attribution: 'Used auto model selection' }),
+  });
+  const res = await postChat(fn, {
+    model: 'gemini-auto',
+    stream: true,
+    tools: LOOKUP_TOOL,
+    messages: [{ role: 'user', content: 'run lookup' }],
+  });
+  assert.equal(res.status, 200);
+  const sseText = await res.text();
+  assert.equal(attempts, 2, 'higher opt-in prefix buffer must allow silent pre-commit retry after 3 KiB preamble');
+  assert.ok(sseText.includes('Recovered cleanly'));
+  assert.ok(!sseText.includes('INVALID_TOOL_JSON'));
+
+  // 4. V1 loader provider.options.ssePrefixBufferBytes overrides plugin option and env
+  let v1Attempts = 0;
+  const { loaded: v1Loaded } = await loadV1PluginFetch(
+    {
+      env: { GEMINI_OPENCODE_SSE_PREFIX_BUFFER_BYTES: '512' },
+      fetchGoogleUsageInfo: async () => ({ payload: Buffer.alloc(0) }),
+      decodeSubscription: () => ({ tier: 'pro' }),
+      autoDeleteConversations: false,
+      prefixCache: false,
+      openTurn: () => makeOkTurn(++v1Attempts === 1 ? badReply : goodReply, { mode: 6, thinking: 0, attribution: 'Used auto model selection' }),
+    },
+    makeOAuthCred(),
+    {
+      options: { ssePrefixBufferBytes: 1024 },
+      provider: { options: { ssePrefixBufferBytes: 8192 } },
+    },
+  );
+  const v1Res = await postChat(v1Loaded.fetch, {
+    model: 'gemini-auto',
+    stream: true,
+    tools: LOOKUP_TOOL,
+    messages: [{ role: 'user', content: 'run lookup v1' }],
+  });
+  assert.equal(v1Res.status, 200);
+  assert.ok((await v1Res.text()).includes('Recovered cleanly'));
+  assert.equal(v1Attempts, 2, 'V1 provider.options.ssePrefixBufferBytes must override lower precedence');
 });

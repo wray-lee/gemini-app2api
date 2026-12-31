@@ -42,7 +42,11 @@ import {
   DEFAULT_SSE_HIGH_WATER_BYTES,
   DEFAULT_SSE_MAX_BUFFERED_BYTES,
   DEFAULT_SSE_PREFIX_BUFFER_BYTES,
+  MAX_SSE_PREFIX_BUFFER_BYTES,
+  OPENCODE_SSE_PREFIX_BUFFER_BYTES_ENV,
   KEEPALIVE_INTERVAL_MS,
+  parseOpenCodeSsePrefixBufferBytes,
+  resolveOpenCodeSsePrefixBufferBytes,
   createOpenCodeSseResponse,
 } from './fetch-sse.js';
 
@@ -51,6 +55,10 @@ const DEFAULT_TIMEOUT_MS = DEFAULT_OPENCODE_TIMEOUT_MS;
 
 export {
   DEFAULT_SSE_PREFIX_BUFFER_BYTES,
+  MAX_SSE_PREFIX_BUFFER_BYTES,
+  OPENCODE_SSE_PREFIX_BUFFER_BYTES_ENV,
+  parseOpenCodeSsePrefixBufferBytes,
+  resolveOpenCodeSsePrefixBufferBytes,
   resolveOpenCodeAutoDeleteConversations,
   createOpenCodeAutoCleanup,
   clearAllGeminiConversations,
@@ -72,7 +80,7 @@ export function createOpenCodeFetch({
   keepaliveMs = KEEPALIVE_INTERVAL_MS,
   sseHighWaterBytes = DEFAULT_SSE_HIGH_WATER_BYTES,
   sseMaxBufferedBytes = DEFAULT_SSE_MAX_BUFFERED_BYTES,
-  ssePrefixBufferBytes = DEFAULT_SSE_PREFIX_BUFFER_BYTES,
+  ssePrefixBufferBytes = undefined,
   streamThoughts = false,
   prefixCache = true,
   defaultReasoningEffort = undefined,
@@ -95,6 +103,7 @@ export function createOpenCodeFetch({
   const prefixCacheEnabled = Boolean(prefixCache);
   const effectiveDefaultThinkingLevel = resolveDefaultThinkingLevelEnv(env, defaultReasoningEffort);
   const effectiveMaxRecoveryRetries = resolveMaxRecoveryRetriesEnv(env, maxRecoveryRetries);
+  const effectiveSsePrefixBufferBytes = resolveOpenCodeSsePrefixBufferBytes(env, ssePrefixBufferBytes);
   let continuationCache = providedContinuationCache;
   const managedCleanup = providedAutoCleanup
     ? null
@@ -658,7 +667,7 @@ export function createOpenCodeFetch({
       keepaliveMs,
       sseHighWaterBytes,
       sseMaxBufferedBytes,
-      ssePrefixBufferBytes,
+      ssePrefixBufferBytes: effectiveSsePrefixBufferBytes,
       streamThoughts,
       includeUsage,
       promptChars,

@@ -767,12 +767,14 @@ export class ContinuationCache {
     return removed;
   }
 
-  evictByOwner(owner) {
+  evictByOwner(owner, predicate = null) {
     if (!owner) return 0;
-    this.#ownerEpochs.set(owner, (this.#ownerEpochs.get(owner) ?? 0) + 1);
+    if (typeof predicate !== "function") {
+      this.#ownerEpochs.set(owner, (this.#ownerEpochs.get(owner) ?? 0) + 1);
+    }
     let removed = 0;
     for (const entry of [...this.#byKey.values()]) {
-      if (entry.owner === owner) {
+      if (entry.owner === owner && (!predicate || predicate(entry))) {
         this.#deleteEntry(entry, true, "owner_evicted");
         removed++;
       }

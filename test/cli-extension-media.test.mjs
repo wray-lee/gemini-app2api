@@ -97,7 +97,7 @@ test('CLI image generates & edits images (default cwd, -o create-only, -o - raw 
     assert.deepEqual(res.outBuf, FAKE_TEST_JPEG);
   }
 
-  // 4. Usage guards (exit 2): -o - on TTY, -o - with --json, >4 references, missing prompt, bad aspect ratio
+  // 4. Usage guards (exit 2): -o - on TTY, -o - with --json, >10 references, missing prompt, bad aspect ratio
   {
     const ttyRes = await runCli(['image', '-o', '-', 'hi'], { cwd: dir, stdoutIsTTY: true });
     assert.equal(ttyRes.code, 2);
@@ -108,11 +108,11 @@ test('CLI image generates & edits images (default cwd, -o create-only, -o - raw 
     assert.equal(JSON.parse(jsonDashRes.err).code, 'CLI_USAGE');
 
     const tooManyRefs = await runCli(
-      ['image', '-r', refPng, '-r', refPng, '-r', refPng, '-r', refPng, '-r', refPng, 'hi'],
+      ['image', ...Array.from({ length: 11 }, () => ['-r', refPng]).flat(), 'hi'],
       { cwd: dir },
     );
     assert.equal(tooManyRefs.code, 2);
-    assert.match(tooManyRefs.err, /max 4/i);
+    assert.match(tooManyRefs.err, /max 10/i);
 
     const badAr = await runCli(['image', '-a', '99:1', 'hi'], { cwd: dir });
     assert.equal(badAr.code, 2);

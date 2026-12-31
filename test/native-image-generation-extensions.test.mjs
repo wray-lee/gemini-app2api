@@ -142,12 +142,12 @@ test('standalone mcp-gemini-app enforces create-only output_path, hardlink/symli
   assert.match(cancelRes.content[0].text, /REQUEST_CANCELLED/);
   assert.equal(fs.existsSync(cancelOut), false);
 
-  // 6. Rejects >4 reference images BEFORE reading any local files or calling upstream
+  // 6. Rejects >10 reference images BEFORE reading any local files or calling upstream
   const turnsBeforeTooMany = turnCalls;
   const authBeforeTooMany = authCalls;
   const tooManyLocalRes = await handlers.callTool('gemini_generate_image', {
     prompt: 'Too many refs',
-    images: [1, 2, 3, 4, 5].map((i) => ({ path: path.join(dir, `nonexistent-${i}.png`) })),
+    images: Array.from({ length: 11 }, (_, i) => ({ path: path.join(dir, `nonexistent-${i + 1}.png`) })),
   });
   assert.equal(tooManyLocalRes.isError, true);
   assert.match(tooManyLocalRes.content[0].text, /IMAGE_COUNT_EXCEEDED/);

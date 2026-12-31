@@ -161,6 +161,7 @@ export function createOpenAiRouteHandler({
           ? { ...baseHint, preferredAccountId: cachedAccountId, fallbackPreferredAccountId: baseHint?.preferredAccountId ?? null }
           : baseHint;
         admissionGrant = await admission.acquire({
+          owner,
           model: canonical.model,
           selectionHint,
           rawBytes: rawBodyBytes,

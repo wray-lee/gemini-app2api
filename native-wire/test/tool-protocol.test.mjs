@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildToolInstruction, flattenMessages, createToolCallSplitter, compileToolPolicy, parseBoundedJson, validateToolCompletion, TOOL_JSON_REASONS, matchGroundingSpanMarker, stripGroundingSpanMarkers } from '../../src/tool-protocol.mjs';
+import { buildToolInstruction, flattenMessages, createToolCallSplitter, compileToolPolicy, parseBoundedJson, validateToolCompletion, TOOL_JSON_REASONS, matchGroundingSpanMarker, stripGroundingSpanMarkers, unlinkToolArgUrls, extractLiteralSelfLinks } from '../../src/tool-protocol.mjs';
 
 const tools = [{ type: 'function', function: { name: 'exec_command', parameters: { type: 'object', properties: { cmd: { type: 'string' } }, required: ['cmd'], additionalProperties: false } } }];
 const fence = args => '```tool_call\n' + JSON.stringify({ name: 'exec_command', arguments: args }) + '\n```';
@@ -399,4 +399,64 @@ test('matchGroundingSpanMarker, stripGroundingSpanMarkers, and createToolCallSpl
   assert.equal(suffixOut, ' after');
   assert.equal(suffixRanges.length, 1);
   assert.equal(suffixSource.slice(suffixRanges[0][0], suffixRanges[0][1]), '[span_0](start_span)');
+});
+
+test('unlinkToolArgUrls unwraps auto-linked URLs in tool_call args in O(N) while preserving prose, non-self links, escaped brackets, and literal input links', () => {
+  // 1. Unwraps https://, http://, www. (with or without scheme), balanced parens, and nested args
+  assert.equal(
+    unlinkToolArgUrls('git clone [https://example.com/a.git](https://example.com/a.git)'),
+    'git clone https://example.com/a.git',
+  );
+  assert.equal(
+    unlinkToolArgUrls('curl [www.example.com/a](https://www.example.com/a) and [www.b.org](http://www.b.org)'),
+    'curl www.example.com/a and www.b.org',
+  );
+  assert.equal(
+    unlinkToolArgUrls('see [https://en.wikipedia.org/wiki/Foo_(bar)](https://en.wikipedia.org/wiki/Foo_(bar))'),
+    'see https://en.wikipedia.org/wiki/Foo_(bar)',
+  );
+
+  // 2. Rejects mismatched schemes, non-self links, escaped brackets, and malformed targets
+  assert.equal(
+    unlinkToolArgUrls('[https://example.com](http://https://example.com)'),
+    '[https://example.com](http://https://example.com)',
+  );
+  assert.equal(
+    unlinkToolArgUrls('[docs](https://example.com) and [https://a.com](https://b.com)'),
+    '[docs](https://example.com) and [https://a.com](https://b.com)',
+  );
+  assert.equal(
+    unlinkToolArgUrls('\\[https://example.com](https://example.com)'),
+    '\\[https://example.com](https://example.com)',
+  );
+  assert.equal(
+    unlinkToolArgUrls('\\\\[https://example.com](https://example.com)'),
+    '\\\\https://example.com',
+  );
+
+  // 3. Preserves literal self-links from caller/tool messages while ignoring auto-linked assistant prose
+  const preserve = extractLiteralSelfLinks({
+    messages: [
+      { role: 'assistant', content: 'Turn 1 auto-linked prose: [https://strip.example/r.git](https://strip.example/r.git)' },
+      { role: 'tool', content: 'README line: [https://keep.example/doc](https://keep.example/doc)' },
+    ],
+  });
+  assert.equal(preserve?.has('[https://keep.example/doc](https://keep.example/doc)'), true);
+  assert.equal(preserve?.has('[https://strip.example/r.git](https://strip.example/r.git)'), false);
+  const events = run(
+    'Visible [https://prose.example](https://prose.example)\n' +
+    fence({ cmd: 'keep [https://keep.example/doc](https://keep.example/doc) clone [https://strip.example/r.git](https://strip.example/r.git)' }),
+    { preserveSelfLinks: preserve },
+  );
+  const visible = events.filter(e => e.type === 'content').map(e => e.text).join('');
+  assert.equal(visible, 'Visible [https://prose.example](https://prose.example)\n');
+  const args = JSON.parse(events.find(e => e.type === 'call').call.function.arguments);
+  assert.equal(args.cmd, 'keep [https://keep.example/doc](https://keep.example/doc) clone https://strip.example/r.git');
+
+  // 4. Prototype-safe and linear on adversarial unclosed inputs
+  const adv = '[https://a(b)'.repeat(4000) + '[https://ok.example](https://ok.example)';
+  const t0 = Date.now();
+  const out = unlinkToolArgUrls(adv);
+  assert.ok(Date.now() - t0 < 500, 'scanner must run in linear time');
+  assert.ok(out.endsWith('https://ok.example'));
 });

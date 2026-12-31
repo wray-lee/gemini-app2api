@@ -2,6 +2,22 @@
 
 Release notes for Gemini App2API.
 
+## 1.24.0 — 2026-12-31
+
+### Optional Per-API-Key Account Allowlist (#92), Nano Banana 10-Reference Image Conditioning (#87), Tool-Argument Self-Linked URL Unlinking (#89), and OpenCode Opt-In SSE Prefix Buffer & Clearer Error Copy (#91) (`gemini-app2api@1.24.0`, `pi-gemini-app@0.1.42`, `openclaw-gemini-app@0.1.37`, `opencode-gemini-app@0.1.36`, `mcp-gemini-app@0.2.9`, `gemini-app-cli@0.1.26`, `agy-gemini-app@0.3.7`)
+
+- **Optional Per-API-Key Account Allowlist Across Gateway & Admin Panel V2 (Fixes #92 — thanks `@kyop21`)** (`src/gateway/{state,accounts,pool,admin-routes,admission-queue,continuation-cache,request-resumption,chat-execution,app,mcp-http,openai-routes,anthropic-routes,gemini-api-routes}.mjs`, `src/admin-v2/{views,app,state,demo,styles}.{js,css}`, `docs/OPERATIONS.md`):
+  - Added optional `allowedAccountIds` (`null` for all accounts, sorted `string[]` allowlist, or `[]` to block with `503 NO_AVAILABLE_ACCOUNTS`) on `POST /admin/api/keys` and new `PATCH /admin/api/keys/:id`, intersected live with deployment `GATEWAY_ROUTING_ACCOUNT_IDS` across OpenAI `/v1/chat/completions`, `/v1/responses`, Anthropic `/v1/messages`, Google Gemini `/v1beta`, all native media routes, `AdmissionQueue`, `RequestResumption`, and `/mcp` (including scoped `gemini_quota`).
+  - Added fail-closed downgrade protection (`"scoped:"` SHA-256 key-hash prefix on restricted keys so rolling back to `<= v1.23.0` rejects restricted keys with `401` while keeping unrestricted keys and `state.json` `version: 1` 100% compatible), revoked-key fail-closed lookup (`[]`), selective prefix-cache cursor eviction & sticky-session cleanup on allowlist narrowing without bogus `account_unavailable` failovers, and fail-closed `[]` preservation on account deletion.
+  - Added an **Account access** column, badges, **Edit** action, and **All accounts / Selected accounts only** dialog in Admin Panel V2 (with trilingual copy and Demo mode support).
+- **Nano Banana Image Conditioning Raised From 4 to 10 Reference Images (Fixes #87 — thanks `@Ouyang-Yu`)** (`src/gateway/native-image-generation.mjs`, `extensions/cli/cli-args.js`, `docs/API_SUPPORT.md`, `README*.md`):
+  - Raised `MAX_IMAGE_GEN_REFERENCE_IMAGES` from `4` to `10` across Gateway `POST /v1/images/generations`, MCP `gemini_generate_image`, Direct Bridge, and CLI `gemini-app image --reference-image` (retaining existing per-image and total byte caps).
+- **Deterministic Tool-Argument Self-Linked URL Unlinking (Fixes #89 — thanks `@Wiertless`)** (`src/{tool-protocol,native-provider}.mjs`):
+  - Added an O(N) bracket scanner that unlinks model-injected markdown self-links (`[https://example.com](https://example.com)`) inside parsed tool-call string arguments (recursively across nested objects/arrays) while preserving any `[url](url)` literally present in caller/tool inputs and leaving assistant prose untouched.
+- **OpenCode Opt-In SSE Prefix Buffer & Clearer Error Guidance (Partially fixes #91 — thanks `@Wiertless`)** (`extensions/opencode/{fetch-sse,fetch,fetch-http,auth,plugin,v2}.js`, `extensions/opencode/README.md`):
+  - Added opt-in `ssePrefixBufferBytes` / `GEMINI_OPENCODE_SSE_PREFIX_BUFFER_BYTES` (`0..65536`, default `2048`) across OpenCode V1 and V2 so operators can enlarge the pre-commit SSE hold window when long reasoning/preamble precedes tool calls.
+  - Replaced terse error bodies in `extensions/opencode/fetch-http.js` with `[CODE]` prefixes and actionable factual guidance while preserving rich timeout phase diagnostics.
+
 ## 1.23.0 — 2026-12-30
 
 ### Admin Panel V2 Compact Multi-Column Account Cards with Live Request Counts, Hot-Swappable Runtime Settings, Opt-In Quota-Saving Controls (#85), and `native_tool_report_reason` Error Signaling (#86) (`gemini-app2api@1.23.0`, `pi-gemini-app@0.1.41`, `openclaw-gemini-app@0.1.36`, `opencode-gemini-app@0.1.35`, `mcp-gemini-app@0.2.8`, `gemini-app-cli@0.1.25`, `agy-gemini-app@0.3.6`)

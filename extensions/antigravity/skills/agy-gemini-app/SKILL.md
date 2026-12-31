@@ -43,5 +43,5 @@ For general tasks, if a tool is not available or returns `[FEATURE_DISABLED]`, t
 ## 3. Tier & Feature Boundaries
 
 - **Subscription tiers**: Free accounts route to `gemini-auto` (no thinking control; legacy `gemini-helium-low` aliases here); confirmed Google AI Plus accounts default omitted `model` to `gemini-helium`; Pro / Ultra accounts unlock `gemini-neon` and eligible `gemini-carbon`.
-- **Attachments**: Supports PNG, JPEG, WebP, GIF, and native PDF (`application/pdf`) documents (up to 16 combined images + PDFs per `ask_gemini` call, up to 4 reference images for `gemini_generate_image`, up to 5 reference images + 1 reference video for `gemini_generate_video`, `20 MiB` each).
+- **Attachments**: Supports PNG, JPEG, WebP, GIF, and native PDF (`application/pdf`) documents (up to 16 combined images + PDFs per `ask_gemini` call, up to 10 reference images for `gemini_generate_image`, up to 5 reference images + 1 reference video for `gemini_generate_video`, `20 MiB` each).
 - **Unofficial interoperability tool**: Not affiliated with or endorsed by Google. For multi-account pooling and failover, use the self-hosted `gemini-app2api` gateway's `/mcp` endpoint instead.

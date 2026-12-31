@@ -721,6 +721,12 @@ export class Accounts {
     this.store.data.accounts = this.store.data.accounts.filter(
       (a) => a.id !== id,
     );
+    // Keep emptied lists as [] (deny all) so account removal never widens a restricted key.
+    for (const key of this.store.data.keys) {
+      if (Array.isArray(key.allowedAccountIds)) {
+        key.allowedAccountIds = key.allowedAccountIds.filter((a) => a !== id);
+      }
+    }
     this.access.delete(id);
     this.#clientInstanceIds.delete(id);
     this.store.save();
@@ -784,67 +790,43 @@ export class Accounts {
     this.#trackBackground(task);
     return this.#awaitSingleFlight(entry, signal, 'QUOTA_CANCELLED');
   }
-  // Read-only diagnostic check for bard_activity_enabled (no chat contents, no writes).
-  async checkHistory(id, { signal } = {}) {
+  async #checkPreference(id, { code, checks, fetchFn, signal } = {}) {
     const account = this.record(id);
     if (!account.enabled) throw fault('ACCOUNT_DISABLED', 409);
     if (!account.refreshToken || account.status === 'auth_error') throw fault('ACCOUNT_LOGIN_REQUIRED', 401);
     const deadline = AbortSignal.timeout(15000);
     const stop = AbortSignal.any([this.shutdownController.signal, deadline, ...(signal ? [signal] : [])]);
-    const cancelled = () => deadline.aborted ? fault('HISTORY_CHECK_TIMEOUT', 504) : fault('HISTORY_CHECK_CANCELLED', 499);
+    const cancelled = () => deadline.aborted ? fault(`${code}_CHECK_TIMEOUT`, 504) : fault(`${code}_CHECK_CANCELLED`, 499);
     const valid = () => !stop.aborted && account.enabled && this.store.data.accounts.includes(account);
     if (!valid()) throw cancelled();
-    const previous = this.#historyChecks.get(account);
+    const previous = checks.get(account);
     if (previous?.busy) throw fault('PREFERENCE_BUSY', 409);
     const now = this.now();
-    if (now - (previous?.last ?? -Infinity) < 30000) throw fault('HISTORY_CHECK_THROTTLED', 429);
+    if (now - (previous?.last ?? -Infinity) < 30000) throw fault(`${code}_CHECK_THROTTLED`, 429);
     const check = { busy: true, last: now };
-    this.#historyChecks.set(account, check);
+    checks.set(account, check);
     const bounded = task => this.#raceShutdown(this.#trackBackground(task), cancelled, stop);
     try {
       const token = await this.#raceShutdown(this.getValidAccessToken(id), cancelled, stop);
       if (!valid()) throw cancelled();
-      const enabled = await bounded(this.historyFetch(token, { signal: stop, clientType: this.clientTypeFor(id) }));
+      const enabled = await bounded(fetchFn(token, { signal: stop, clientType: this.clientTypeFor(id) }));
       if (!valid()) throw cancelled();
       return { enabled: typeof enabled === 'boolean' ? enabled : null, checkedAt: new Date(this.now()).toISOString() };
     } catch (error) {
       if (!valid()) throw cancelled();
-      if (error?.status === 504) throw fault('HISTORY_CHECK_TIMEOUT', 504);
-      throw fault('HISTORY_CHECK_FAILED', error?.status === 429 ? 429 : 502);
+      if (error?.status === 504) throw fault(`${code}_CHECK_TIMEOUT`, 504);
+      throw fault(`${code}_CHECK_FAILED`, error?.status === 429 ? 429 : 502);
     } finally {
       check.busy = false;
     }
   }
+  // Read-only diagnostic check for bard_activity_enabled (no chat contents, no writes).
+  checkHistory(id, { signal } = {}) {
+    return this.#checkPreference(id, { code: 'HISTORY', checks: this.#historyChecks, fetchFn: this.historyFetch, signal });
+  }
   // Read-only check for enable_personal_context_gemini (field 78, Gemini App Memory switch).
-  async checkMemory(id, { signal } = {}) {
-    const account = this.record(id);
-    if (!account.enabled) throw fault('ACCOUNT_DISABLED', 409);
-    if (!account.refreshToken || account.status === 'auth_error') throw fault('ACCOUNT_LOGIN_REQUIRED', 401);
-    const deadline = AbortSignal.timeout(15000);
-    const stop = AbortSignal.any([this.shutdownController.signal, deadline, ...(signal ? [signal] : [])]);
-    const cancelled = () => deadline.aborted ? fault('MEMORY_CHECK_TIMEOUT', 504) : fault('MEMORY_CHECK_CANCELLED', 499);
-    const valid = () => !stop.aborted && account.enabled && this.store.data.accounts.includes(account);
-    if (!valid()) throw cancelled();
-    const previous = this.#memoryChecks.get(account);
-    if (previous?.busy) throw fault('PREFERENCE_BUSY', 409);
-    const now = this.now();
-    if (now - (previous?.last ?? -Infinity) < 30000) throw fault('MEMORY_CHECK_THROTTLED', 429);
-    const check = { busy: true, last: now };
-    this.#memoryChecks.set(account, check);
-    const bounded = task => this.#raceShutdown(this.#trackBackground(task), cancelled, stop);
-    try {
-      const token = await this.#raceShutdown(this.getValidAccessToken(id), cancelled, stop);
-      if (!valid()) throw cancelled();
-      const enabled = await bounded(this.memoryFetch(token, { signal: stop, clientType: this.clientTypeFor(id) }));
-      if (!valid()) throw cancelled();
-      return { enabled: typeof enabled === 'boolean' ? enabled : null, checkedAt: new Date(this.now()).toISOString() };
-    } catch (error) {
-      if (!valid()) throw cancelled();
-      if (error?.status === 504) throw fault('MEMORY_CHECK_TIMEOUT', 504);
-      throw fault('MEMORY_CHECK_FAILED', error?.status === 429 ? 429 : 502);
-    } finally {
-      check.busy = false;
-    }
+  checkMemory(id, { signal } = {}) {
+    return this.#checkPreference(id, { code: 'MEMORY', checks: this.#memoryChecks, fetchFn: this.memoryFetch, signal });
   }
   // Explicit confirmed write + read-back verification for bard_activity_enabled (field 5)
   // and enable_personal_context_gemini (field 78).

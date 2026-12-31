@@ -553,4 +553,12 @@ test('compact account card helpers compute authoritative ok counts, compact plan
   assert.equal(f.compactResetLabel(Date.now() + 5 * 3600_000), '5h');
   assert.equal(f.compactResetLabel(Date.now() + 3 * 86400_000), '3d');
   assert.equal(f.compactResetLabel('invalid'), '');
+
+  assert.equal(f.keyAccessAccounts(null, []), null);
+  assert.deepEqual(f.keyAccessAccounts([], []), []);
+  const mapped = f.keyAccessAccounts(['a1', 'missing_1'], [{ id: 'a1', label: 'Primary' }]);
+  assert.equal(mapped[0].name, 'Primary');
+  assert.equal(Boolean(mapped[0].account), true);
+  assert.match(mapped[1].name, /Unknown account \(missing_1\)/);
+  assert.equal(mapped[1].account, undefined);
 });

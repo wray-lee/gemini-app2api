@@ -459,3 +459,33 @@ test('OpenCode V2: cancelling login during scoped token exchange aborts before s
     await cleanup();
   }
 });
+
+test('OpenCode V2: honors opt-in ssePrefixBufferBytes via deps and GEMINI_OPENCODE_SSE_PREFIX_BUFFER_BYTES', async () => {
+  const preamble = 'Q'.repeat(3000) + '\n';
+  const badReply = preamble + '```tool_call\n{"name":"ping","arguments":{"x":}\n```';
+  const goodReply = 'V2 recovered\n```tool_call\n{"name":"ping","arguments":{"x":"1"}}\n```';
+  let attempts = 0;
+  const { callBridge, cleanup } = await setupV2TestBridge(
+    {
+      ssePrefixBufferBytes: 8192,
+      autoDeleteConversations: false,
+      prefixCache: false,
+      openTurn: () => makeOkTurn(++attempts === 1 ? badReply : goodReply, { mode: 6, thinking: 0, attribution: 'Used auto model selection' }),
+    },
+    { initialCred: makeV2OAuthCred() },
+  );
+  try {
+    const res = await callBridge({
+      model: 'gemini-auto',
+      stream: true,
+      tools: [{ type: 'function', function: { name: 'ping', parameters: { type: 'object', properties: { x: { type: 'string' } }, required: ['x'] } } }],
+      messages: [{ role: 'user', content: 'ping' }],
+    });
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.equal(attempts, 2);
+    assert.ok(text.includes('V2 recovered'));
+  } finally {
+    await cleanup();
+  }
+});

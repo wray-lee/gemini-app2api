@@ -151,8 +151,9 @@ test('normalizeImageGenerationRequest, classifyNativeTurnEnd, and validateGenera
   assert.throws(() => normalizeImageGenerationRequest({ prompt: 'hi', response_format: 'url' }), (e) => e?.code === 'UNSUPPORTED_RESPONSE_FORMAT' && e?.status === 400);
   assert.throws(() => normalizeImageGenerationRequest({ prompt: 'hi', n: 2 }), (e) => e?.code === 'UNSUPPORTED_IMAGE_COUNT' && e?.status === 400);
   assert.throws(() => normalizeImageGenerationRequest({ prompt: 'hi', size: '1024x1024', aspect_ratio: '16:9' }), (e) => e?.code === 'CONFLICTING_ASPECT_RATIO' && e?.status === 400);
+  assert.equal(normalizeImageGenerationRequest({ prompt: 'hi', images: Array(10).fill(TINY_PNG_DATA_URL) }).images.length, 10);
   assert.throws(
-    () => normalizeImageGenerationRequest({ prompt: 'hi', images: Array(5).fill(TINY_PNG_DATA_URL) }),
+    () => normalizeImageGenerationRequest({ prompt: 'hi', images: Array(11).fill(TINY_PNG_DATA_URL) }),
     (e) => e?.code === 'IMAGE_COUNT_EXCEEDED' && e?.status === 413,
   );
 

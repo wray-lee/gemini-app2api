@@ -48,6 +48,7 @@ import {
   restoreFocus,
   telemetryErrorChips,
   accountName,
+  accountDisplayName,
   accountRoutingEligible,
   accountStatus,
   accountIdentity,
@@ -375,6 +376,22 @@ async function toggleRevealKey(k) {
     revealedKeys.set(k.id, secret); hooks.updateContent();
   } catch (error) { if (!stale()) toast(safeError(error)); }
 }
+// null = every account; [] = blocked. Unknown IDs stay visible as amber chips.
+function keyAccessAccounts(ids, accounts) {
+  if (!Array.isArray(ids)) return null;
+  return ids.map(id => {
+    const account = (accounts || []).find(a => a.id === id);
+    return { id, account, name: account ? accountDisplayName(account) : L(`Unknown account (${id})`, `未知帳戶（${id}）`, `未知账户（${id}）`) };
+  });
+}
+function keyAccessCell(k) {
+  const allowed = keyAccessAccounts(k.allowedAccountIds, S.accounts);
+  return el('div', { class: 'key-access-cell', 'data-key-access': k.id }, !allowed
+    ? L('All accounts', '所有帳戶', '所有账户')
+    : allowed.length
+      ? allowed.map(({ id, account, name }) => badge(name, account ? '' : 'amber', false, { title: id }))
+      : badge([icon('warning'), L('Blocked: no accounts allowed', '已封鎖：沒有允許的帳戶', '已阻止：没有允许的账户')], 'rose'));
+}
 function keysPage() {
   const keys = S.keys === null ? null : S.keys.filter(k => !k.revokedAt);
   const origin = gatewayOrigin('<GATEWAY_ORIGIN>');
@@ -393,15 +410,16 @@ function keysPage() {
       endpointItem(L('MCP STREAMABLE HTTP (/mcp)', 'MCP STREAMABLE HTTP（/mcp）', 'MCP STREAMABLE HTTP（/mcp）'), mcpUrl, L('Copy MCP URL', '複製 MCP 網址', '复制 MCP 地址'), 'copy-keys-mcp', L('Bearer · Streamable HTTP JSON-RPC', 'Bearer · Streamable HTTP JSON-RPC', 'Bearer · Streamable HTTP JSON-RPC'), badge(mcpOn ? L('Enabled', '已啟用', '已启用') : L('Disabled', '已停用', '已停用'), mcpOn ? 'teal' : 'amber', false, { id: 'keys-mcp-status' }))),
     el('div', { class: 'endpoint-strip-aside' }, el('p', { class: 'help' }, L('A single Gateway client key authenticates OpenAI /v1/*, Anthropic /v1/messages, Google Gemini /v1beta/*, and /mcp requests, and can be copied or revoked here anytime.', '單一閘道客戶端金鑰可同時驗證 OpenAI /v1/*、Anthropic /v1/messages、Google Gemini /v1beta/* 與 /mcp 請求，可隨時在此複製或撤銷。', '单一网关客户端密钥可同时验证 OpenAI /v1/*、Anthropic /v1/messages、Google Gemini /v1beta/* 与 /mcp 请求，可随时在此复制或撤销。')), link('models', L('Client setup →', '客戶端設定 →', '客户端配置 →'), { class: 'button compact quiet' }))));
   return [endpointStrip,
-    panel(L('Gateway API keys', '閘道 API 金鑰'), L('Only active keys are listed. Revoked keys stop working immediately and are removed from this list.', '只列出有效金鑰。撤銷後會即時失效並從清單移除。'), keys === null ? (S.loading ? el('div', { class: 'loading' }, t('loading')) : empty(L('Keys not loaded', '尚未讀取金鑰'), L('Refresh to retry. No credentials are assumed.', '請重新整理以重試，不會假定任何憑證。'))) : keys.length ? table([t('label'), L('API key', 'API 金鑰'), L('Created', '建立時間'), L('Last used', '上次使用'), L('Actions', '操作')], keys.map(k => {
+    panel(L('Gateway API keys', '閘道 API 金鑰'), L('Only active keys are listed. Revoked keys stop working immediately and are removed from this list.', '只列出有效金鑰。撤銷後會即時失效並從清單移除。'), keys === null ? (S.loading ? el('div', { class: 'loading' }, t('loading')) : empty(L('Keys not loaded', '尚未讀取金鑰'), L('Refresh to retry. No credentials are assumed.', '請重新整理以重試，不會假定任何憑證。'))) : keys.length ? table([t('label'), L('API key', 'API 金鑰'), L('Account access', '帳戶存取', '账户访问'), L('Created', '建立時間'), L('Last used', '上次使用'), L('Actions', '操作')], keys.map(k => {
       const shown = revealedKeys.get(k.id);
       const secretCell = k.copyable === false
         ? el('div', { class: 'key-secret-cell' }, badge(L('Legacy hashed key', '舊版雜湊金鑰')), el('span', { class: 'subline' }, L('Create a new key to enable copying', '建立新金鑰即可隨時複製')))
         : el('div', { class: 'key-secret-cell' }, el('code', { class: `mono key-preview${shown ? ' is-revealed' : ''}`, 'data-key-preview': k.id }, shown || k.preview || 'gsk_••••••••••••'), btn([icon(shown ? 'eyeOff' : 'eye'), shown ? L('Hide', '隱藏') : L('Show', '顯示')], () => toggleRevealKey(k), { class: 'compact quiet', 'data-action': 'reveal-key', 'data-id': k.id, 'aria-pressed': String(Boolean(shown)), 'aria-label': `${shown ? L('Hide', '隱藏') : L('Show', '顯示')} ${k.label || ''}`.trim() }));
       const actionCell = el('div', { class: 'row key-actions' },
         btn([icon('copy'), L('Copy key', '複製金鑰')], () => copyApiKey(k), { class: 'compact', 'data-action': 'copy-key', 'data-id': k.id, disabled: k.copyable === false, 'aria-label': `${L('Copy key', '複製金鑰', '复制密钥')} ${k.label || ''}`.trim(), title: k.copyable === false ? L('Legacy key stored as hash only; create a new key to copy.', '舊版金鑰僅儲存雜湊值；請建立新金鑰以支援複製。') : L('Copy full API key to clipboard', '複製完整 API 金鑰到剪貼簿') }),
+        btn(L('Edit', '編輯', '编辑'), () => hooks.editKey(k), { class: 'compact', 'data-action': 'edit-key', 'data-id': k.id, 'aria-label': `${L('Edit', '編輯', '编辑')} ${k.label || ''}`.trim() }),
         btn(L('Revoke', '撤銷'), () => hooks.revokeKey(k), { class: 'compact danger', 'data-action': 'revoke-key', 'data-id': k.id, 'aria-label': `${L('Revoke', '撤銷', '撤销')} ${k.label || ''}`.trim() }));
-      return [k.label || '—', secretCell, date(k.createdAt), date(k.lastUsedAt), actionCell];
+      return [k.label || '—', secretCell, keyAccessCell(k), date(k.createdAt), date(k.lastUsedAt), actionCell];
     }), t('keys')) : empty(L('No active API keys', '沒有有效 API 金鑰'), L('Create a separate key for each client so you can copy or revoke it independently.', '為每個客戶端建立獨立金鑰，方便隨時複製或撤銷。')))];
 }
 
@@ -898,6 +916,7 @@ export {
   playgroundPage,
   copyApiKey,
   toggleRevealKey,
+  keyAccessAccounts,
   keysPage,
   prefixCacheStatsText,
   updateNotice,

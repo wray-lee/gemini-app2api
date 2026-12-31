@@ -381,6 +381,7 @@ export function createGateway({
     downgradeBackoffJitter,
     routingAccountIds,
     isAccountClearing: (id) => activeClearAccounts.has(id),
+    getOwnerAllowedAccountIds: (owner) => store.allowedAccountIdsForOwner(owner),
     onFailover: () => auditEvent("request.failover"),
     onCapacityChange: () => admission?.pump(),
   });
@@ -422,19 +423,22 @@ export function createGateway({
     decActive: () => releaseTurnSlot({ pump: false }),
     getMaxConcurrent: () => store.settings().maxConcurrent,
     // Admission only serves chat/Responses (published models), never media routing keys.
-    hasEligibleAccount: (model) => pool.hasEligibleAccount(model, { publishedModel: model }),
-    noEligibleFault: (model) => pool.noAccountFault(model, { publishedModel: model }),
-    tryReserveAccount: (model, selectionHint) => {
+    hasEligibleAccount: (model, owner) => pool.hasEligibleAccount(model, { owner, publishedModel: model }),
+    noEligibleFault: (model, owner) => pool.noAccountFault(model, { owner, publishedModel: model }),
+    tryReserveAccount: (model, selectionHint, owner) => {
       const canonical = protocol.canonicalModel(model);
       const excludeClearing = !temporaryChatForMode(canonical === "gemini-auto" ? null : MODEL_MODES[canonical]);
-      return pool.reserveSlot(model, selectionHint, { publishedModel: model, excludeClearing });
+      return pool.reserveSlot(model, selectionHint, { owner, publishedModel: model, excludeClearing });
     },
   });
   const quotaRefreshJobs = new QuotaRefreshJobs(accounts, {
     onComplete: job => auditEvent('quota.batch.' + job.status, job.id),
   });
   const security = new Security(store, { secureCookies });
-  const resumption = new RequestResumption({ maxEntries: Math.min(64, store.settings().maxSessions) });
+  const resumption = new RequestResumption({
+    maxEntries: Math.min(64, store.settings().maxSessions),
+    ownerScope: (owner) => [owner, store.allowedAccountIdsForOwner(owner)],
+  });
   const nativeDiagnostic = new NativeDiagnostic(store.directory);
   const uaOwner = Symbol("gateway-ua");
   const syncOutboundUserAgent = (ua) => {
@@ -479,13 +483,13 @@ export function createGateway({
         : {}),
     };
   };
-  const ready = () =>
+  const ready = (owner) =>
     !closing &&
     !!store.data.profile &&
-    (pool.available().length > 0 ||
-      (admission.enabled() && admission.canAcceptMore(0) && pool.hasEligibleAccount("gemini-neon")));
-  const availability = () => {
-    const eligible = pool.available("gemini-neon");
+    (pool.available("gemini-neon", { owner }).length > 0 ||
+      (admission.enabled() && admission.canAcceptMore(0) && pool.hasEligibleAccount("gemini-neon", { owner })));
+  const availability = (owner) => {
+    const eligible = pool.available("gemini-neon", { owner });
     const verified = eligible.filter(
       (a) => a.modelStates?.["gemini-neon"]?.state === "verified",
     ).length;
@@ -584,7 +588,9 @@ export function createGateway({
     normalizeGatewayBody, execute,
   });
   const handleMcpHttp = createMcpHttpHandler({
-    ...sharedCtx, overview, packageVersion: PACKAGE_VERSION, execute,
+    ...sharedCtx, overview,
+    quotaSummaryContext: (owner) => ({ version: PACKAGE_VERSION, ready: ready(owner), availability: availability(owner) }),
+    packageVersion: PACKAGE_VERSION, execute,
     executeImageGeneration, executeMusicGeneration, executeVideoGeneration,
   });
   const server = http.createServer(async (req, res) => {

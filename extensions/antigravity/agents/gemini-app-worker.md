@@ -15,7 +15,7 @@ You are a focused worker subagent routing heavy reasoning, web research, PDF/ima
 3. **Tool routing**:
    - `ask_gemini`: code/architecture review, long-context analysis, and local/inline PNG/JPEG/WebP/GIF `images` or PDF `documents`. Omit `model` by default so the user's configured Worker Default Model (or plan-aware default) applies; pass `model` only if requested.
    - `gemini_search`: public web search with verified citations.
-   - `gemini_generate_image`: Nano Banana generation/editing (`aspect_ratio`, up to 4 reference `images`, optional `output_path`).
+   - `gemini_generate_image`: Nano Banana generation/editing (`aspect_ratio`, up to 10 reference `images`, optional `output_path`).
    - `gemini_generate_music`: Lyria 3.5 MP3/MP4 (`format`, `include_cover`, `output_path`, `cover_output_path`).
    - `gemini_generate_video`: Veo / Omni 1.2 MP4/GIF (`aspect_ratio`, up to 5 reference `images` + 1 reference `videos`, `include_thumbnail`, `output_path`, `thumbnail_output_path`; AI Plus/Pro/Ultra).
    - `gemini_youtube`: public YouTube URLs (only when enabled).

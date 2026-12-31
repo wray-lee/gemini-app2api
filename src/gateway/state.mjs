@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 // Default desktop OAuth 2.0 loopback client configuration for out-of-the-box sign-in.
 // Fill in clientId, clientSecret, and scopes below before publishing.
 import { DEFAULT_OAUTH_PROFILE, fault } from './oauth-client-defaults.mjs';
+import { normalizeRoutingAccountIds } from './routing-policy.mjs';
 export { DEFAULT_OAUTH_PROFILE, fault };
 function normalizeOAuthProfile(input) {
   const p = (Array.isArray(input) ? input : [input]).find(
@@ -93,6 +94,21 @@ function passwordRecord(password) {
   return { salt, hash: crypto.scryptSync(password, salt, 64).toString("hex") };
 }
 const digest = (s) => crypto.createHash("sha256").update(s).digest("hex");
+const SCOPED_KEY_HASH_PREFIX = "scoped:";
+const stripScopedKeyHash = (h) =>
+  typeof h === "string" && h.startsWith(SCOPED_KEY_HASH_PREFIX)
+    ? h.slice(SCOPED_KEY_HASH_PREFIX.length)
+    : h;
+const storedKeyHash = (rawHash, allowedAccountIds) => {
+  const base = stripScopedKeyHash(rawHash);
+  return allowedAccountIds !== null ? SCOPED_KEY_HASH_PREFIX + base : base;
+};
+const normalizeKeyLabel = (label) => {
+  if (typeof label !== "string" || !label.trim() || label.length > 80)
+    throw fault("INVALID_KEY_LABEL");
+  return label.trim();
+};
+const canonicalAccountIds = (ids) => (ids === null ? null : [...ids].sort());
 const equal = (a, b) =>
   typeof a === "string" &&
   typeof b === "string" &&
@@ -540,6 +556,15 @@ export class StateStore {
       (loaded.admin !== null && (!loaded.admin?.hash || !loaded.admin?.salt))
     )
       throw fault("INVALID_STATE", 503);
+    try {
+      for (const k of loaded.keys) {
+        const ids = normalizeRoutingAccountIds(k?.allowedAccountIds);
+        if (ids !== null) k.allowedAccountIds = canonicalAccountIds(ids);
+        if (typeof k?.hash === "string") k.hash = storedKeyHash(k.hash, ids);
+      }
+    } catch {
+      throw fault("INVALID_STATE", 503);
+    }
     validateSettings(currentStoredSettings(loaded.settings));
     if (
       (loaded.profile === null || loaded.profile === undefined) &&
@@ -866,16 +891,23 @@ export class StateStore {
     }
     return this.settings();
   }
-  createKey(label) {
-    if (typeof label !== "string" || !label.trim() || label.length > 80)
-      throw fault("INVALID_KEY_LABEL");
+  _storedAccountIds(value) {
+    const ids = normalizeRoutingAccountIds(value);
+    if (ids?.some((id) => !this.data.accounts.some((a) => a.id === id)))
+      throw fault("UNKNOWN_ACCOUNT_IDS");
+    return canonicalAccountIds(ids);
+  }
+  createKey(label, { allowedAccountIds = null } = {}) {
+    const cleanLabel = normalizeKeyLabel(label);
+    const accountIds = this._storedAccountIds(allowedAccountIds);
     if (this.data.keys.length >= 256) throw fault("KEY_LIMIT", 409);
     const key = "gsk_" + crypto.randomBytes(32).toString("base64url");
     const record = {
       id: "key_" + crypto.randomBytes(10).toString("hex"),
-      label: label.trim(),
+      label: cleanLabel,
+      allowedAccountIds: accountIds,
       key,
-      hash: digest(key),
+      hash: storedKeyHash(digest(key), accountIds),
       createdAt: Date.now(),
       lastUsedAt: null,
       revokedAt: null,
@@ -888,13 +920,44 @@ export class StateStore {
       key,
       preview: maskKey(key),
       copyable: true,
+      allowedAccountIds: accountIds,
     };
+  }
+  updateKey(id, { label, allowedAccountIds } = {}) {
+    if (label === undefined && allowedAccountIds === undefined)
+      throw fault("INVALID_KEY_UPDATE");
+    const index = this.data.keys.findIndex((k) => k.id === id && !k.revokedAt);
+    if (index < 0) throw fault("KEY_NOT_FOUND", 404);
+    const prev = this.data.keys[index];
+    const nextIds = allowedAccountIds !== undefined
+      ? this._storedAccountIds(allowedAccountIds)
+      : (prev.allowedAccountIds ?? null);
+    this.data.keys[index] = {
+      ...prev,
+      ...(label !== undefined ? { label: normalizeKeyLabel(label) } : {}),
+      allowedAccountIds: nextIds,
+      hash: storedKeyHash(prev.hash, nextIds),
+    };
+    try {
+      this.save();
+    } catch (err) {
+      if (!err?.stateCommitted) this.data.keys[index] = prev;
+      throw err;
+    }
+    return this.listKeys().find((k) => k.id === id);
+  }
+  // null = every account; [] = none. Revoked or unknown key_* owners fail closed.
+  allowedAccountIdsForOwner(owner) {
+    const record = this.data.keys.find((k) => k.id === owner);
+    if (record) return record.revokedAt ? [] : (record.allowedAccountIds ?? null);
+    return typeof owner === "string" && owner.startsWith("key_") ? [] : null;
   }
   listKeys() {
     return this.data.keys
       .filter((entry) => !entry.revokedAt)
       .map(({ hash: _hash, key: secret, ...rest }) => ({
         ...rest,
+        allowedAccountIds: rest.allowedAccountIds ?? null,
         copyable: typeof secret === "string" && secret.length > 0,
         preview: maskKey(secret),
       }));
@@ -909,7 +972,7 @@ export class StateStore {
   authenticate(key) {
     if (typeof key !== "string" || key.length > 256) return null;
     const hash = digest(key),
-      record = this.data.keys.find((v) => !v.revokedAt && equal(hash, v.hash));
+      record = this.data.keys.find((v) => !v.revokedAt && equal(hash, stripScopedKeyHash(v.hash)));
     if (!record) return null;
     record.lastUsedAt = Date.now();
     return { id: record.id };

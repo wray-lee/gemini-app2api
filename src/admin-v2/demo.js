@@ -143,7 +143,7 @@ function makeDemo() {
         { accountId: 'acct_reconnect', entries: 0, available: 0, leased: 0, turns: 0 },
       ],
     },
-    keys: [{ id: 'key_demo_client', label: 'Development client', secret: 'DEMO_ONLY_CLIENT_KEY_9f2b', preview: 'DEMO_O••••••9f2b', copyable: true, createdAt: ago(1250), lastUsedAt: ago(12), revokedAt: null }, { id: 'key_demo_automation', label: 'Local automation', secret: 'DEMO_ONLY_AUTOMATION_KEY_4c8a', preview: 'DEMO_O••••••4c8a', copyable: true, createdAt: ago(86400), lastUsedAt: ago(76), revokedAt: null }, { id: 'key_demo_retired', label: 'Retired test client', preview: null, copyable: false, createdAt: ago(172800), lastUsedAt: ago(86400), revokedAt: ago(7200) }],
+    keys: [{ id: 'key_demo_client', label: 'Development client', secret: 'DEMO_ONLY_CLIENT_KEY_9f2b', preview: 'DEMO_O••••••9f2b', copyable: true, createdAt: ago(1250), lastUsedAt: ago(12), revokedAt: null, allowedAccountIds: null }, { id: 'key_demo_automation', label: 'Local automation', secret: 'DEMO_ONLY_AUTOMATION_KEY_4c8a', preview: 'DEMO_O••••••4c8a', copyable: true, createdAt: ago(86400), lastUsedAt: ago(76), revokedAt: null, allowedAccountIds: ['acct_reserve', 'acct_secondary'] }, { id: 'key_demo_retired', label: 'Retired test client', preview: null, copyable: false, createdAt: ago(172800), lastUsedAt: ago(86400), revokedAt: ago(7200), allowedAccountIds: null }],
   });
 }
 const demo = DEMO ? makeDemo() : null;
@@ -164,7 +164,13 @@ function setDemoScenario(value) {
   if (value === 'quota') fixture.accounts.forEach((a, i) => { a.quota = demoUsage(i); });
   syncDemoState(fixture);
   Object.keys(demo).forEach(key => delete demo[key]); Object.assign(demo, fixture);
-  S.keys = null; S.settings = null; S.draft = null; S.diagnostics = null; S.diagnosticsAt = null; S.diagnosticsOpen = false; S.diagnosticsBusy = false; S.prefixCache = null; S.prefixCacheBusy = false; S.prefixCacheError = ''; S.settingsError = ''; S.settingsSaved = false; S.output = ''; S.testError = ''; hooks.refresh();
+  S.keys = null; S.keyAccounts = null; S.settings = null; S.draft = null; S.diagnostics = null; S.diagnosticsAt = null; S.diagnosticsOpen = false; S.diagnosticsBusy = false; S.prefixCache = null; S.prefixCacheBusy = false; S.prefixCacheError = ''; S.settingsError = ''; S.settingsSaved = false; S.output = ''; S.testError = ''; hooks.refresh();
+}
+function demoAllowedAccountIds(ids) {
+  if (ids === undefined || ids === null) return null;
+  if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) throw { code: 'INVALID_ROUTING_ACCOUNT_IDS', status: 400 };
+  if (ids.some(id => !demo.accounts.some(a => a.id === id))) throw { code: 'UNKNOWN_ACCOUNT_IDS', status: 400 };
+  return [...new Set(ids)].sort();
 }
 async function demoApi(path, method, data) {
   await new Promise(resolve => setTimeout(resolve, 180));
@@ -250,14 +256,25 @@ async function demoApi(path, method, data) {
       audit('account.updated', id);
     } else if (method === 'DELETE') {
       demo.accounts = demo.accounts.filter(a => a.id !== id);
+      for (const key of demo.keys) if (Array.isArray(key.allowedAccountIds)) key.allowedAccountIds = key.allowedAccountIds.filter(accountId => accountId !== id);
       syncDemoState();
       audit('account.removed', id);
     }
     return {};
   }
-  if (path === '/keys' && method === 'POST') { const id = `key_demo_${Date.now()}`, secret = 'DEMO_ONLY_NOT_A_REAL_KEY_7a4e9f2b'; demo.keys.push({ id, label: data.label, secret, preview: 'DEMO_O••••••9f2b', copyable: true, createdAt: new Date().toISOString(), lastUsedAt: null, revokedAt: null }); demo.keyCount++; audit('key.created', data.label); return { id, label: data.label, key: secret, preview: 'DEMO_O••••••9f2b', copyable: true }; }
+  if (path === '/keys' && method === 'POST') { const allowedAccountIds = demoAllowedAccountIds(data?.allowedAccountIds), id = `key_demo_${Date.now()}`, secret = 'DEMO_ONLY_NOT_A_REAL_KEY_7a4e9f2b'; demo.keys.push({ id, label: data.label, secret, preview: 'DEMO_O••••••9f2b', copyable: true, createdAt: new Date().toISOString(), lastUsedAt: null, revokedAt: null, allowedAccountIds }); demo.keyCount++; audit('key.created', data.label); return { id, label: data.label, key: secret, preview: 'DEMO_O••••••9f2b', copyable: true, allowedAccountIds: clone(allowedAccountIds) }; }
   const keyReveal = /^\/keys\/([^/]+)\/reveal$/.exec(path);
   if (keyReveal && method === 'POST') { const id = decodeURIComponent(keyReveal[1]), key = demo.keys.find(k => k.id === id && !k.revokedAt); if (!key) throw { code: 'KEY_NOT_FOUND', status: 404 }; if (!key.secret) throw { code: 'KEY_SECRET_UNAVAILABLE', status: 409 }; audit('key.revealed', key.label); return { id: key.id, label: key.label, key: key.secret }; }
+  if (path.startsWith('/keys/') && method === 'PATCH') {
+    const id = decodeURIComponent(path.slice('/keys/'.length)), key = demo.keys.find(k => k.id === id && !k.revokedAt);
+    if (!key) throw { code: 'KEY_NOT_FOUND', status: 404 };
+    const update = {};
+    if (Object.hasOwn(data || {}, 'label')) update.label = data.label;
+    if (Object.hasOwn(data || {}, 'allowedAccountIds')) update.allowedAccountIds = demoAllowedAccountIds(data.allowedAccountIds);
+    if (!Object.keys(update).length) throw { code: 'INVALID_KEY_UPDATE', status: 400 };
+    Object.assign(key, update); audit('key.updated', key.label);
+    const { secret: _secret, ...rest } = key; return clone(rest);
+  }
   if (path.startsWith('/keys/') && method === 'DELETE') { const id = decodeURIComponent(path.slice('/keys/'.length)); const key = demo.keys.find(k => k.id === id); if (!key) throw { code: 'KEY_NOT_FOUND', status: 404 }; key.revokedAt = new Date().toISOString(); delete key.secret; demo.keyCount--; audit('key.revoked', key.label); return {}; }
   if (path === '/prefix-cache/clear' && method === 'POST') {
     const pc = demo.prefixCache;

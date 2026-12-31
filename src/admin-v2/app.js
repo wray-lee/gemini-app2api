@@ -35,6 +35,9 @@ import {
   brand,
   gatewayBaseUrl,
   accountName,
+  accountDisplayName,
+  accountRoutingEligible,
+  accountRoutingLabel,
   descriptions,
   routeHash,
   readRouteHash,
@@ -50,7 +53,6 @@ import {
   closeDialog,
   openDialog,
   confirmDialog,
-  labelDialog,
   mutationDone,
   hooks,
 } from './state.js';
@@ -74,6 +76,7 @@ import {
   exportRequests,
   modelsPage,
   playgroundPage,
+  keyAccessAccounts,
   keysPage,
   updateNotice,
   checkVersion,
@@ -119,7 +122,7 @@ function preferenceControls() {
 function expireSession() {
   clearAccountState();
   revealedKeys.clear();
-  S.epoch++; S.routeEpoch++; S.authenticated = false; S.csrf = ''; S.overview = null; S.accounts = null; S.keys = null; S.settings = null; S.draft = null; S.diagnostics = null; S.diagnosticsAt = null; S.diagnosticsOpen = false; S.diagnosticsBusy = false; S.prefixCache = null; S.prefixCacheBusy = false; S.prefixCacheError = ''; S.configCopied = false; S.lastInspectedRequestId = ''; S.folds = {}; S.deepLink = {}; S.accountNotice = '';
+  S.epoch++; S.routeEpoch++; S.authenticated = false; S.csrf = ''; S.overview = null; S.accounts = null; S.keys = null; S.keyAccounts = null; S.settings = null; S.draft = null; S.diagnostics = null; S.diagnosticsAt = null; S.diagnosticsOpen = false; S.diagnosticsBusy = false; S.prefixCache = null; S.prefixCacheBusy = false; S.prefixCacheError = ''; S.configCopied = false; S.lastInspectedRequestId = ''; S.folds = {}; S.deepLink = {}; S.accountNotice = '';
   S.accountQuery = ''; S.accountStatus = ''; S.accountAttention = false; S.accountCategory = ''; S.accountQuickFilter = ''; S.accountPlan = ''; S.selectedAccountId = ''; S.pendingAccountLookup = ''; S.sessionQuery = '';
   S.filters = createRequestFilters(S.filters?.size || 10);
   closeAccountDrawer(false);
@@ -311,14 +314,19 @@ async function refresh() {
     const overview = await api('/overview');
     if (!overview || !Array.isArray(overview.accounts) || !Array.isArray(overview.requests) || !overview.metrics) throw { code: 'INVALID_RESPONSE' };
     if (epoch !== S.epoch || !S.authenticated) return;
-    S.overview = overview; S.accounts = overview.accounts; S.lastLoaded = new Date().toISOString();
+    S.overview = overview; S.accounts = S.keyAccounts = overview.accounts; S.lastLoaded = new Date().toISOString();
     if (!S.settings) S.settings = overview.settings;
-    if (route === 'accounts') { const result = await api('/accounts'); if (!Array.isArray(result.accounts)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.accounts = result.accounts; }
+    if (route === 'accounts') { const result = await api('/accounts'); if (!Array.isArray(result.accounts)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.accounts = S.keyAccounts = result.accounts; }
     if (DEMO && epoch === S.epoch) hooks.syncDemoPrivacy(S.accounts);
-    if (route === 'keys') { const result = await api('/keys'); if (!Array.isArray(result.keys)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.keys = result.keys; }
+    if (route === 'keys') {
+      const result = await api('/keys'); if (!Array.isArray(result.keys)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.keys = result.keys;
+      if (epoch === S.epoch) S.keyAccounts = null;
+      try { const pool = await api('/accounts'); if (!Array.isArray(pool.accounts)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.accounts = S.keyAccounts = pool.accounts; }
+      catch (error) { if (epoch === S.epoch && S.authenticated) { S.keyAccounts = null; S.error = L('The account list could not be loaded, so key access cannot be changed. ', '無法讀取帳戶清單，因此不能變更金鑰的帳戶存取。', '无法加载账户列表，因此不能更改密钥的账户访问。') + safeError(error); } }
+    }
     if (route === 'prefix-cache') { const result = await api('/prefix-cache'); if (!result || typeof result !== 'object' || !Array.isArray(result.accounts)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) { S.prefixCache = result; S.prefixCacheError = ''; } }
     if (route === 'settings') { const result = await api('/settings'); if (!editableSettings.every(key => key in result)) throw { code: 'INVALID_RESPONSE' }; if (epoch === S.epoch) S.settings = result; }
-  } catch (error) { if (epoch === S.epoch && S.authenticated) S.error = safeError(error); }
+  } catch (error) { if (epoch === S.epoch && S.authenticated) { S.keyAccounts = null; S.error = safeError(error); } }
   finally {
     if (epoch === S.epoch) {
       S.loading = false;
@@ -653,14 +661,77 @@ async function startOAuthAttempt(event) {
   finally { clearTimeout(timeout); }
 }
 function createKey() {
-  labelDialog(L('Create an API key', '建立 API 金鑰'), L('Name the client or tool that will use this key (for example: Cursor, Codex CLI, or Open WebUI).', '為使用此金鑰的客戶端或工具命名（例如：Cursor、Codex CLI 或 Open WebUI）。'), '', L('Create key', '建立金鑰'), async label => {
-    const epoch = S.epoch; const result = await api('/keys', { method: 'POST', data: { label } }); if (epoch !== S.epoch || !S.authenticated) return false;
+  keyDialog(L('Create an API key', '建立 API 金鑰'), L('Name the client or tool that will use this key (for example: Cursor, Codex CLI, or Open WebUI).', '為使用此金鑰的客戶端或工具命名（例如：Cursor、Codex CLI 或 Open WebUI）。'), null, L('Create key', '建立金鑰'), async (label, allowedAccountIds) => {
+    const epoch = S.epoch;
+    const data = allowedAccountIds !== undefined ? { label, allowedAccountIds } : { label };
+    const result = await api('/keys', { method: 'POST', data });
+    if (epoch !== S.epoch || !S.authenticated) return false;
     if (!result.key || !result.id) throw { code: 'INVALID_RESPONSE' };
     const secret = String(result.key);
     const secretNode = el('pre', { id: 'created-key-secret', tabindex: '0', 'aria-label': L('API key secret', 'API 金鑰秘密') }, secret);
     openDialog(L('API key ready', 'API 金鑰已就緒'), L('Copy this key into your client. You can also copy or reveal it anytime from API keys on this gateway; it is not written to browser storage, diagnostics, URLs or examples.', '請複製此金鑰至你的客戶端。你之後亦可隨時在此閘道的「API 金鑰」頁複製或顯示；金鑰不會寫入瀏覽器儲存、診斷、URL 或範例。'), el('div', { class: 'form-stack' }, DEMO && badge(L('SYNTHETIC DEMO KEY · NOT VALID', '合成示範金鑰 · 無效'), 'amber'), el('div', { class: 'dialog-context' }, el('strong', {}, label)), secretNode, btn([icon('copy'), L('Copy API key', '複製 API 金鑰')], () => copy(secret), { id: 'copy-created-key' }), btn(L('Continue to client setup', '前往客戶端設定'), () => { closeDialog(); goto('models'); }, { id: 'continue-key-setup', class: 'primary' })), null);
     D.cleanup = () => { secretNode.textContent = ''; }; toast(L('API key created.', '已建立 API 金鑰。'));
     await refresh(); return false;
+  });
+}
+function keyDialog(title, description, existingKey, submitText, action) {
+  const input = el('input', { id: 'dialog-label', value: existingKey?.label || '', maxlength: 80, required: true, autocomplete: 'off' });
+  input.addEventListener('input', () => input.setCustomValidity(''));
+  const initialIds = Array.isArray(existingKey?.allowedAccountIds) ? existingKey.allowedAccountIds : null;
+  const known = Array.isArray(S.keyAccounts) ? S.keyAccounts : null;
+  const locked = known === null;
+  const unknownEntries = initialIds ? keyAccessAccounts(initialIds, known || []).filter(item => !item.account) : [];
+  const all = el('input', { id: 'key-access-all', type: 'radio', name: 'key-access-mode', value: 'all', checked: initialIds === null });
+  const selected = el('input', { id: 'key-access-selected', type: 'radio', name: 'key-access-mode', value: 'selected', checked: initialIds !== null });
+  const selectedSet = new Set(initialIds || []);
+  const boxes = [];
+  const accountRows = [
+    ...(known || []).map(a => {
+      const box = el('input', { type: 'checkbox', value: a.id, checked: selectedSet.has(a.id), 'data-key-account': a.id });
+      boxes.push(box);
+      const hint = !accountRoutingEligible(a) ? accountRoutingLabel(a) : '';
+      return el('label', { class: 'check-label' }, box, el('span', {}, accountDisplayName(a), ' ', el('span', { class: 'subline mono' }, a.id), hint && [' · ', el('span', { class: 'key-account-hint' }, hint)]));
+    }),
+    ...unknownEntries.map(({ id, name }) => {
+      const box = el('input', { type: 'checkbox', value: id, checked: true, 'data-key-account': id });
+      boxes.push(box);
+      return el('label', { class: 'check-label' }, box, el('span', { class: 'key-account-hint' }, name));
+    }),
+  ];
+  const warning = notice(L('No accounts selected — this key will be blocked (503) until you allow at least one account.', '未選取任何帳戶——在允許至少一個帳戶之前，此金鑰會被封鎖（503）。', '未选择任何账户——在允许至少一个账户之前，此密钥将被阻止（503）。'), 'amber', { id: 'key-access-empty-warning', hidden: true });
+  const list = el('div', { id: 'key-account-list', class: 'key-account-list', hidden: initialIds === null || locked },
+    accountRows.length ? accountRows : el('p', { class: 'help' }, L('No accounts connected yet.', '尚未連接任何帳戶。', '尚未连接任何账户。')));
+  const syncMode = () => {
+    const show = selected.checked && !locked;
+    list.hidden = !show;
+    warning.hidden = !show || boxes.some(b => b.checked);
+  };
+  all.addEventListener('change', syncMode);
+  selected.addEventListener('change', syncMode);
+  for (const box of boxes) box.addEventListener('change', syncMode);
+  syncMode();
+  const lockedText = existingKey
+    ? L('The account list could not be loaded, so only the label can be changed right now.', '無法讀取帳戶清單，目前只能修改標籤。', '无法加载账户列表，目前只能修改标签。')
+    : L('The account list could not be loaded, so this key will allow all accounts. Close this and refresh to restrict it.', '無法讀取帳戶清單，此金鑰將允許所有帳戶。請關閉並重新整理以設定限制。', '无法加载账户列表，此密钥将允许所有账户。请关闭并刷新以设置限制。');
+  const access = el('fieldset', { id: 'key-access', disabled: locked, 'aria-describedby': locked ? 'key-access-locked' : null },
+    el('legend', {}, L('Account access', '帳戶存取', '账户访问')),
+    el('div', { class: 'form-stack' },
+      el('label', { class: 'check-label' }, all, L('All accounts', '所有帳戶', '所有账户')),
+      el('label', { class: 'check-label' }, selected, L('Selected accounts only', '僅限所選帳戶', '仅限所选账户')),
+      locked && notice(lockedText, 'amber', { id: 'key-access-locked' }),
+      list, warning));
+  openDialog(title, description, el('div', { class: 'form-stack' }, el('label', { for: 'dialog-label' }, t('label'), input), access), async () => {
+    const label = input.value.trim();
+    if (!label) { input.setCustomValidity(L('Enter a label.', '請輸入標籤。')); input.reportValidity(); return false; }
+    return action(label, locked ? undefined : selected.checked ? boxes.filter(box => box.checked).map(box => box.value) : null);
+  }, submitText);
+  input.focus();
+}
+function editKey(key) {
+  keyDialog(L('Edit API key', '編輯 API 金鑰', '编辑 API 密钥'), L('Update the label or restrict which accounts this key may route to.', '更新標籤或限制此金鑰可路由的帳戶。', '更新标签或限制此密钥可路由的账户。'), key, L('Save changes', '儲存變更', '保存更改'), async (label, allowedAccountIds) => {
+    const data = allowedAccountIds !== undefined ? { label, allowedAccountIds } : { label };
+    await api(`/keys/${encodeURIComponent(key.id)}`, { method: 'PATCH', data });
+    await mutationDone(L('API key updated.', '已更新 API 金鑰。', '已更新 API 密钥。'));
   });
 }
 function revokeKey(key) {
@@ -675,6 +746,7 @@ hooks.expireSession = expireSession;
 hooks.addAccount = addAccount;
 hooks.signInControls = signInControls;
 hooks.createKey = createKey;
+hooks.editKey = editKey;
 hooks.revokeKey = revokeKey;
 hooks.scheduleRefresh = scheduleRefresh;
 hooks.maybeAutoRefresh = maybeAutoRefresh;

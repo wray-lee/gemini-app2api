@@ -259,7 +259,7 @@ textarea { resize: vertical; width: 100%; line-height: 1.55; }
 }
 .search-input-wrap input { padding-left: 29px; }
 
-input[type=checkbox] {
+input[type=checkbox], input[type=radio] {
   width: 16px;
   height: 16px;
   accent-color: var(--accent-strong);
@@ -313,7 +313,7 @@ label {
   font-weight: 600;
   color: var(--muted);
 }
-label input:not([type=checkbox]), label select, label textarea {
+label input:not([type=checkbox], [type=radio]), label select, label textarea {
   width: 100%;
   color: var(--text);
   font-weight: 450;
@@ -2492,6 +2492,13 @@ details.plan-group:not([open])::details-content { block-size: 0; }
 
 .evidence-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 13px; }
 .evidence-grid .panel-body { display: grid; gap: 10px; }
+.key-access-cell { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; max-width: 320px; }
+.key-access-cell .badge { white-space: normal; overflow-wrap: anywhere; }
+.key-account-list { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; overflow-wrap: anywhere; padding: 6px 8px; border-radius: 8px; background: var(--inset); border: 1px solid var(--border); }
+.key-account-list .check-label { display: flex; }
+.key-account-list .subline { color: var(--muted); }
+.key-account-list .key-account-hint { color: var(--amber); }
+
 .attention-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
 .attention-tile {
   display: flex;
@@ -2999,8 +3006,8 @@ dialog details > summary { cursor: pointer; min-height: 36px; display: list-item
   .attention-tile { padding: 12px; display: grid; gap: 4px; font-size: 12px; }
 
   /* Mobile >= 16px Input Rule (prevents iOS zoom & satisfies mobile audit) */
-  #app input:not([type=checkbox]), #app select, #app textarea,
-  dialog input:not([type=checkbox]), dialog select, dialog textarea {
+  #app input:not([type=checkbox], [type=radio]), #app select, #app textarea,
+  dialog input:not([type=checkbox], [type=radio]), dialog select, dialog textarea {
     font-size: 16px;
     min-height: 40px;
   }

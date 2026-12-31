@@ -9,6 +9,34 @@ export const KEEPALIVE_INTERVAL_MS = 15_000;
 export const DEFAULT_SSE_HIGH_WATER_BYTES = 256 * 1024;
 export const DEFAULT_SSE_MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_SSE_PREFIX_BUFFER_BYTES = 2048;
+export const MAX_SSE_PREFIX_BUFFER_BYTES = 65536;
+export const OPENCODE_SSE_PREFIX_BUFFER_BYTES_ENV = 'GEMINI_OPENCODE_SSE_PREFIX_BUFFER_BYTES';
+
+export function parseOpenCodeSsePrefixBufferBytes(raw) {
+  let value;
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw)) return undefined;
+    value = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^\d{1,5}$/.test(trimmed)) return undefined;
+    value = Number(trimmed);
+  } else {
+    return undefined;
+  }
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_SSE_PREFIX_BUFFER_BYTES) {
+    return undefined;
+  }
+  return value;
+}
+
+export function resolveOpenCodeSsePrefixBufferBytes(env = process.env, explicit = undefined) {
+  return (
+    parseOpenCodeSsePrefixBufferBytes(explicit) ??
+    parseOpenCodeSsePrefixBufferBytes(env?.[OPENCODE_SSE_PREFIX_BUFFER_BYTES_ENV]) ??
+    DEFAULT_SSE_PREFIX_BUFFER_BYTES
+  );
+}
 
 // Streaming SSE response: defer HTTP 200 headers until verified output exceeds the bounded
 // pre-commit prefix (or turn validation succeeds) so pre-commit validation / auth / upstream

@@ -75,7 +75,7 @@ export function classifyFailure(error) {
   if (error?.status === 429 || error?.grpcStatus === 8 || ["NATIVE_QUOTA_EXHAUSTED", "NATIVE_QUOTA_INSUFFICIENT", "NATIVE_RATE_LIMITED", "UPSTREAM_QUOTA", "QUOTA_EXHAUSTED"].includes(code)) return "quota";
   if (error?.status === 401 || error?.status === 403 || ["NATIVE_PERMISSION_OR_AUTH", "NATIVE_AUTH_REJECTED", "NATIVE_PERMISSION_REJECTED", "ACCOUNT_LOGIN_REQUIRED"].includes(code)) return "auth";
   if (code === "NATIVE_PRECONDITION_REQUIRED" || isProviderRejection(error)) return "precondition";
-  if (["NATIVE_CONNECTION_FAILED", "NATIVE_STREAM_FAILED", "NATIVE_TRANSPORT_TIMEOUT", "NATIVE_IMAGE_UPLOAD_RESET", "NATIVE_IMAGE_UPLOAD_TIMEOUT", "OAUTH_REFRESH_FAILED", "UPSTREAM_UNAVAILABLE", "NATIVE_UPSTREAM_UNAVAILABLE", "ACCOUNT_CLEAR_IN_PROGRESS"].includes(code)) return "transient";
+  if (["NATIVE_CONNECTION_FAILED", "NATIVE_STREAM_FAILED", "NATIVE_TRANSPORT_TIMEOUT", "NATIVE_IMAGE_UPLOAD_RESET", "NATIVE_IMAGE_UPLOAD_TIMEOUT", "OAUTH_REFRESH_FAILED", "UPSTREAM_UNAVAILABLE", "NATIVE_UPSTREAM_UNAVAILABLE", "ACCOUNT_CLEAR_IN_PROGRESS", "NO_AVAILABLE_ACCOUNTS"].includes(code)) return "transient";
   return "other";
 }
 
@@ -217,6 +217,7 @@ export class AccountPool {
   #pacing = new Map();
   #tierCursors = new Map();
   #isAccountClearing;
+  #getOwnerAllowedAccountIds;
   constructor(accounts, {
     settings = () => ({ maxSessions: 256, sessionTtlMs: 3600000 }),
     now = Date.now, allowFailover = true, allowQuotaFailover = false,
@@ -233,7 +234,7 @@ export class AccountPool {
     downgradeBackoffScheduleMs = DEFAULT_DOWNGRADE_BACKOFF_SCHEDULE_MS,
     downgradeBackoffJitter = DEFAULT_DOWNGRADE_BACKOFF_JITTER,
     random = Math.random,
-    routingAccountIds = null, isAccountClearing = null, onFailover = () => {}, onCapacityChange = () => {},
+    routingAccountIds = null, isAccountClearing = null, getOwnerAllowedAccountIds = () => null, onFailover = () => {}, onCapacityChange = () => {},
   } = {}) {
     this.accounts = accounts;
     this.settings = settings;
@@ -266,6 +267,7 @@ export class AccountPool {
     const ids = normalizeRoutingAccountIds(routingAccountIds);
     this.#routingAccountIds = ids === null ? null : new Set(ids);
     this.#isAccountClearing = typeof isAccountClearing === "function" ? isAccountClearing : () => false;
+    this.#getOwnerAllowedAccountIds = typeof getOwnerAllowedAccountIds === "function" ? getOwnerAllowedAccountIds : () => null;
     this.#telemetry = new ModelTelemetry({ now: this.now });
     this.sessions = new Map();
     this.runtime = new Map();
@@ -321,6 +323,24 @@ export class AccountPool {
     this.#staticDowngradeBackoffRetries = Number.isInteger(value) && value >= 0 ? Math.min(MAX_DOWNGRADE_BACKOFF_RETRIES, value) : 0;
   }
   routingAllowed(id) { return this.#routingAccountIds === null || this.#routingAccountIds.has(id); }
+  // Deployment allowlist AND the API key's own allowlist, checked live at every selection.
+  accountAllowed(id, owner) {
+    if (!this.routingAllowed(id)) return false;
+    const ownerIds = this.#getOwnerAllowedAccountIds(owner);
+    return ownerIds === null || ownerIds.includes(id);
+  }
+  evictDisallowedSessions(owner) {
+    if (!owner) return;
+    for (const session of this.sessions.values()) {
+      if (session.owner !== owner) continue;
+      if (session.accountId && !this.accountAllowed(session.accountId, owner)) {
+        session.accountId = null;
+      }
+      if (session.lastFailure?.accountId && !this.accountAllowed(session.lastFailure.accountId, owner)) {
+        session.lastFailure = null;
+      }
+    }
+  }
   routingPolicy() {
     return { mode: this.#routingAccountIds === null ? 'all_eligible_accounts' : 'account_allowlist', configuredAccountCount: this.#routingAccountIds?.size ?? null };
   }
@@ -376,9 +396,9 @@ export class AccountPool {
     for (const entry of this.#pacing.values()) clearTimeout(entry.timer);
     this.#pacing.clear();
   }
-  #isStructurallyEligible(account, model, { excludeConfirmedFree = false, requireConfirmedHighResImageTier = false, publishedModel = null } = {}) {
+  #isStructurallyEligible(account, model, { owner = undefined, excludeConfirmedFree = false, requireConfirmedHighResImageTier = false, publishedModel = null } = {}) {
     return (
-      this.routingAllowed(account.id) &&
+      this.accountAllowed(account.id, owner) &&
       account.enabled &&
       account.status === "ready" &&
       modelRoutingAllowed(account, model) &&
@@ -415,7 +435,7 @@ export class AccountPool {
   // routing keys (no publishedModel) and all other capacity cases keep NO_AVAILABLE_ACCOUNTS.
   planRequiredFault(model, eligibility = undefined) {
     if (!eligibility || eligibility.publishedModel !== model) return null;
-    const ready = this.accounts.list().filter(a => this.routingAllowed(a.id) && a.enabled && a.status === "ready");
+    const ready = this.accounts.list().filter(a => this.accountAllowed(a.id, eligibility.owner) && a.enabled && a.status === "ready");
     if (!ready.length || !ready.some(a => isConfirmedFreeSubscription(a))) return null;
     if (ready.some(a => publishedModelRoutingAllowed(a, model))) return null;
     const err = fault("MODEL_REQUIRES_PAID_PLAN", 400);
@@ -527,8 +547,9 @@ export class AccountPool {
     if (!session) return null;
     if (!session.inFlight && this.now() - session.lastUsedAt > this.settings().sessionTtlMs) return null;
     const targetModel = canonicalModel(model);
-    const avoidAccountId = session.lastFailure?.model === targetModel ? session.lastFailure.accountId : null;
-    return { preferredAccountId: session.accountId ?? null, avoidAccountId };
+    const preferredAccountId = session.accountId && this.accountAllowed(session.accountId, owner) ? session.accountId : null;
+    const avoidAccountId = session.lastFailure?.model === targetModel && this.accountAllowed(session.lastFailure.accountId, owner) ? session.lastFailure.accountId : null;
+    return { preferredAccountId, avoidAccountId };
   }
   reserveSlot(model = "gemini-neon", selectionHint = null, eligibility = undefined) {
     model = canonicalModel(model);
@@ -648,14 +669,13 @@ export class AccountPool {
     } finally { this.#releaseAccount(accountId, stat); }
   }
   async run({ owner, sessionId, signal, model = "gemini-neon", reservation = null, deadlineAt = null, preferredAccountId = null, excludeConfirmedFree = false, requireConfirmedHighResImageTier = false, excludeClearing = true, preferTierOrder = undefined, publishedModel = null }, execute) {
-    const eligibility = (excludeConfirmedFree || requireConfirmedHighResImageTier || excludeClearing === false || typeof publishedModel === "string")
-      ? {
-          ...(excludeConfirmedFree ? { excludeConfirmedFree: true } : {}),
-          ...(requireConfirmedHighResImageTier ? { requireConfirmedHighResImageTier: true } : {}),
-          ...(excludeClearing === false ? { excludeClearing: false } : {}),
-          ...(typeof publishedModel === "string" ? { publishedModel } : {}),
-        }
-      : undefined;
+    const eligibility = {
+      owner,
+      ...(excludeConfirmedFree ? { excludeConfirmedFree: true } : {}),
+      ...(requireConfirmedHighResImageTier ? { requireConfirmedHighResImageTier: true } : {}),
+      ...(excludeClearing === false ? { excludeClearing: false } : {}),
+      ...(typeof publishedModel === "string" ? { publishedModel } : {}),
+    };
     model = canonicalModel(model);
     const effectivePreferTierOrder =
       preferTierOrder !== undefined
@@ -692,7 +712,9 @@ export class AccountPool {
     session.activeRequests++; session.inFlight = true;
     // Affinity is a per-request preference. Concurrent requests do not mutate
     // each other's route or require a single request to own the session.
-    const preferredId = preferredAccountId || session.accountId, previousModel = session.model, remembered = session.lastFailure;
+    const preferredId = preferredAccountId || (session.accountId && this.accountAllowed(session.accountId, owner) ? session.accountId : null);
+    const previousModel = session.model;
+    const remembered = session.lastFailure && this.accountAllowed(session.lastFailure.accountId, owner) ? session.lastFailure : null;
     const tried = new Set();
     let previous = null, emptyRecoveries = 0, shortOutputRecoveries = 0, toolProtocolRecoveries = 0, nonTransportRecoveries = 0, sameAccountRetries = 0, downgradeBackoffRetries = 0, sameAccountRetryId = null, retryDelayMs = 0, formatRecoveryCode = null, formatRecoveryReason = null, quotaFailures = 0, outcome = null;
     let heldSlot = null;
@@ -920,9 +942,10 @@ export class AccountPool {
       if (outcome && sequence >= session.outcomeSequence) {
         session.outcomeSequence = sequence;
         const present = this.accounts.list().some(a => a.id === outcome.accountId);
-        session.accountId = present ? outcome.accountId : null;
+        const usable = present && this.accountAllowed(outcome.accountId, owner);
+        session.accountId = usable ? outcome.accountId : null;
         session.model = outcome.model;
-        session.lastFailure = present ? outcome.lastFailure : null;
+        session.lastFailure = usable && outcome.lastFailure && this.accountAllowed(outcome.lastFailure.accountId, owner) ? outcome.lastFailure : null;
       }
       session.activeRequests--; session.inFlight = session.activeRequests > 0;
       session.lastUsedAt = this.now();

@@ -17,7 +17,12 @@ import {
 import { parseOptInBooleanEnv, parseOptOutBooleanEnv } from '../../src/gateway/continuation-turn.mjs';
 import { resolveOAuthConfig, computeExpiresAtMs } from '../pi/auth.js';
 import { PROVIDER_ID, VIRTUAL_BASE_URL } from './models.js';
-import { createOpenCodeFetch, DEFAULT_OPENCODE_TIMEOUT_MS } from './fetch.js';
+import {
+  createOpenCodeFetch,
+  DEFAULT_OPENCODE_TIMEOUT_MS,
+  parseOpenCodeSsePrefixBufferBytes,
+  resolveOpenCodeSsePrefixBufferBytes,
+} from './fetch.js';
 import {
   accountKeyFromAuth,
   accountKeyFromRefresh,
@@ -152,6 +157,7 @@ export function createOpenCodeAuthHook({
   prefixCache = resolveOpenCodePrefixCache(env),
   defaultReasoningEffort = undefined,
   maxRecoveryRetries = undefined,
+  ssePrefixBufferBytes = undefined,
   timeoutMs = resolveOpenCodeTimeoutMs(env),
   startLoopbackLogin = defaultStartLoopbackLogin,
   refreshNativeCredential = defaultRefreshNativeCredential,
@@ -468,6 +474,10 @@ export function createOpenCodeAuthHook({
       provider?.options?.maxRecoveryRetries !== undefined
         ? provider.options.maxRecoveryRetries
         : maxRecoveryRetries;
+    const effectiveSsePrefixBufferBytes =
+      parseOpenCodeSsePrefixBufferBytes(provider?.options?.ssePrefixBufferBytes) ??
+      parseOpenCodeSsePrefixBufferBytes(ssePrefixBufferBytes) ??
+      resolveOpenCodeSsePrefixBufferBytes(env);
     const effectiveTimeoutMs =
       parseOpenCodeTimeoutMs(provider?.options?.timeoutMs) ??
       parseOpenCodeTimeoutMs(timeoutMs) ??
@@ -630,6 +640,7 @@ export function createOpenCodeAuthHook({
         prefixCache: effectivePrefixCache,
         ...(effectiveDefaultReasoningEffort !== undefined ? { defaultReasoningEffort: effectiveDefaultReasoningEffort } : {}),
         ...(effectiveMaxRecoveryRetries !== undefined ? { maxRecoveryRetries: effectiveMaxRecoveryRetries } : {}),
+        ssePrefixBufferBytes: effectiveSsePrefixBufferBytes,
         timeoutMs: effectiveTimeoutMs,
         ...(autoDeleteConversations !== undefined ? { autoDeleteConversations } : {}),
         ...(deleteConversation !== undefined ? { deleteConversation } : {}),

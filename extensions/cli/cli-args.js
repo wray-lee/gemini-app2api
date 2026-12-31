@@ -112,7 +112,7 @@ Options for \`search\`:
       --timeout <seconds>  Overall timeout in seconds (1..600, default: 180)
 
 Options for \`image\`:
-  -r, --reference <path|url>  Reference PNG/JPEG/WebP/GIF image for editing (repeatable, max 4; alias: -i/--image)
+  -r, --reference <path|url>  Reference PNG/JPEG/WebP/GIF image for editing (repeatable, max ${MAX_IMAGE_GEN_REFERENCE_IMAGES}; alias: -i/--image)
   -a, --aspect-ratio <ratio>  Aspect ratio: 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 4:5, 5:4, 21:9
   -m, --model <id>            nano-banana (default), gemini-helium, gemini-neon, gemini-auto
   -o, --output <path>         Save to file (create-only; use \`-o -\` to pipe raw image bytes to stdout)

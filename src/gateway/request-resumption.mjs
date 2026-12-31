@@ -69,8 +69,9 @@ export class RequestResumption {
   #bytes = 0;
   #resumed = 0;
   #detached = 0;
-  constructor({ maxEntries = 64, maxBytes = 32 * 1024 * 1024, ttlMs = 60000 } = {}) {
-    this.maxEntries = maxEntries; this.maxBytes = maxBytes; this.ttlMs = ttlMs;
+  // `ownerScope` is read per lookup, so a changed key allowlist never matches older entries.
+  constructor({ maxEntries = 64, maxBytes = 32 * 1024 * 1024, ttlMs = 60000, ownerScope = (owner) => owner } = {}) {
+    this.maxEntries = maxEntries; this.maxBytes = maxBytes; this.ttlMs = ttlMs; this.ownerScope = ownerScope;
   }
   #drop(key, entry) {
     if (this.#entries.get(key) !== entry) return;
@@ -102,12 +103,12 @@ export class RequestResumption {
   }
   #key(owner, sessionId, route, body, bodyScope) {
     return crypto.createHmac('sha256', this.#secret)
-      .update(JSON.stringify(['session', owner, sessionId, route, this.#digestOf(body, bodyScope)]))
+      .update(JSON.stringify(['session', this.ownerScope(owner), sessionId, route, this.#digestOf(body, bodyScope)]))
       .digest('hex');
   }
   #bodyKey(owner, route, body, bodyScope) {
     return crypto.createHmac('sha256', this.#secret)
-      .update(JSON.stringify(['body', owner, route, this.#digestOf(body, bodyScope)]))
+      .update(JSON.stringify(['body', this.ownerScope(owner), route, this.#digestOf(body, bodyScope)]))
       .digest('hex');
   }
   get size() { return this.#entries.size; }

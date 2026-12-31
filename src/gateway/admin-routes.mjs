@@ -365,7 +365,9 @@ export function createAdminRouteHandler({
     if (acc && req.method === "DELETE") {
       accounts.remove(acc[1]);
       pool.forgetAccount(acc[1]);
+      continuationCache.evictByAccount(acc[1]);
       invalidateProviderSessions();
+      admission.pump();
       auditEvent("account.removed", acc[1]);
       return json(res, { ok: true });
     }
@@ -374,8 +376,8 @@ export function createAdminRouteHandler({
     if (p === "/admin/api/keys" && req.method === "POST") {
       const b = await readJson(req, 4096);
       if (req.aborted || res.destroyed) return;
-      only(b, ["label"]);
-      const key = store.createKey(b.label);
+      only(b, ["label", "allowedAccountIds"]);
+      const key = store.createKey(b.label, { allowedAccountIds: b.allowedAccountIds });
       auditEvent("key.created", key.id);
       return json(res, key, 201);
     }
@@ -389,9 +391,32 @@ export function createAdminRouteHandler({
       return json(res, revealed);
     }
     const key = p.match(/^\/admin\/api\/keys\/([a-zA-Z0-9_-]+)$/);
+    if (key && req.method === "PATCH") {
+      const b = await readJson(req, 4096);
+      if (req.aborted || res.destroyed) return;
+      only(b, ["label", "allowedAccountIds"]);
+      const prevAllowed = store.allowedAccountIdsForOwner(key[1]);
+      const updated = store.updateKey(key[1], b);
+      if (b.allowedAccountIds !== undefined) {
+        const nextAllowed = updated.allowedAccountIds;
+        const narrowed =
+          nextAllowed !== null &&
+          (prevAllowed === null || prevAllowed.some((id) => !nextAllowed.includes(id)));
+        if (narrowed) {
+          continuationCache.evictByOwner(updated.id, (entry) => !pool.accountAllowed(entry.accountId, updated.id));
+          pool.evictDisallowedSessions(updated.id);
+        }
+        admission.pump();
+      }
+      auditEvent("key.updated", updated.id);
+      return json(res, updated);
+    }
     if (key && req.method === "DELETE") {
       store.revokeKey(key[1]);
+      continuationCache.evictByOwner(key[1]);
+      pool.evictDisallowedSessions(key[1]);
       provider.sessions?.clear();
+      admission.pump();
       auditEvent("key.revoked", key[1]);
       return json(res, { ok: true });
     }
