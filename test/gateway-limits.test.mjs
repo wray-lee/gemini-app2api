@@ -349,7 +349,7 @@ test("SSE keepalive comments prevent idle bodyTimeout and REQUEST_DEADLINE flush
   await delivery.accept({ start: true, response: { id: "chatcmpl-ka", created: 1, model: "gemini-neon" } });
   await new Promise((r) => setTimeout(r, 75));
   await delivery.complete({ id: "chatcmpl-ka", created: 1, model: "gemini-neon", content: "Done", calls: [] });
-  const keepaliveCount = chunks.filter((c) => c === ": keepalive\n\n").length;
+  const keepaliveCount = chunks.filter((c) => typeof c === "string" && c.includes('"delta":{}')).length;
   assert.ok(keepaliveCount >= 2, `expected >=2 SSE keepalives, saw ${keepaliveCount}`);
   const afterCompleteCount = chunks.length;
   await new Promise((r) => setTimeout(r, 50));

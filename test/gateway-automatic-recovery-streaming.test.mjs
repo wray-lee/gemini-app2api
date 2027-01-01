@@ -203,8 +203,9 @@ test('deferred comment-only SSE keepalive headers prevent client header-timeout 
   assert.equal(rawTimeoutRes.headers.get('x-gemini-ignored-parameters'), 'max_tokens');
   assert.equal(rawTimeoutRes.headers.get('x-reasoning-effort'), 'high');
   const rawTimeoutWire = await rawTimeoutRes.text();
-  assert.match(rawTimeoutWire, /: keepalive/);
-  const errPayload = parseSseJsonEvents(rawTimeoutWire)[0].error;
+  // Chat keepalive is an empty data chunk (a real non-ping SSE event for proxies) rather than a comment.
+  assert.match(rawTimeoutWire, /"delta":\{\}/);
+  const errPayload = parseSseJsonEvents(rawTimeoutWire).find(e => e.error)?.error;
   assert.equal(errPayload.code, 'GENERATION_FAILED');
   assert.equal(errPayload.terminal, true);
   assert.equal(errPayload.retryable, false);
@@ -246,8 +247,8 @@ test('keepalive headers preserve retryable: true on SERVER_SHUTDOWN (zero-output
     shutClosing = fShut.close();
     const shutWire = await shutRes.text();
     fShut.app.server.closeIdleConnections();
-    assert.match(shutWire, /: keepalive/);
-    const shutErr = parseSseJsonEvents(shutWire)[0].error;
+    assert.match(shutWire, /"delta":\{\}/);
+    const shutErr = parseSseJsonEvents(shutWire).find(e => e.error)?.error;
     assert.equal(shutErr.code, 'SERVER_SHUTDOWN');
     assert.equal(shutErr.retryable, true);
     assert.equal(shutErr.terminal, undefined);
@@ -270,7 +271,7 @@ test('keepalive headers preserve retryable: true on SERVER_SHUTDOWN (zero-output
     body: { model: 'gemini-argon', messages: [{ role: 'user', content: 'Quota insufficient after keepalive' }], stream: true },
   });
   assert.equal(qInsuffRes.status, 200);
-  const qInsuffErr = parseSseJsonEvents(await qInsuffRes.text())[0].error;
+  const qInsuffErr = parseSseJsonEvents(await qInsuffRes.text()).find(e => e.error)?.error;
   assert.equal(qInsuffErr.code, 'NATIVE_QUOTA_INSUFFICIENT');
   assert.equal(qInsuffErr.retryable, true);
   assert.equal(qInsuffErr.terminal, undefined);

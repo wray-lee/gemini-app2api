@@ -152,6 +152,21 @@ export function createResponseDelivery(res, { route = 'chat', stream = false, in
     res.off?.('error', stopKeepalive);
     signal?.removeEventListener?.('abort', stopKeepalive);
   };
+  // A comment-only keepalive keeps sockets alive but many SSE re-encoders (OmniRoute and
+  // other proxies) only treat a parsed non-ping data event as stream readiness, so a long
+  // turn that produces no text is cut off mid-flight. Send an empty chat.completion.chunk
+  // instead: it is a real data event with no content, so it never commits output and a
+  // later retry can still discard this attempt.
+  const keepaliveFrame = () => {
+    if (route !== 'chat') return ': keepalive\n\n';
+    return 'data: ' + JSON.stringify({ ...chatBase(), choices: [{ index: 0, delta: {}, finish_reason: null }],
+      ...(includeUsage ? { usage: null } : {}) }) + '\n\n';
+  };
+  const writeKeepaliveFrame = () => {
+    const frame = keepaliveFrame();
+    if (typeof res.writeKeepalive === 'function') res.writeKeepalive(frame);
+    else res.write(frame);
+  };
   const armKeepalive = () => {
     if (!stream || isSettled() || !hasWireHeaders() || !Number.isFinite(keepaliveMs) || keepaliveMs <= 0) return;
     if (keepaliveTimer !== null) clearTimeout(keepaliveTimer);
@@ -160,8 +175,7 @@ export function createResponseDelivery(res, { route = 'chat', stream = false, in
       if (isSettled() || res.destroyed || res.writableEnded) { stopKeepalive(); return; }
       if (!res.writableNeedDrain) {
         try {
-          if (typeof res.writeKeepalive === 'function') res.writeKeepalive(': keepalive\n\n');
-          else res.write(': keepalive\n\n');
+          writeKeepaliveFrame();
         } catch { stopKeepalive(); return; }
       }
       armKeepalive();
@@ -204,10 +218,7 @@ export function createResponseDelivery(res, { route = 'chat', stream = false, in
       res.removeHeader?.('X-Gemini-Prefix-Cache-Reason');
       writeSseHeaders({ 'X-Gemini-Keepalive-Headers': '1' });
       wirePhase = 'comments_only';
-      if (!res.writableNeedDrain) {
-        if (typeof res.writeKeepalive === 'function') res.writeKeepalive(': keepalive\n\n');
-        else res.write(': keepalive\n\n');
-      }
+      if (!res.writableNeedDrain) writeKeepaliveFrame();
       armKeepalive();
     } catch {
       stopKeepalive();

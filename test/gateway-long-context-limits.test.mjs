@@ -256,7 +256,7 @@ describe('gateway long-context limits', { concurrency: 4 }, () => {
       const res = await f.api('/v1/chat/completions', { method: 'POST', body: { model: 'gemini-argon', messages, tools: PI_SHAPED_TOOLS, stream: true } });
       assert.equal(res.status, 200);
       const wire = await res.text();
-      assert.match(wire, /: keepalive/);
+      assert.match(wire, /"delta":\{\}/);
       assert.match(wire, /echo verified/);
       assert.doesNotMatch(wire, /INVALID_TOOL_JSON/);
       assert.equal(attempts, 2);

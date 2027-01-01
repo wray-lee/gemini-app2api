@@ -38,6 +38,9 @@ export function maxAutomaticRecoveryRetries(kind, cap = null) {
 }
 const STRUCTURED_OUTPUT_ERRORS = new Set(['INVALID_STRUCTURED_OUTPUT_JSON', 'STRUCTURED_OUTPUT_SCHEMA_MISMATCH']);
 export const TRANSPORT_ERRORS = new Set(['NATIVE_STREAM_RESET', 'NATIVE_CONNECTION_FAILED', 'NATIVE_STREAM_FAILED', 'NATIVE_STREAM_CLOSED_EARLY']);
+// A stalled turn that published nothing is a transport stall from the caller's point of
+// view: retrying cannot splice output because none was ever delivered.
+export const ZERO_OUTPUT_TIMEOUT_ERRORS = new Set(['NATIVE_TURN_TIMEOUT', 'NATIVE_TRANSPORT_TIMEOUT']);
 const JSON_REASON_HINTS = Object.freeze({
   multiple_root_values: ' The previous tool_call block failed JSON parsing (multiple_root_values): never put multiple JSON objects inside one tool_call fence; open a separate ```tool_call block for each call.',
   raw_newline_in_string: ' The previous tool_call block failed JSON parsing (raw_newline_in_string): encode all newlines inside JSON string values as \\n, never raw line breaks.',
@@ -89,6 +92,8 @@ export function automaticRecoveryKind(error, model, { allowAutoModel: _allowAuto
     }
     return null;
   }
+  if (ZERO_OUTPUT_TIMEOUT_ERRORS.has(error?.code) && error.status === 504 &&
+      error?.zeroOutput === true && e?.nativeRefusalPresent !== true) return 'transport';
   if (!e || ![502, 503].includes(error?.status) || e.nativeRefusalPresent === true ||
       (!isAuto && ((e.fallback !== undefined && e.fallback !== 0) || (e.downgradeReason !== undefined && e.downgradeReason !== 0)))) return null;
   if (!isAuto && e.observedMode !== null && e.observedMode !== undefined && e.observedMode !== 0 && e.observedMode !== expected) return null;

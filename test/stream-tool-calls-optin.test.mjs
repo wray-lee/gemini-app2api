@@ -127,3 +127,63 @@ test("streamToolCalls is validated as a boolean setting", async t => {
   assert.equal(effective.streamToolCalls, false);
   assert.equal(effective.settings?.streamToolCalls ?? effective.streamToolCalls, false);
 });
+
+test("a zero-output timeout is retried instead of ending the turn", async t => {
+  const f = await fixture({ allowFailover: true, allowAutomaticRecovery: true, accountCount: 2 });
+  t.after(f.close);
+  f.store.data.settings.timeoutMs = 400;
+  let attempts = 0;
+  f.app.provider.openTurn = () => ({
+    cancel() {},
+    events: (async function* () {
+      attempts++;
+      if (attempts === 1) { await new Promise(() => {}); return; }   // stall: no output at all
+      yield snapshot("Recovered after timeout", { complete: true });
+      yield end;
+    })(),
+  });
+  const res = await f.api("/v1/chat/completions", { method: "POST",
+    body: { model: "gemini-argon", stream: true, messages: [{ role: "user", content: "hi" }] } });
+  assert.equal(res.status, 200);
+  const wire = await res.text();
+  assert.equal(attempts, 2, "zero-output timeout must be retried");
+  assert.match(wire, /Recovered after timeout/);
+  assert.match(wire, /"delta":\{\}/, "chat keepalive is an empty data chunk, not a comment");
+});
+
+test("a chat keepalive is a real non-ping data event that never commits output", async t => {
+  const f = await fixture({ allowFailover: true, allowAutomaticRecovery: true, accountCount: 2, keepaliveHeadersDelayMs: 10 });
+  t.after(f.close);
+  f.store.data.settings.timeoutMs = 400;
+  let attempts = 0;
+  f.app.provider.openTurn = () => ({
+    cancel() {},
+    events: (async function* () {
+      attempts++;
+      if (attempts === 1) { await new Promise(() => {}); return; }
+      yield snapshot("Second try", { complete: true });
+      yield end;
+    })(),
+  });
+  const res = await f.api("/v1/chat/completions", { method: "POST",
+    body: { model: "gemini-argon", stream: true, messages: [{ role: "user", content: "hi" }] } });
+  const wire = await res.text();
+  assert.equal(res.status, 200);
+  assert.equal(attempts, 2);
+  // The keepalive frame is a chat.completion.chunk with an empty delta and no content.
+  const frames = wire.split("\n").filter(l => l.startsWith("data: {")).map(l => JSON.parse(l.slice(6)));
+  const keepalives = frames.filter(x => x.choices?.[0]?.delta && Object.keys(x.choices[0].delta).length === 0);
+  assert.ok(keepalives.length >= 1, "expected an empty-delta keepalive chunk");
+  assert.ok(frames.every(x => x.choices?.[0]?.delta?.content === undefined || x.choices[0].delta.content === "Second try"));
+});
+
+test("automaticRecoveryKind treats a zero-output 504 as retryable transport", async () => {
+  const { automaticRecoveryKind } = await import("../src/gateway/automatic-recovery.mjs");
+  const timeout = code => ({ code, status: 504, nativeEvidence: { phase: "read", nativeRefusalPresent: false } });
+  assert.equal(automaticRecoveryKind({ ...timeout("NATIVE_TURN_TIMEOUT"), zeroOutput: true }, "gemini-neon"), "transport");
+  assert.equal(automaticRecoveryKind({ ...timeout("NATIVE_TRANSPORT_TIMEOUT"), zeroOutput: true }, "gemini-neon"), "transport");
+  // Output already published, refusal evidence, or no zero-output proof stay terminal.
+  assert.equal(automaticRecoveryKind(timeout("NATIVE_TURN_TIMEOUT"), "gemini-neon"), null);
+  assert.equal(automaticRecoveryKind({ ...timeout("NATIVE_TURN_TIMEOUT"), zeroOutput: true,
+    nativeEvidence: { phase: "read", nativeRefusalPresent: true } }, "gemini-neon"), null);
+});
