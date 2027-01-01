@@ -5,7 +5,7 @@ import http from 'node:http';
 import { parse, lengthDelimited as m, varintField as v } from '../native-wire/protobuf.mjs';
 import { frameGrpcMessage } from '../native-wire/robin-current.mjs';
 import { decodeSubscription, safeSubscription, buildSubscriptionRequest, SUBSCRIPTION_CAPABILITY_USER_TIER } from '../src/gateway/subscription.mjs';
-import { fetchGoogleHistory, updateGoogleHistory, fetchGoogleMemory, updateGoogleMemory, fetchGoogleSubscription, SUBSCRIPTION_RPC } from '../src/gateway/subscription-transport.mjs';
+import { fetchGoogleHistory, updateGoogleHistory, fetchGoogleMemory, updateGoogleMemory, fetchGoogleWatermark, updateGoogleWatermark, fetchGoogleSubscription, SUBSCRIPTION_RPC } from '../src/gateway/subscription-transport.mjs';
 import { fixture } from './gateway-fixture.mjs';
 import { snapshot, observedAt, query, replyPrefConnect, statusTransport } from './helpers/gateway-subscription-helpers.mjs';
 
@@ -216,6 +216,72 @@ test('Memory check and confirmed update enforce CSRF, confirmation, and read-bac
   const badRes = await f.admin(path, { method: 'PATCH', body: { enabled: true, confirmed: true } });
   assert.equal(badRes.status, 502);
   assert.equal((await badRes.json()).error?.code, 'MEMORY_UPDATE_UNCONFIRMED');
+});
+
+test('Watermark read/write transport is scoped strictly to field 185 (enable_visible_watermark)', async () => {
+  const seen = [];
+  const reply = (bytes, rpcExpected) => replyPrefConnect(bytes, { rpcExpected, onSend: (req) => seen.push(req.fields) });
+  assert.equal(await fetchGoogleWatermark('synthetic', reply(m(1, v(5, 1)))), null);
+  assert.equal(await fetchGoogleWatermark('synthetic', reply(m(1, Buffer.concat([v(5, 1), v(185, 0), v(200, 1)])))), false);
+  assert.equal(await fetchGoogleWatermark('synthetic', reply(m(1, v(185, 1)))), true);
+  for (const bytes of [v(1, 0), m(1, v(185, 2)), m(1, Buffer.concat([v(185, 1), v(185, 0)]))]) {
+    await assert.rejects(fetchGoogleWatermark('synthetic', reply(bytes)), { code: 'INVALID_WATERMARK_PREFERENCE' });
+  }
+  await updateGoogleWatermark('synthetic', false, reply(v(1, 1)));
+  const writeMsg = parse(seen.at(-1)[0].payload);
+  assert.deepEqual(writeMsg.map(f => [f.number, f.payload[0]]), [[185, 0]]);
+  const maskMsg = parse(seen.at(-1)[1].payload);
+  assert.equal(maskMsg[0].payload.toString('utf8'), 'enable_visible_watermark');
+  await assert.rejects(updateGoogleWatermark('synthetic', false, reply(v(1, 2))), { code: 'WATERMARK_UPDATE_UNCONFIRMED' });
+});
+
+test('Watermark check and confirmed update enforce CSRF, confirmation, read-back, and keep prefix cache', async t => {
+  let currentWatermark = null;
+  let reads = 0;
+  const writes = [];
+  const f = await fixture({
+    accountCount: 1,
+    watermarkFetch: async () => { reads++; return currentWatermark; },
+    watermarkUpdate: async (_id, enabled) => { writes.push(enabled); currentWatermark = enabled; },
+  });
+  t.after(f.close);
+  const path = 'accounts/acc-0/watermark';
+  const seedRes = await f.api('/v1/chat/completions', {
+    method: 'POST',
+    body: { model: 'gemini-neon', messages: [{ role: 'user', content: 'seed watermark cache retention' }] },
+  });
+  assert.equal(seedRes.status, 200);
+  assert.equal((await (await f.admin('prefix-cache')).json()).entries, 1);
+
+  assert.ok((await f.api('/admin/api/' + path, { method: 'POST', body: {} })).status >= 400);
+  assert.ok((await f.request('/admin/api/' + path, { method: 'PATCH', body: { enabled: false, confirmed: true } })).status >= 400);
+  const noConfirmRes = await f.admin(path, { method: 'PATCH', body: { enabled: false } });
+  assert.equal(noConfirmRes.status, 400);
+  assert.equal((await noConfirmRes.json()).error?.code, 'WATERMARK_CONFIRMATION_REQUIRED');
+  const badTypeRes = await f.admin(path, { method: 'PATCH', body: { enabled: 'no', confirmed: true } });
+  assert.equal(badTypeRes.status, 400);
+  assert.equal((await badTypeRes.json()).error?.code, 'INVALID_WATERMARK_SETTING');
+  assert.equal(writes.length, 0);
+
+  const checkRes = await f.admin(path, { method: 'POST', body: {} });
+  assert.equal(checkRes.status, 200);
+  assert.equal((await checkRes.json()).watermark.enabled, null);
+  assert.equal((await f.admin(path, { method: 'POST', body: {} })).status, 429);
+  assert.equal(reads, 1);
+
+  const updateRes = await f.admin(path, { method: 'PATCH', body: { enabled: false, confirmed: true } });
+  assert.equal(updateRes.status, 200);
+  assert.equal((await updateRes.json()).watermark.enabled, false);
+  assert.deepEqual(writes, [false]);
+  assert.equal(reads, 2);
+  assert.equal((await (await f.admin('prefix-cache')).json()).entries, 1);
+  assert.ok(f.store.data.accounts.every(a => !Object.hasOwn(a, 'watermark')));
+
+  f.app.accounts.watermarkUpdate = async () => {};
+  const badRes = await f.admin(path, { method: 'PATCH', body: { enabled: true, confirmed: true } });
+  assert.equal(badRes.status, 502);
+  assert.equal((await badRes.json()).error?.code, 'WATERMARK_UPDATE_UNCONFIRMED');
+  assert.equal((await (await f.admin('prefix-cache')).json()).entries, 1);
 });
 
 test('History check is explicit, scoped, throttled, CSRF protected, and not persisted', async t => {

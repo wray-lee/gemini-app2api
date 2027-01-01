@@ -180,16 +180,24 @@ export const ACCOUNT_APP_ACTIONS_JS = `  async function openExternalUrl(url) {
     return true;
   }
 
+  function clearPendingConfirmations() {
+    state.confirmLogoutSnapshot = null;
+    state.confirmTermsSnapshot = null;
+    state.confirmHistorySnapshot = null;
+    state.confirmWatermarkSnapshot = null;
+    state.confirmClearConversationsSnapshot = null;
+    state.confirmAntigravityAction = null;
+    state.confirmClearGatewaySnapshot = null;
+  }
+
   async function onLogout() {
     if (state.busy) return;
     if (!snapshotMatchesCurrent(state.confirmLogoutSnapshot)) {
+      clearPendingConfirmations();
       state.confirmLogoutSnapshot = {
         accountEpoch: state.accountEpoch,
         serverInstanceId: state.serverInstanceId,
       };
-      state.confirmTermsSnapshot = null;
-      state.confirmHistorySnapshot = null;
-      state.confirmClearConversationsSnapshot = null;
       render();
       return;
     }
@@ -205,13 +213,11 @@ export const ACCOUNT_APP_ACTIONS_JS = `  async function openExternalUrl(url) {
   async function onAcceptTerms() {
     if (state.busy) return;
     if (!snapshotMatchesCurrent(state.confirmTermsSnapshot)) {
+      clearPendingConfirmations();
       state.confirmTermsSnapshot = {
         accountEpoch: state.accountEpoch,
         serverInstanceId: state.serverInstanceId,
       };
-      state.confirmLogoutSnapshot = null;
-      state.confirmHistorySnapshot = null;
-      state.confirmClearConversationsSnapshot = null;
       render();
       return;
     }
@@ -270,15 +276,13 @@ export const ACCOUNT_APP_ACTIONS_JS = `  async function openExternalUrl(url) {
       currentConfirm.enabled === nextEnabled &&
       currentConfirm.source === source;
     if (!confirmedSame) {
+      clearPendingConfirmations();
       state.confirmHistorySnapshot = {
         accountEpoch: state.accountEpoch,
         serverInstanceId: state.serverInstanceId,
         enabled: nextEnabled,
         source,
       };
-      state.confirmTermsSnapshot = null;
-      state.confirmLogoutSnapshot = null;
-      state.confirmClearConversationsSnapshot = null;
       render();
       return;
     }
@@ -289,6 +293,41 @@ export const ACCOUNT_APP_ACTIONS_JS = `  async function openExternalUrl(url) {
         'gemini_account_ui_action',
         {
           action: 'set_history',
+          enabled: snap.enabled,
+          confirmed: true,
+          expected_account_epoch: snap.accountEpoch,
+          ...(snap.serverInstanceId ? { expected_server_instance_id: snap.serverInstanceId } : {}),
+        },
+        { timeoutMs: TERMS_RPC_TIMEOUT_MS },
+      );
+    } catch {
+      callTool('gemini_account_ui_action', { action: 'poll' }, { silent: true }).catch(() => {});
+    }
+  }
+
+  async function onToggleWatermark(nextEnabled) {
+    if (state.busy || !state.signedIn || typeof nextEnabled !== 'boolean') return;
+    const currentConfirm = state.confirmWatermarkSnapshot;
+    const confirmedSame =
+      snapshotMatchesCurrent(currentConfirm) &&
+      currentConfirm.enabled === nextEnabled;
+    if (!confirmedSame) {
+      clearPendingConfirmations();
+      state.confirmWatermarkSnapshot = {
+        accountEpoch: state.accountEpoch,
+        serverInstanceId: state.serverInstanceId,
+        enabled: nextEnabled,
+      };
+      render();
+      return;
+    }
+    const snap = state.confirmWatermarkSnapshot;
+    state.confirmWatermarkSnapshot = null;
+    try {
+      await callTool(
+        'gemini_account_ui_action',
+        {
+          action: 'set_watermark',
           enabled: snap.enabled,
           confirmed: true,
           expected_account_epoch: snap.accountEpoch,
@@ -324,13 +363,11 @@ export const ACCOUNT_APP_ACTIONS_JS = `  async function openExternalUrl(url) {
   async function onClearAllConversations() {
     if (state.busy || !state.signedIn) return;
     if (!snapshotMatchesCurrent(state.confirmClearConversationsSnapshot)) {
+      clearPendingConfirmations();
       state.confirmClearConversationsSnapshot = {
         accountEpoch: state.accountEpoch,
         serverInstanceId: state.serverInstanceId,
       };
-      state.confirmTermsSnapshot = null;
-      state.confirmLogoutSnapshot = null;
-      state.confirmHistorySnapshot = null;
       state.openDetails.clearConversations = true;
       render();
       return;
@@ -398,12 +435,7 @@ export const ACCOUNT_APP_ACTIONS_JS = `  async function openExternalUrl(url) {
   async function onSetConnectionMode(mode) {
     if (state.busy || (mode !== 'direct' && mode !== 'gateway') || state.connectionMode === mode) return;
     if (isModeSwitchLockedByRouting()) return;
-    state.confirmLogoutSnapshot = null;
-    state.confirmTermsSnapshot = null;
-    state.confirmHistorySnapshot = null;
-    state.confirmClearConversationsSnapshot = null;
-    state.confirmAntigravityAction = null;
-    state.confirmClearGatewaySnapshot = null;
+    clearPendingConfirmations();
     await callTool('gemini_account_ui_action', {
       action: 'set_connection_mode',
       connection_mode: mode,
@@ -567,6 +599,7 @@ export const ACCOUNT_APP_ACTIONS_JS = `  async function openExternalUrl(url) {
     const agy = state.antigravityRouting;
     const snap = state.confirmAntigravityAction;
     if (!antigravitySnapshotMatchesCurrent(snap) || snap.kind !== 'enable') {
+      clearPendingConfirmations();
       state.confirmAntigravityAction = {
         kind: 'enable',
         connectionMode: state.connectionMode,
@@ -576,10 +609,6 @@ export const ACCOUNT_APP_ACTIONS_JS = `  async function openExternalUrl(url) {
         managedFingerprint: agy?.managedFingerprint || null,
         ownershipState: agy?.ownershipState || null,
       };
-      state.confirmLogoutSnapshot = null;
-      state.confirmTermsSnapshot = null;
-      state.confirmHistorySnapshot = null;
-      state.confirmClearConversationsSnapshot = null;
       render();
       return;
     }
@@ -648,6 +677,7 @@ export const ACCOUNT_APP_ACTIONS_JS = `  async function openExternalUrl(url) {
     if (force) {
       const snap = state.confirmAntigravityAction;
       if (!antigravitySnapshotMatchesCurrent(snap) || snap.kind !== 'force_disable') {
+        clearPendingConfirmations();
         state.confirmAntigravityAction = {
           kind: 'force_disable',
           connectionMode: state.connectionMode,
@@ -657,9 +687,6 @@ export const ACCOUNT_APP_ACTIONS_JS = `  async function openExternalUrl(url) {
           managedFingerprint: agy?.managedFingerprint || null,
           ownershipState: agy?.ownershipState || null,
         };
-        state.confirmLogoutSnapshot = null;
-        state.confirmTermsSnapshot = null;
-        state.confirmHistorySnapshot = null;
         render();
         return;
       }

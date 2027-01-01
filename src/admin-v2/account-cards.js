@@ -2,11 +2,13 @@
 
 import { L, t } from './i18n.js';
 import {
+  $,
   DEMO,
   S,
   OAuth,
   el,
   btn,
+  notice,
   finite,
   num,
   date,
@@ -14,8 +16,12 @@ import {
   formatResetCountdown,
   formatBytes,
   accountDisplayName,
+  accountPriorityValue,
   accountCoolingDown,
   accountNeedsSignIn,
+  toast,
+  safeError,
+  api,
   hooks,
 } from './state.js';
 import {
@@ -250,6 +256,154 @@ function accountCard(a, i) {
     accountCardFooter(a));
 }
 
+function accountPriorityLabel(a) {
+  const p = accountPriorityValue(a);
+  if (p === 0) return L('Normal (0)', '一般（0）', '普通（0）');
+  if (p === 10) return L('High (+10)', '優先（+10）', '优先（+10）');
+  if (p === -10) return L('Backup (-10)', '備用（-10）', '备用（-10）');
+  return p > 0
+    ? L(`High (+${p})`, `優先（+${p}）`, `优先（+${p}）`)
+    : L(`Backup (${p})`, `備用（${p}）`, `备用（${p}）`);
+}
+
+const priorityDrafts = new Map();
+
+function clearPriorityDraft(id = null) {
+  if (id) priorityDrafts.delete(id);
+  else priorityDrafts.clear();
+}
+
+function parsePriorityInput(raw) {
+  const text = String(raw ?? '').trim();
+  if (!/^[+-]?\d+$/.test(text)) return null;
+  const parsed = Number(text);
+  return Number.isSafeInteger(parsed) && parsed >= -100 && parsed <= 100 ? (parsed === 0 ? 0 : parsed) : null;
+}
+
+function accountPriorityForm(a) {
+  const current = accountPriorityValue(a);
+  const hasDraft = priorityDrafts.has(a.id);
+  const initialValue = hasDraft ? priorityDrafts.get(a.id) : String(current);
+  const initialParsed = parsePriorityInput(initialValue);
+  const presets = [
+    [10, L('High (+10)', '優先 +10', '优先 +10')],
+    [0, L('Normal (0)', '一般 0', '普通 0')],
+    [-10, L('Backup (-10)', '備用 -10', '备用 -10')],
+  ];
+  let edited = hasDraft;
+  let saving = false;
+  const errorNode = notice('', 'rose', { id: 'account-priority-error', role: 'alert', hidden: true });
+  const input = el('input', {
+    id: 'account-priority-input',
+    name: 'priority',
+    type: 'number',
+    class: 'priority-input number',
+    min: '-100',
+    max: '100',
+    step: '1',
+    enterkeyhint: 'done',
+    value: initialValue,
+    'aria-describedby': 'account-priority-help account-priority-error',
+  });
+  const submitBtn = el('button', {
+    type: 'submit',
+    id: 'account-priority-save',
+    class: 'compact primary',
+    'data-action': 'save-account-priority',
+    'data-id': a.id,
+  }, L('Save priority', '儲存優先級', '保存优先级'));
+  const invalidMsg = () => L('Enter a whole number from -100 to 100.', '請輸入 -100 至 100 的整數。', '请输入 -100 至 100 的整数。');
+  const clearValidation = () => {
+    input.removeAttribute('aria-invalid');
+    input.setCustomValidity('');
+    errorNode.hidden = true;
+    errorNode.textContent = '';
+  };
+  const showValidation = message => {
+    input.setAttribute('aria-invalid', 'true');
+    errorNode.textContent = message;
+    errorNode.hidden = false;
+  };
+  const presetButtons = presets.map(([val, label]) => btn(label, () => {
+    input.value = String(val);
+    edited = true;
+    priorityDrafts.set(a.id, input.value);
+    clearValidation();
+    syncPresetPressed();
+  }, {
+    class: `compact quiet priority-preset${initialParsed === val ? ' active' : ''}`,
+    'data-priority-preset': String(val),
+    'aria-pressed': String(initialParsed === val),
+  }));
+  const syncPresetPressed = () => {
+    const parsed = parsePriorityInput(input.value);
+    for (const b of presetButtons) {
+      const active = parsed !== null && Number(b.dataset.priorityPreset) === parsed;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
+    }
+  };
+  input.addEventListener('input', () => {
+    edited = true;
+    priorityDrafts.set(a.id, input.value);
+    clearValidation();
+    syncPresetPressed();
+  });
+  input.addEventListener('blur', () => {
+    if (!edited) return;
+    if (parsePriorityInput(input.value) === null) showValidation(invalidMsg());
+  });
+  const form = el('form', {
+    id: 'account-priority-form',
+    class: 'priority-form',
+    'aria-labelledby': 'account-priority-heading',
+    novalidate: true,
+    onSubmit: async event => {
+      event.preventDefault();
+      if (saving) return;
+      const parsed = parsePriorityInput(input.value);
+      if (parsed === null) {
+        showValidation(invalidMsg());
+        input.focus({ preventScroll: true });
+        return;
+      }
+      const focusTargetId = document.activeElement === input ? 'account-priority-input' : 'account-priority-save';
+      saving = true;
+      clearValidation();
+      submitBtn.disabled = true;
+      try {
+        await api(`/accounts/${encodeURIComponent(a.id)}`, { method: 'PATCH', data: { priority: parsed } });
+        priorityDrafts.delete(a.id);
+        const msg = L('Routing priority saved.', '已儲存路由優先級。', '已保存路由优先级。');
+        toast(DEMO ? `${t('demo')} · ${msg}` : msg);
+        await hooks.refresh();
+        const drawer = $('account-drawer');
+        const nextFocus = $(focusTargetId);
+        if (drawer && !drawer.hidden && nextFocus && drawer.contains(nextFocus) && !nextFocus.disabled) {
+          nextFocus.focus({ preventScroll: true });
+        }
+      } catch (error) {
+        showValidation(safeError(error));
+        input.focus({ preventScroll: true });
+      } finally {
+        saving = false;
+        if (submitBtn.isConnected) submitBtn.disabled = false;
+      }
+    },
+  },
+    el('label', { id: 'account-priority-heading', class: 'priority-label', for: 'account-priority-input' },
+      L('Routing priority (-100 to 100, default 0)', '路由優先級（-100 至 100，預設 0）', '路由优先级（-100 至 100，默认 0）')),
+    el('div', { class: 'priority-presets', role: 'group', 'aria-label': L('Priority presets', '優先級預設值', '优先级预设值') }, presetButtons),
+    el('div', { class: 'priority-form-row' }, input, submitBtn),
+    el('p', { id: 'account-priority-help', class: 'help' }, L(
+      'Higher priority accounts receive traffic first; lower priority accounts serve as automatic backups when higher-priority accounts are busy or fail over. Active sticky sessions keep their current account.',
+      '較高優先級帳戶會優先接收請求；較低優先級帳戶會在高優先級帳戶忙碌或故障轉移時自動接手。進行中的固定工作階段會維持原帳戶。',
+      '较高优先级账户会优先接收请求；较低优先级账户会在高优先级账户忙碌或故障转移时自动接手。进行中的固定会话会保持原账户。',
+    )),
+    errorNode);
+  return form;
+}
+
 function syncAccountCardVisuals(a) {
   const card = document.querySelector(`[data-account-card="${CSS.escape(a.id)}"]`);
   if (!card) return;
@@ -260,6 +414,8 @@ function syncAccountCardVisuals(a) {
   else card.removeAttribute('data-attention');
   const dot = card.querySelector(`[data-account-dot="${CSS.escape(a.id)}"]`);
   if (dot) dot.setAttribute('data-tone', tone);
+  const strip = card.querySelector(`[data-status-strip="${CSS.escape(a.id)}"]`);
+  if (strip) strip.replaceWith(accountStatusStrip(a));
   const models = card.querySelector(`[data-card-models="${CSS.escape(a.id)}"]`);
   if (models) models.replaceWith(accountCardModelsRow(a));
   const foot = card.querySelector(`[data-card-foot="${CSS.escape(a.id)}"]`);
@@ -274,5 +430,8 @@ export {
   accountCardState,
   accountCardFooter,
   accountCard,
+  accountPriorityLabel,
+  accountPriorityForm,
+  clearPriorityDraft,
   syncAccountCardVisuals,
 };

@@ -27,6 +27,7 @@ import {
   fold,
   telemetryErrorChips,
   accountDisplayName,
+  accountPriorityValue,
   accountCoolingDown,
   accountAuthBroken,
   accountNeedsSignIn,
@@ -68,6 +69,9 @@ import {
   dailyQuota,
   accountOkCount,
   accountCard,
+  accountPriorityLabel,
+  accountPriorityForm,
+  clearPriorityDraft,
   syncAccountCardVisuals,
 } from './account-cards.js';
 
@@ -78,6 +82,7 @@ const modelTests = new Map();
 function clearAccountState() {
   modelTests.clear();
   quotaRefreshErrors.clear();
+  clearPriorityDraft();
   accountDisclosures.clear();
   collapsedPlanGroups.clear();
   clearPrivacyState();
@@ -448,6 +453,7 @@ function accountCurrentUsagePct(a) {
 function sortAccounts(list) {
   if (S.accountSort === 'default' || list.length <= 1) return list;
   const copy = [...list];
+  if (S.accountSort === 'priority_desc') return copy.sort((a, b) => accountPriorityValue(b) - accountPriorityValue(a));
   if (S.accountSort === 'name') return copy.sort((a, b) => accountDisplayName(a).localeCompare(accountDisplayName(b), S.lang, { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id));
   const dir = S.accountSort === 'usage_desc' ? -1 : 1;
   return copy.sort((a, b) => {
@@ -592,6 +598,7 @@ function openAccountDrawer(id) {
 }
 function closeAccountDrawer(restore = true) {
   const closedId = S.selectedAccountId;
+  if (closedId) clearPriorityDraft(closedId);
   const saved = S.drawerReturnFocus;
   S.selectedAccountId = '';
   S.drawerReturnFocus = null;
@@ -668,6 +675,7 @@ function renderAccountDrawer() {
   if (!backdrop || !drawer) return;
   if (!S.authenticated || S.route !== 'accounts' || !S.selectedAccountId || S.accounts === null) {
     if (!S.authenticated || S.route !== 'accounts' || !S.selectedAccountId) {
+      if (S.selectedAccountId) clearPriorityDraft(S.selectedAccountId);
       S.selectedAccountId = '';
       S.pendingAccountLookup = '';
       S.drawerReturnFocus = null;
@@ -728,9 +736,11 @@ function renderAccountDrawer() {
         [L('Authentication', '登入驗證'), t(a.authenticationStatus || 'unknown')],
         [t('status'), accountStatus(a)],
         [L('Request routing', '請求路由'), routingLabel],
+        [L('Routing priority', '路由優先級', '路由优先级'), accountPriorityLabel(a)],
         [L('Success / fail / in flight', '成功／失敗／執行中', '成功／失败／执行中'), `${accountOkCount(a) ?? '—'} / ${a.failures ?? '—'} / ${a.inFlight ?? '—'}`],
         [L('Last used', '上次使用'), date(a.lastUsedAt)],
       ]),
+      accountPriorityForm(a),
       el('div', { id: `drawer-raw-paths-${a.id}` }, accountRawRowIdentities(a))),
     accountQuotaView(a),
     accountSubscriptionView(a),
@@ -821,7 +831,7 @@ function accountsPage() {
         el('label', { class: 'search', for: 'account-search' }, L('Search accounts', '搜尋帳戶'), el('span', { class: 'search-input-wrap' }, icon('search'), el('input', { id: 'account-search', type: 'search', value: S.accountQuery, placeholder: L('Name, email, or plan', '名稱、電郵或方案', '名称、邮箱或方案'), onInput: event => { S.accountQuery = event.target.value; $('accounts-results').replaceChildren(accountResults()); } }))),
         quickFilterPills(),
         el('label', { for: 'account-status' }, t('status'), select('account-status', [['', L('All accounts', '全部帳戶')], ['ready', L('Enabled', '已啟用')], ['disabled', t('disabled')], ['login_required', L('Sign-in needed', '需要登入')]], S.accountStatus, value => { S.accountQuickFilter = ''; S.accountStatus = value; hooks.updateContent(); })),
-        el('label', { for: 'account-sort' }, L('Sort', '排序', '排序'), select('account-sort', [['default', L('Default order', '預設順序', '默认顺序')], ['usage_asc', L('Usage: low → high', '用量：低 → 高', '用量：低 → 高')], ['usage_desc', L('Usage: high → low', '用量：高 → 低', '用量：高 → 低')], ['name', L('Name A → Z', '名稱 A → Z', '名称 A → Z')]], S.accountSort, value => { S.accountSort = value; savePref('gemini_account_sort', value); $('accounts-results').replaceChildren(accountResults()); }))),
+        el('label', { for: 'account-sort' }, L('Sort', '排序', '排序'), select('account-sort', [['default', L('Default order', '預設順序', '默认顺序')], ['priority_desc', L('Priority: high → low', '優先級：高 → 低', '优先级：高 → 低')], ['usage_asc', L('Usage: low → high', '用量：低 → 高', '用量：低 → 高')], ['usage_desc', L('Usage: high → low', '用量：高 → 低', '用量：高 → 低')], ['name', L('Name A → Z', '名稱 A → Z', '名称 A → Z')]], S.accountSort, value => { S.accountSort = value; savePref('gemini_account_sort', value); $('accounts-results').replaceChildren(accountResults()); }))),
       el('div', { class: 'command-subbar' },
         el('div', { class: 'command-plan-row' },
           planFilterPills(),

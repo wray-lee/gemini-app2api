@@ -279,6 +279,52 @@ test('Admin Memory panel strongly recommends turning off Memory and supports one
   } finally { await f.close(); }
 });
 
+test('Media Watermark scan detects ON and unset accounts, disables in batch, and toggles in drawer', async ({ page }) => {
+  const wm = new Map([['acc-0', true], ['acc-1', null], ['acc-2', false]]);
+  const updates = [];
+  const f = await fixture({
+    adminPassword: '',
+    accountCount: 3,
+    historyFetch: async () => true,
+    memoryFetch: async () => false,
+    watermarkFetch: async id => wm.get(id),
+    watermarkUpdate: async (id, enabled) => { updates.push([id, enabled]); wm.set(id, enabled); },
+  });
+  f.app.accounts.getValidAccessToken = async id => id;
+  try {
+    await page.goto(f.base + '/admin/#accounts');
+    await page.locator('#refresh-account-status-panel').click();
+    await expect(page.locator('#disable-all-watermark')).toHaveText('Lock Watermark off (2)');
+    await expect(page.locator('#memory-progress')).toContainText('Watermark: 1 on · 1 unset');
+
+    // Inspect unset account (acc-1) in drawer before batch off, and confirm 30s-throttled re-check preserves Default (unset)
+    await page.locator('[data-account-card="acc-1"] [data-action="open-drawer"]').click();
+    const wUnset = page.locator('#account-drawer [data-watermark="acc-1"]');
+    await expect(wUnset.locator('[data-watermark-status]')).toHaveText('Default (unset)');
+    await expect(wUnset.locator('[data-action="toggle-watermark"]')).toHaveText('Turn off Watermark');
+    await wUnset.locator('[data-action="check-watermark"]').click();
+    await expect(wUnset.locator('[data-watermark-status]')).toHaveText('Default (unset)');
+    await expect(wUnset.locator('[data-action="toggle-watermark"]')).toHaveText('Turn off Watermark');
+    await expect(page.locator('#account-drawer [data-history="acc-1"]')).toContainText('Model Training');
+    await page.locator('#drawer-close').click();
+
+    // Batch turn off Watermark for ON + unset accounts (acc-0, acc-1)
+    await page.locator('#disable-all-watermark').click();
+    await page.locator('#action-dialog button.danger').first().click();
+    await expect(page.locator('#disable-all-watermark')).toHaveCount(0);
+    expect(updates).toEqual([['acc-0', false], ['acc-1', false]]);
+
+    // Toggle back on for acc-0 in drawer
+    await page.locator('[data-account-card="acc-0"] [data-action="open-drawer"]').click();
+    const wSection = page.locator('#account-drawer [data-watermark="acc-0"]');
+    await expect(wSection.locator('[data-watermark-status]')).toHaveText('Off');
+    await wSection.locator('[data-action="toggle-watermark"]').click();
+    await page.locator('#action-dialog button.danger').first().click();
+    await expect(wSection.locator('[data-watermark-status]')).toHaveText('On');
+    expect(updates).toEqual([['acc-0', false], ['acc-1', false], ['acc-0', true]]);
+  } finally { await f.close(); }
+});
+
 test('Subscription plan grouping, AND filtering, sorting, dynamic title, and zero overflow at 390px/1440px', async ({ page }) => {
   const f = await fixture({
     adminPassword: '',

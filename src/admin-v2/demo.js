@@ -69,8 +69,8 @@ function makeDemo() {
   });
   const accounts = [
     {
-      id: 'acct_primary', label: 'Primary workspace', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(12), inFlight: STATIC_DEMO ? 1 : 2, requests: 1842, successes: STATIC_DEMO ? 1833 : 1832, failures: 8,
-      demoHistory: true, demoMemory: false,
+      id: 'acct_primary', label: 'Primary workspace', enabled: true, priority: 0, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(12), inFlight: STATIC_DEMO ? 1 : 2, requests: 1842, successes: STATIC_DEMO ? 1833 : 1832, failures: 8,
+      demoHistory: true, demoMemory: false, demoWatermark: false,
       quota: STATIC_DEMO ? demoUsage(0) : { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'official', status: 'ok', tier: 'pro', updatedAt: ago(600) },
       ...(STATIC_DEMO ? { terms: { status: 'accepted', acceptedAt: ago(86400), version: 1 } } : {}),
@@ -82,8 +82,8 @@ function makeDemo() {
       },
     },
     {
-      id: 'acct_secondary', label: 'Secondary workspace', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(38), inFlight: 1, requests: 946, successes: 941, failures: 4,
-      demoHistory: true, demoMemory: false,
+      id: 'acct_secondary', label: 'Secondary workspace', enabled: true, priority: 0, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(38), inFlight: 1, requests: 946, successes: 941, failures: 4,
+      demoHistory: true, demoMemory: false, demoWatermark: false,
       quota: STATIC_DEMO ? demoUsage(1) : { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'official', status: 'ok', tier: 'pro', updatedAt: ago(480) },
       terms: { status: 'accepted', acceptedAt: ago(86400), version: 1 },
@@ -95,8 +95,8 @@ function makeDemo() {
       },
     },
     {
-      id: 'acct_reserve', label: 'Reserve account', enabled: true, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(280), inFlight: 0, requests: 218, successes: 212, failures: 6,
-      demoHistory: true, demoMemory: false,
+      id: 'acct_reserve', label: 'Reserve account', enabled: true, priority: -10, status: 'ready', authenticationStatus: 'signed_in', cooldownUntil: null, lastUsedAt: ago(280), inFlight: 0, requests: 218, successes: 212, failures: 6,
+      demoHistory: true, demoMemory: false, demoWatermark: true,
       quota: STATIC_DEMO ? demoUsage(2) : { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'official', status: 'ok', tier: 'plus', updatedAt: ago(900) },
       terms: { status: 'accepted', acceptedAt: ago(86400), version: 1 },
@@ -109,7 +109,7 @@ function makeDemo() {
       },
     },
     {
-      id: 'acct_reconnect', label: 'Reconnect needed', enabled: false, status: 'login_required', authenticationStatus: 'login_required', cooldownUntil: null, lastUsedAt: ago(86400), inFlight: 0, requests: 126, successes: 124, failures: 2,
+      id: 'acct_reconnect', label: 'Reconnect needed', enabled: false, priority: 0, status: 'login_required', authenticationStatus: 'login_required', cooldownUntil: null, lastUsedAt: ago(86400), inFlight: 0, requests: 126, successes: 124, failures: 2,
       quota: { source: 'unknown', remainingPercent: null, updatedAt: null },
       subscription: { source: 'unknown', status: 'unknown', tier: 'unknown', updatedAt: null },
       modelTelemetry: {
@@ -250,8 +250,14 @@ async function demoApi(path, method, data) {
     const a = demo.accounts.find(a => a.id === id);
     if (!a) throw { code: 'ACCOUNT_NOT_FOUND', status: 404 };
     if (method === 'PATCH') {
-      Object.assign(a, data);
-      if (typeof data?.enabled === 'boolean') a.status = data.enabled ? (a.authenticationStatus === 'auth_error' ? 'auth_error' : a.authenticationStatus === 'signed_in' ? 'ready' : 'login_required') : 'disabled';
+      const next = { ...data };
+      if (Object.hasOwn(next, 'priority')) {
+        if (next.priority === null) next.priority = 0;
+        else if (typeof next.priority !== 'number' || !Number.isSafeInteger(next.priority) || next.priority < -100 || next.priority > 100)
+          throw { code: 'INVALID_ACCOUNT_PRIORITY', status: 400 };
+      }
+      Object.assign(a, next);
+      if (typeof next?.enabled === 'boolean') a.status = next.enabled ? (a.authenticationStatus === 'auth_error' ? 'auth_error' : a.authenticationStatus === 'signed_in' ? 'ready' : 'login_required') : 'disabled';
       syncDemoState();
       audit('account.updated', id);
     } else if (method === 'DELETE') {

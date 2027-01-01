@@ -78,6 +78,8 @@ export async function fixture({
   historyUpdate = async () => {},
   memoryFetch = async () => null,
   memoryUpdate = async () => {},
+  watermarkFetch = async () => null,
+  watermarkUpdate = async () => {},
   downloadImages,
   termsAccept = async () => ({ status: "accepted", version: 1, legacyVersion: null, acceptedAt: new Date().toISOString() }),
   routingAccountIds = null,
@@ -139,6 +141,8 @@ export async function fixture({
     historyUpdate,
     memoryFetch,
     memoryUpdate,
+    watermarkFetch,
+    watermarkUpdate,
     termsAccept,
   });
   const seen = [];

@@ -263,6 +263,22 @@ The **Accept Gemini ToS / 接受 Gemini 條款** switch next to **Google sign-in
 
 Each Gateway API key may also define an optional `allowedAccountIds` allowlist (`null` = all accounts, `["acc_a", ...]` = hard filter intersected with `GATEWAY_ROUTING_ACCOUNT_IDS`, `[]` = blocked with `503 NO_AVAILABLE_ACCOUNTS`) via `POST /admin/api/keys`, `PATCH /admin/api/keys/:id`, or **API keys** in `/admin/`. Deleting an account removes it from every key without ever turning an emptied `[]` back into all accounts. Restricted keys store a `"scoped:"`-prefixed SHA-256 hash so downgrading to versions `<= v1.23.0` fails closed (`401`) on restricted keys rather than widening access.
 
+### Optional per-account routing priority
+
+Each account supports an optional integer `priority` in `[-100, 100]` (default `0`, configured via `PATCH /admin/api/accounts/:id` with `{ "priority": 10 | 0 | -10 | null }` or **Accounts → More / details → Routing priority** in `/admin/`). When unset (`0`), pool behavior is unchanged.
+
+For each eligible request, pool selection evaluates rules in strict order:
+
+1. Hard eligibility filters (deployment `GATEWAY_ROUTING_ACCOUNT_IDS` ∩ per-key `allowedAccountIds`, enabled, signed in / ready, plan/model eligibility, not clearing, not cooling down, `inFlight < 2`).
+2. Active sticky session / prefix-cache affinity (unless avoided after failure).
+3. Soft `avoidAccountId` exclusion after a prior failure.
+4. **Highest `priority` band** among remaining candidates (e.g. `+10` preferred accounts before `0` normal accounts before `-10` backup accounts).
+5. Tier conservation (`preferTierOrder`, e.g. Free/Plus before Pro/Ultra for `gemini-auto`).
+6. Official quota top-band (`QUOTA_TOP_BAND_PERCENT = 5%` remaining headroom).
+7. Round-robin cursor within the surviving band.
+
+When all higher-priority accounts are saturated (`inFlight >= 2`), cooling down, or fail pre-output failover, traffic automatically falls through to lower-priority (backup) accounts.
+
 ## Compact daily console and real usage refresh
 
 The web console opens directly on **Accounts** (Mission Control view with the **Pool pulse** summary, account cards, and bottom **Recent Traffic & Failovers** / **Quick Connect & Keys** deck) and keeps top-bar navigation focused on **Accounts**, **API keys**, and **Settings** alongside **Client setup** and **Test request** shortcuts, while **Overview**, **Sessions & failovers**, **Requests & errors**, and diagnostics live under **Settings → Advanced** and expandable disclosures. Per-account inspection, quota snapshots, subscription tiers, per-model verification, per-model provider-attempt traffic/error telemetry (counting upstream attempts including failover/recovery retries and explicit single-account tests, rather than deduplicated client requests), upstream diagnostics, and **Rename** / **Remove local secrets** actions live in the slide-over **More / details** account inspector drawer. Account cards always render **Current usage** first and **Weekly limit** second by semantic label rather than upstream array order, keeping unknown values distinct from `0%` and preserving the last confirmed numbers if a later refresh fails.

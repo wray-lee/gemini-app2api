@@ -87,6 +87,7 @@ export const ACCOUNT_APP_STATE_JS = `  function applyStructured(data, seq) {
       lastDirectQuotaSyncedAt = 0;
       state.confirmTermsSnapshot = null;
       state.confirmHistorySnapshot = null;
+      state.confirmWatermarkSnapshot = null;
       state.confirmClearConversationsSnapshot = null;
       state.confirmLogoutSnapshot = null;
     }
@@ -108,6 +109,15 @@ export const ACCOUNT_APP_STATE_JS = `  function applyStructured(data, seq) {
     } else if (data.connectionMode === 'gateway' || !state.signedIn || epochChanged) {
       state.memory = { checked: false, enabled: null, checkedAt: null };
     }
+    if (data.watermark && typeof data.watermark === 'object') {
+      state.watermark = {
+        checked: data.watermark.checked === true,
+        enabled: typeof data.watermark.enabled === 'boolean' ? data.watermark.enabled : null,
+        checkedAt: typeof data.watermark.checkedAt === 'string' && data.watermark.checkedAt ? data.watermark.checkedAt : null,
+      };
+    } else if (data.connectionMode === 'gateway' || !state.signedIn || epochChanged) {
+      state.watermark = { checked: false, enabled: null, checkedAt: null };
+    }
     if (data.conversations && typeof data.conversations === 'object') {
       state.conversations = {
         checked: data.conversations.checked === true,
@@ -122,6 +132,7 @@ export const ACCOUNT_APP_STATE_JS = `  function applyStructured(data, seq) {
     if (state.connectionMode === 'gateway' || !state.signedIn || epochChanged) {
       autoPrivacyCheckedKey = null;
       state.confirmHistorySnapshot = null;
+      state.confirmWatermarkSnapshot = null;
       state.confirmClearConversationsSnapshot = null;
     }
     if (
@@ -130,6 +141,13 @@ export const ACCOUNT_APP_STATE_JS = `  function applyStructured(data, seq) {
       state.history.enabled === state.confirmHistorySnapshot.enabled
     ) {
       state.confirmHistorySnapshot = null;
+    }
+    if (
+      state.confirmWatermarkSnapshot &&
+      state.watermark.checked &&
+      state.watermark.enabled === state.confirmWatermarkSnapshot.enabled
+    ) {
+      state.confirmWatermarkSnapshot = null;
     }
     if (data.quotaIncluded === true) {
       state.quotaRows = Array.isArray(data.quotaRows) ? sortQuotaRows(data.quotaRows) : [];
@@ -202,6 +220,7 @@ export const ACCOUNT_APP_STATE_JS = `  function applyStructured(data, seq) {
       state.termsVersion = null;
       state.confirmTermsSnapshot = null;
       state.confirmHistorySnapshot = null;
+      state.confirmWatermarkSnapshot = null;
       state.confirmClearConversationsSnapshot = null;
       state.confirmLogoutSnapshot = null;
       if (state.connectionMode !== 'gateway') {

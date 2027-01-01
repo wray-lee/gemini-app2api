@@ -1,6 +1,11 @@
 import crypto from "node:crypto";
 import { fault } from "./state.mjs";
-import { normalizeRoutingAccountIds } from './routing-policy.mjs';
+import {
+  DEFAULT_ACCOUNT_PRIORITY,
+  MAX_ACCOUNT_PRIORITY,
+  MIN_ACCOUNT_PRIORITY,
+  normalizeRoutingAccountIds,
+} from './routing-policy.mjs';
 import { isExplicitQuotaFailure, isTransientQuotaDowngrade } from './quota-failover.mjs';
 import { isVerifiedEmptyResponse } from './output-recovery.mjs';
 import {
@@ -511,6 +516,13 @@ export class AccountPool {
       const alternatives = candidates.filter(a => a.id !== avoidAccountId);
       if (alternatives.length) candidates = alternatives;
     }
+    const priorityOf = acc => (Number.isSafeInteger(acc?.priority) && acc.priority >= MIN_ACCOUNT_PRIORITY && acc.priority <= MAX_ACCOUNT_PRIORITY ? acc.priority : DEFAULT_ACCOUNT_PRIORITY);
+    let maxPriority = -Infinity;
+    for (const acc of candidates) {
+      const p = priorityOf(acc);
+      if (p > maxPriority) maxPriority = p;
+    }
+    candidates = candidates.filter(acc => priorityOf(acc) === maxPriority);
     let tierCursorKey = null;
     if (preferTierOrder === "high_first" || preferTierOrder === "standard_first" || preferTierOrder === "lowest_first") {
       let minRank = Infinity;
@@ -519,7 +531,11 @@ export class AccountPool {
         if (rank < minRank) minRank = rank;
       }
       candidates = candidates.filter(acc => this.#tierRank(acc, preferTierOrder) === minRank);
-      tierCursorKey = `${preferTierOrder}:${minRank}`;
+      tierCursorKey = maxPriority === DEFAULT_ACCOUNT_PRIORITY
+        ? `${preferTierOrder}:${minRank}`
+        : `${preferTierOrder}:p${maxPriority}:${minRank}`;
+    } else if (maxPriority !== DEFAULT_ACCOUNT_PRIORITY) {
+      tierCursorKey = `default:p${maxPriority}`;
     }
     if (candidates.length > 1 && candidates.some(acc => acc?.quota?.source === "official" && acc.quota.status === "ok" && Array.isArray(acc.quota.usageRows) && acc.quota.usageRows.length > 0)) {
       const now = this.now();

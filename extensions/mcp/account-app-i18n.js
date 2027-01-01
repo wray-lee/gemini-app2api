@@ -809,14 +809,64 @@ export const ACCOUNT_APP_I18N = Object.freeze({
     'zh-CN': '确认关闭',
   }),
   historyConfirmOnDesc: Object.freeze({
-    en: 'Turns on Gemini History for this Google account so explicit models (Neon, Helium, Carbon) and YouTube summary work. Prompts and tool results may be saved in Gemini Activity.',
-    'zh-HK': '為此 Google 帳號開啟 Gemini 記錄，使明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要可正常運作。提示詞與工具結果可能會保存於 Gemini 活動記錄。',
-    'zh-CN': '为此 Google 账号开启 Gemini 历史记录，使明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要正常运行。提示词与工具结果可能保存在 Gemini 活动记录中。',
+    en: 'Turns on Gemini History for this Google account so explicit models (Neon, Helium, Carbon) and YouTube summary work. Prompts and tool results may be saved in Gemini Activity (manage Model Training separately on Google Gemini Activity).',
+    'zh-HK': '為此 Google 帳號開啟 Gemini 記錄，使明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要可正常運作。提示詞與工具結果可能會保存於 Gemini 活動記錄（模型訓練請另外前往 Google Gemini 活動關閉）。',
+    'zh-CN': '为此 Google 账号开启 Gemini 历史记录，使明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要正常运行。提示词与工具结果可能保存在 Gemini 活动记录中（模型训练请另外前往 Google Gemini 活动关闭）。',
   }),
   historyConfirmOffDesc: Object.freeze({
     en: 'Turns off Gemini History for this Google account. Google will force Auto model selection, so explicit models (Neon, Helium, Carbon) and YouTube summary will fail until turned back on.',
     'zh-HK': '為此 Google 帳號關閉 Gemini 記錄。關閉後 Google 會強制使用 Auto 模型，明確指定模型（Neon、Helium、Carbon）與 YouTube 摘要將失敗，直到重新開啟。',
     'zh-CN': '为此 Google 账号关闭 Gemini 历史记录。关闭后 Google 会强制使用 Auto 模型，明确指定模型（Neon、Helium、Carbon）与 YouTube 摘要将失败，直到重新开启。',
+  }),
+  watermarkRowLabel: Object.freeze({
+    en: 'Media Watermark',
+    'zh-HK': '媒體浮水印',
+    'zh-CN': '媒体水印',
+  }),
+  watermarkLabelOn: Object.freeze({
+    en: 'On',
+    'zh-HK': '已開啟',
+    'zh-CN': '已开启',
+  }),
+  watermarkLabelOff: Object.freeze({
+    en: 'Off',
+    'zh-HK': '已關閉',
+    'zh-CN': '已关闭',
+  }),
+  watermarkLabelUnset: Object.freeze({
+    en: 'Default (unset)',
+    'zh-HK': '預設（未設定）',
+    'zh-CN': '默认（未设置）',
+  }),
+  watermarkTurnOffBtn: Object.freeze({
+    en: 'Turn off',
+    'zh-HK': '關閉',
+    'zh-CN': '关闭',
+  }),
+  watermarkLockOffBtn: Object.freeze({
+    en: 'Lock off',
+    'zh-HK': '鎖定關閉',
+    'zh-CN': '锁定关闭',
+  }),
+  watermarkTurnOnBtn: Object.freeze({
+    en: 'Turn on',
+    'zh-HK': '開啟',
+    'zh-CN': '开启',
+  }),
+  watermarkConfirmLockOff: Object.freeze({
+    en: 'Confirm lock off',
+    'zh-HK': '確認鎖定關閉',
+    'zh-CN': '确认锁定关闭',
+  }),
+  watermarkConfirmOffDesc: Object.freeze({
+    en: 'Sets Settings → Media Watermark = Off (enable_visible_watermark = false) and verifies by reading back. Removes only the visible corner logo; invisible SynthID / C2PA watermarks remain unchanged.',
+    'zh-HK': '將設定「媒體浮水印 = 關閉」（enable_visible_watermark = false）並讀回驗證，僅移除可見角落標誌，隱形 SynthID／C2PA 浮水印不受影響。',
+    'zh-CN': '将设置「媒体水印 = 关闭」（enable_visible_watermark = false）并读回验证，仅移除可见角落标志，隐形 SynthID／C2PA 水印不受影响。',
+  }),
+  watermarkConfirmOnDesc: Object.freeze({
+    en: 'Enables the visible corner logo (Settings → Media Watermark / enable_visible_watermark = true) on generated images, videos, and music and verifies by reading back.',
+    'zh-HK': '為生成圖片、影片與音樂開啟可見角落標誌（設定 → 媒體浮水印／enable_visible_watermark = true）並讀回驗證。',
+    'zh-CN': '为生成图片、视频与音乐开启可见角落标志（设置 → 媒体水印／enable_visible_watermark = true）并读回验证。',
   }),
   privacyRecheckBtn: Object.freeze({
     en: 'Re-check',

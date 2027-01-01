@@ -105,7 +105,7 @@ src/gateway/app.mjs             (HTTP routes, AdmissionQueue, AccountPool, Conti
 | Gateway Auth & State | `src/gateway/security.mjs`, `src/gateway/state.mjs`, `src/gateway/settings-schema.mjs`, `src/gateway/environment.mjs` | Admin session/CSRF/API key auth (`Security`), `StateStore` persistence & Win32 locking/ACLs, Gateway settings schema & env parsers, `.env` loader. |
 | Accounts & Pool | `src/gateway/accounts.mjs`, `src/gateway/pool.mjs` | `Accounts` store; `AccountPool` sticky routing, `classifyFailure`, `planRetry`, downgrade backoff (`4s`/`9s`). |
 | Routing & Admission | `src/gateway/routing-policy.mjs`, `src/gateway/admission-queue.mjs` | Account routing policy parsing; bounded `AdmissionQueue` & socket caps. |
-| Subscription | `src/gateway/subscription.mjs`, `src/gateway/subscription-transport.mjs` | `decodeSubscription`, tier model exclusions (`free`/`plus`/`pro`/`ultra`), `GetUserStatus` & History/Memory RPCs. |
+| Subscription | `src/gateway/subscription.mjs`, `src/gateway/subscription-transport.mjs` | `decodeSubscription`, tier model exclusions (`free`/`plus`/`pro`/`ultra`), `GetUserStatus` & History/Memory/Watermark RPCs. |
 | Quota & Failover | `src/gateway/quota.mjs`, `src/gateway/quota-transport.mjs`, `src/gateway/quota-failover.mjs`, `src/gateway/quota-refresh-jobs.mjs` | `decodeUsageInfo`, `decodePassiveQuota`, `mergeQuotaObservation`, `GetUsageInfo`, quota downgrade classification, background refresh jobs. |
 | Outbound Proxy | `src/gateway/outbound-proxy.mjs` | `resolveOutboundProxy`, `createConnectTunnel`, `connectHttp2`, `fetchWithProxy`, `resolveOutboundUserAgent`. |
 

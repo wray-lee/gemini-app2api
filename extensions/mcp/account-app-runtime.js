@@ -227,6 +227,7 @@ export function renderAccountAppRuntimeScript({ serializedI18n, avatarDataUri })
     quotaError: null,
     history: { checked: false, enabled: null, checkedAt: null },
     memory: { checked: false, enabled: null, checkedAt: null },
+    watermark: { checked: false, enabled: null, checkedAt: null },
     conversations: { checked: false, count: null, truncated: false, checkedAt: null, lastClear: null },
     privacyCheckIncomplete: false,
     pendingLogin: null,
@@ -234,6 +235,7 @@ export function renderAccountAppRuntimeScript({ serializedI18n, avatarDataUri })
     acceptTerms: false,
     confirmTermsSnapshot: null,
     confirmHistorySnapshot: null,
+    confirmWatermarkSnapshot: null,
     confirmClearConversationsSnapshot: null,
     callbackInput: '',
     manualCopyFlowId: null,
@@ -479,6 +481,7 @@ export function renderAccountAppRuntimeScript({ serializedI18n, avatarDataUri })
       snapshotMatchesCurrent(state.confirmLogoutSnapshot) ||
       snapshotMatchesCurrent(state.confirmTermsSnapshot) ||
       snapshotMatchesCurrent(state.confirmHistorySnapshot) ||
+      snapshotMatchesCurrent(state.confirmWatermarkSnapshot) ||
       snapshotMatchesCurrent(state.confirmClearConversationsSnapshot)
     ) return false;
     return true;

@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 // Default desktop OAuth 2.0 loopback client configuration for out-of-the-box sign-in.
 // Fill in clientId, clientSecret, and scopes below before publishing.
 import { DEFAULT_OAUTH_PROFILE, fault } from './oauth-client-defaults.mjs';
-import { normalizeRoutingAccountIds } from './routing-policy.mjs';
+import { normalizeAccountPriority, normalizeRoutingAccountIds } from './routing-policy.mjs';
 export { DEFAULT_OAUTH_PROFILE, fault };
 function normalizeOAuthProfile(input) {
   const p = (Array.isArray(input) ? input : [input]).find(
@@ -562,6 +562,10 @@ export class StateStore {
     )
       throw fault("INVALID_STATE", 503);
     try {
+      for (const a of loaded.accounts) {
+        const p = normalizeAccountPriority(a?.priority);
+        if (p !== 0) a.priority = p; else if (a && Object.hasOwn(a, "priority")) delete a.priority;
+      }
       for (const k of loaded.keys) {
         const ids = normalizeRoutingAccountIds(k?.allowedAccountIds);
         if (ids !== null) k.allowedAccountIds = canonicalAccountIds(ids);

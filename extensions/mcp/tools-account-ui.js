@@ -25,10 +25,12 @@ export function createAccountUiActionHandler({
   handleGeminiAccount,
   historyStatusSnapshot,
   memoryStatusSnapshot,
+  watermarkStatusSnapshot,
   handleHistoryCheck,
   handlePrivacyCheck,
   handleSetHistory,
   handleSetMemory,
+  handleSetWatermark,
   conversationsStatusSnapshot,
   clearConversationsSnapshot,
   handleCountConversations,
@@ -79,6 +81,7 @@ export function createAccountUiActionHandler({
       'check_privacy',
       'set_history',
       'set_memory',
+      'set_watermark',
       'count_conversations',
       'clear_all_conversations',
       'enable_antigravity_routing',
@@ -94,6 +97,7 @@ export function createAccountUiActionHandler({
     if (action === 'check_privacy') return await handlePrivacyCheck({ signal });
     if (action === 'set_history') return await handleSetHistory(args, { signal });
     if (action === 'set_memory') return await handleSetMemory(args, { signal });
+    if (action === 'set_watermark') return await handleSetWatermark(args, { signal });
     if (action === 'count_conversations') return await handleCountConversations({ signal });
     if (action === 'clear_all_conversations') return await handleClearAllConversations(args, { signal });
     if (action === 'set_connection_mode') {
@@ -524,6 +528,7 @@ export function createAccountUiActionHandler({
       const next = { ...result.structuredContent };
       if (!Object.hasOwn(next, 'history')) next.history = historyStatusSnapshot();
       if (!Object.hasOwn(next, 'memory')) next.memory = memoryStatusSnapshot();
+      if (!Object.hasOwn(next, 'watermark')) next.watermark = watermarkStatusSnapshot();
       if (!Object.hasOwn(next, 'conversations')) next.conversations = conversationsStatusSnapshot();
       if (!Object.hasOwn(next, 'antigravityRouting')) next.antigravityRouting = antigravityRoutingSnapshot();
       result.structuredContent = next;

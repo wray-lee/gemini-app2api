@@ -272,6 +272,10 @@ test('MCP Gemini History Direct-OAuth flow: check/throttle, OFF warning, confirm
   let memoryCurrent = true;
   let memoryChecked = 0;
   const memoryWrites = [];
+  let watermarkCurrent = null;
+  let watermarkChecked = 0;
+  let watermarkIgnoreWrite = false;
+  const watermarkWrites = [];
   const handlers = createIsolatedHandlers(t, tmpDir, {
     authManager,
     featureSettings,
@@ -305,6 +309,16 @@ test('MCP Gemini History Direct-OAuth flow: check/throttle, OFF warning, confirm
       assert.equal(accessToken, 'tok-history');
       memoryWrites.push(enabled);
       memoryCurrent = enabled;
+    },
+    fetchGoogleWatermark: async (accessToken) => {
+      assert.equal(accessToken, 'tok-history');
+      watermarkChecked++;
+      return watermarkCurrent;
+    },
+    updateGoogleWatermark: async (accessToken, enabled) => {
+      assert.equal(accessToken, 'tok-history');
+      watermarkWrites.push(enabled);
+      if (!watermarkIgnoreWrite) watermarkCurrent = enabled;
     },
   });
 
@@ -473,4 +487,34 @@ test('MCP Gemini History Direct-OAuth flow: check/throttle, OFF warning, confirm
 
   const statusAfterMem = await handlers.callTool('gemini_account', { action: 'status' });
   assert.equal(Object.hasOwn(statusAfterMem.structuredContent, 'memory'), false);
+  assert.equal(Object.hasOwn(statusAfterMem.structuredContent, 'watermark'), false);
+
+  // 12. check_privacy reads watermark (null = unset) and set_watermark enforces confirmation, CAS, and read-back.
+  assert.equal(privRes.structuredContent.watermark.checked, true);
+  assert.equal(privRes.structuredContent.watermark.enabled, null);
+  assert.equal(watermarkChecked, 1);
+
+  const badWmNoConfirm = await uiCall({ action: 'set_watermark', enabled: false, expected_account_epoch: 8, expected_server_instance_id: srvId });
+  assert.equal(badWmNoConfirm.isError, true);
+  assert.match(badWmNoConfirm.content[0].text, /INVALID_WATERMARK_CONFIRMATION/);
+
+  const badWmWrongEpoch = await uiCall({ action: 'set_watermark', enabled: false, confirmed: true, expected_account_epoch: 7, expected_server_instance_id: srvId });
+  assert.equal(badWmWrongEpoch.isError, true);
+  assert.match(badWmWrongEpoch.content[0].text, /OAUTH_ACCOUNT_CHANGED/);
+
+  const wmOff = await uiCall({ action: 'set_watermark', enabled: false, confirmed: true, expected_account_epoch: 8, expected_server_instance_id: srvId });
+  assert.equal(wmOff.isError, undefined, wmOff.content?.[0]?.text);
+  assert.equal(wmOff.structuredContent.watermark.enabled, false);
+  assert.deepEqual(watermarkWrites, [false]);
+
+  const wmOn = await uiCall({ action: 'set_watermark', enabled: true, confirmed: true, expected_account_epoch: 8, expected_server_instance_id: srvId });
+  assert.equal(wmOn.isError, undefined, wmOn.content?.[0]?.text);
+  assert.equal(wmOn.structuredContent.watermark.enabled, true);
+  assert.deepEqual(watermarkWrites, [false, true]);
+
+  watermarkIgnoreWrite = true;
+  const wmMismatch = await uiCall({ action: 'set_watermark', enabled: false, confirmed: true, expected_account_epoch: 8, expected_server_instance_id: srvId });
+  assert.equal(wmMismatch.isError, true);
+  assert.match(wmMismatch.content[0].text, /WATERMARK_UPDATE_UNCONFIRMED/);
+  watermarkIgnoreWrite = false;
 });

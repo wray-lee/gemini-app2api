@@ -453,10 +453,10 @@ test('MCP App UI hides warning cards in Gateway mode and auto-detects History/Me
   gwHarness.setToolHandler(() => ({ structuredContent: gwSnapshot }));
   gwHarness.sendNotification('ui/notifications/tool-result', { structuredContent: gwSnapshot });
   await flush();
-  for (const role of ['privacy-card', 'history-off-card', 'memory-on-card', 'account-history-row', 'history-notice']) {
+  for (const role of ['privacy-card', 'history-off-card', 'memory-on-card', 'account-history-row', 'account-watermark-row', 'history-notice']) {
     assert.equal(gwHarness.rootEl.querySelector(`[data-role="${role}"]`), null);
   }
-  assert.equal(gwHarness.toolCalls().filter((c) => ['check_history', 'check_privacy', 'set_history', 'set_memory'].includes(c.arguments?.action)).length, 0);
+  assert.equal(gwHarness.toolCalls().filter((c) => ['check_history', 'check_privacy', 'set_history', 'set_memory', 'set_watermark'].includes(c.arguments?.action)).length, 0);
 
   // 5. Signed-out Direct mode renders clean sign-in UI with no warning cards and no privacy RPC calls.
   const outHarness = createAccountAppDomHarness(t);
@@ -470,10 +470,55 @@ test('MCP App UI hides warning cards in Gateway mode and auto-detects History/Me
   outHarness.setToolHandler(() => ({ structuredContent: outSnapshot }));
   outHarness.sendNotification('ui/notifications/tool-result', { structuredContent: outSnapshot });
   await flush();
-  for (const role of ['history-off-card', 'memory-on-card', 'account-history-row']) {
+  for (const role of ['history-off-card', 'memory-on-card', 'account-history-row', 'account-watermark-row']) {
     assert.equal(outHarness.rootEl.querySelector(`[data-role="${role}"]`), null);
   }
-  assert.equal(outHarness.toolCalls().filter((c) => ['check_history', 'check_privacy', 'set_history', 'set_memory'].includes(c.arguments?.action)).length, 0);
+  assert.equal(outHarness.toolCalls().filter((c) => ['check_history', 'check_privacy', 'set_history', 'set_memory', 'set_watermark'].includes(c.arguments?.action)).length, 0);
+
+  // 5b. Account card Media Watermark row renders unset -> 2-step Lock off -> Off -> 2-step Turn on with zero top alert card.
+  const wmHarness = createAccountAppDomHarness(t);
+  let wmVal = null;
+  const wmState = () => ({
+    connectionMode: 'direct',
+    signedIn: true,
+    serverInstanceId: 'srv-wm',
+    accountEpoch: 6,
+    history: { checked: true, enabled: true, checkedAt: '2026-12-20T00:00:00Z' },
+    memory: { checked: true, enabled: false, checkedAt: '2026-12-20T00:00:00Z' },
+    watermark: { checked: true, enabled: wmVal, checkedAt: '2026-12-20T00:00:00Z' },
+  });
+  wmHarness.setToolHandler((params) => {
+    if (params.arguments?.action === 'set_watermark') wmVal = params.arguments.enabled;
+    return { structuredContent: wmState() };
+  });
+  wmHarness.sendNotification('ui/notifications/tool-result', { structuredContent: wmState() });
+  await flush();
+  assert.equal(wmHarness.rootEl.querySelector('[data-role="history-off-card"]'), null);
+  assert.equal(wmHarness.rootEl.querySelector('[data-role="memory-on-card"]'), null);
+  assert.equal(wmHarness.rootEl.querySelector('[data-role="account-watermark-status"]')?.getAttribute('data-watermark-state'), 'unset');
+  const wmCallsBefore = wmHarness.toolCalls().length;
+  await wmHarness.rootEl.querySelector('[data-role="account-watermark-toggle-btn"]').trigger('click');
+  await flush();
+  assert.equal(wmHarness.toolCalls().length, wmCallsBefore, 'first click on Lock off must only arm confirmation');
+  assert.ok(wmHarness.rootEl.querySelector('[data-role="account-watermark-confirm-note"]'));
+  await wmHarness.rootEl.querySelector('[data-role="account-watermark-toggle-btn"]').trigger('click');
+  await flush();
+  assert.deepEqual(wmHarness.toolCalls().at(-1), {
+    name: 'gemini_account_ui_action',
+    arguments: { action: 'set_watermark', enabled: false, confirmed: true, expected_account_epoch: 6, expected_server_instance_id: 'srv-wm' },
+  });
+  assert.equal(wmHarness.rootEl.querySelector('[data-role="account-watermark-status"]')?.getAttribute('data-watermark-state'), 'off');
+  await wmHarness.rootEl.querySelector('[data-role="account-watermark-toggle-btn"]').trigger('click');
+  await flush();
+  await wmHarness.rootEl.querySelector('[data-role="account-watermark-toggle-btn"]').trigger('click');
+  await flush();
+  assert.equal(wmHarness.rootEl.querySelector('[data-role="account-watermark-status"]')?.getAttribute('data-watermark-state'), 'on');
+  await wmHarness.rootEl.querySelector('[data-role="account-watermark-toggle-btn"]').trigger('click');
+  await flush();
+  assert.equal(wmHarness.rootEl.querySelector('[data-role="account-watermark-toggle-btn"]')?.textContent, 'Confirm turn off');
+  await wmHarness.rootEl.querySelector('[data-role="account-watermark-cancel-btn"]').trigger('click');
+  await flush();
+  assert.equal(wmHarness.rootEl.querySelector('[data-role="account-watermark-confirm-note"]'), null);
 
   // 6. Partial auto check_privacy failure surfaces a compact incomplete-check card with Recheck, which clears once verified.
   const partialHarness = createAccountAppDomHarness(t);

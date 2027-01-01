@@ -3,6 +3,8 @@ import {
   updateGoogleHistory as defaultUpdateGoogleHistory,
   fetchGoogleMemory as defaultFetchGoogleMemory,
   updateGoogleMemory as defaultUpdateGoogleMemory,
+  fetchGoogleWatermark as defaultFetchGoogleWatermark,
+  updateGoogleWatermark as defaultUpdateGoogleWatermark,
 } from '../../src/gateway/subscription-transport.mjs';
 import { CONNECTION_MODE_GATEWAY } from './settings.js';
 
@@ -39,20 +41,27 @@ export function createPrivacyUiActions({
   updateGoogleHistory,
   fetchGoogleMemory,
   updateGoogleMemory,
+  fetchGoogleWatermark,
+  updateGoogleWatermark,
   now = Date.now,
 }) {
   const historyFetch = fetchGoogleHistory || defaultFetchGoogleHistory;
   const historyUpdate = updateGoogleHistory || defaultUpdateGoogleHistory;
   const memoryFetch = fetchGoogleMemory || defaultFetchGoogleMemory;
   const memoryUpdate = updateGoogleMemory || defaultUpdateGoogleMemory;
+  const watermarkFetch = fetchGoogleWatermark || defaultFetchGoogleWatermark;
+  const watermarkUpdate = updateGoogleWatermark || defaultUpdateGoogleWatermark;
 
-  // Gemini History and Memory snapshots live in memory only, scoped to one Direct account epoch.
+  // Gemini History, Memory, and Media Watermark snapshots live in memory only, scoped to one Direct account epoch.
   let historySnapshot = null; // { accountEpoch, enabled: boolean|null, checkedAt: string }
   let historyBusy = false;
   let historyAttempt = null; // { accountEpoch, at } — throttles repeat Google reads
   let memorySnapshot = null; // { accountEpoch, enabled: boolean|null, checkedAt: string }
   let memoryBusy = false;
   let memoryAttempt = null; // { accountEpoch, at } — throttles repeat Google reads
+  let watermarkSnapshot = null; // { accountEpoch, enabled: boolean|null, checkedAt: string }
+  let watermarkBusy = false;
+  let watermarkAttempt = null; // { accountEpoch, at } — throttles repeat Google reads
 
   // ---- Gemini chat history (Direct OAuth only, app-UI-only boundary) ----
   // The panel never reads or changes a Google account in Gateway mode, never queries
@@ -246,8 +255,26 @@ export function createPrivacyUiActions({
     return signal ? AbortSignal.any([signal, deadline]) : deadline;
   }
 
+  function watermarkStatusSnapshot() {
+    const settingsState = settingsStore.readState();
+    if (settingsState.corrupt || settingsState.connectionMode === CONNECTION_MODE_GATEWAY) {
+      return { checked: false, enabled: null, checkedAt: null };
+    }
+    const st = typeof authManager.status === 'function' ? authManager.status({ includeLoginUrl: false }) : { signedIn: false };
+    if (!st.signedIn) return { checked: false, enabled: null, checkedAt: null };
+    const epoch = Number.isSafeInteger(st.accountEpoch) ? st.accountEpoch : 0;
+    if (!watermarkSnapshot || watermarkSnapshot.accountEpoch !== epoch) {
+      return { checked: false, enabled: null, checkedAt: null };
+    }
+    return { checked: true, enabled: watermarkSnapshot.enabled, checkedAt: watermarkSnapshot.checkedAt };
+  }
+
   function memoryFailure(err, signal, stop, write = false) {
     return preferenceFailure('MEMORY', 'Gemini Memory', err, signal, stop, write);
+  }
+
+  function watermarkFailure(err, signal, stop, write = false) {
+    return preferenceFailure('WATERMARK', 'Media Watermark', err, signal, stop, write);
   }
 
   async function handlePrivacyCheck({ signal } = {}) {
@@ -268,9 +295,10 @@ export function createPrivacyUiActions({
     const nowMs = now();
     const canFetchHistory = !historyBusy && !(historyAttempt && historyAttempt.accountEpoch === epoch && nowMs - historyAttempt.at < HISTORY_CHECK_THROTTLE_MS);
     const canFetchMemory = !memoryBusy && !(memoryAttempt && memoryAttempt.accountEpoch === epoch && nowMs - memoryAttempt.at < HISTORY_CHECK_THROTTLE_MS);
-    if (!canFetchHistory && !canFetchMemory) {
+    const canFetchWatermark = !watermarkBusy && !(watermarkAttempt && watermarkAttempt.accountEpoch === epoch && nowMs - watermarkAttempt.at < HISTORY_CHECK_THROTTLE_MS);
+    if (!canFetchHistory && !canFetchMemory && !canFetchWatermark) {
       return {
-        content: [{ type: 'text', text: 'Showing Gemini History and Memory status checked moments ago.' }],
+        content: [{ type: 'text', text: 'Showing Gemini privacy settings checked moments ago.' }],
         structuredContent: buildAccountStructuredState({ settingsState, includeLoginUrl: false }),
       };
     }
@@ -282,6 +310,10 @@ export function createPrivacyUiActions({
       memoryBusy = true;
       memoryAttempt = { accountEpoch: epoch, at: nowMs };
     }
+    if (canFetchWatermark) {
+      watermarkBusy = true;
+      watermarkAttempt = { accountEpoch: epoch, at: nowMs };
+    }
     try {
       const cred = await authManager.getValidCredential({ signal, ...(epochKnown ? { expectedAccountEpoch: epoch } : {}) });
       if (signal?.aborted) {
@@ -292,12 +324,14 @@ export function createPrivacyUiActions({
       if (!historyDirectRouteActive() || credEpochMismatch || !before.st.signedIn || (epochKnown && (!before.epochKnown || before.epoch !== epoch))) {
         historySnapshot = null;
         memorySnapshot = null;
+        watermarkSnapshot = null;
         return historyAccountChangedResult(null, settingsStore.readState());
       }
       const stop = memoryStopSignal(signal, HISTORY_CHECK_DEADLINE_MS);
-      const [histOutcome, memOutcome] = await Promise.allSettled([
+      const [histOutcome, memOutcome, wmOutcome] = await Promise.allSettled([
         canFetchHistory ? historyFetch(cred.access, { signal: stop, timeoutMs: HISTORY_RPC_TIMEOUT_MS }) : Promise.resolve(undefined),
         canFetchMemory ? memoryFetch(cred.access, { signal: stop, timeoutMs: HISTORY_RPC_TIMEOUT_MS }) : Promise.resolve(undefined),
+        canFetchWatermark ? watermarkFetch(cred.access, { signal: stop, timeoutMs: HISTORY_RPC_TIMEOUT_MS }) : Promise.resolve(undefined),
       ]);
       if (signal?.aborted) {
         throw Object.assign(new Error('Gemini account settings check was cancelled.'), { code: 'HISTORY_CHECK_CANCELLED', status: 499 });
@@ -306,6 +340,7 @@ export function createPrivacyUiActions({
       if (!historyDirectRouteActive() || credEpochMismatch || !after.st.signedIn || (epochKnown && (!after.epochKnown || after.epoch !== epoch))) {
         historySnapshot = null;
         memorySnapshot = null;
+        watermarkSnapshot = null;
         return historyAccountChangedResult(
           'Active Google account or connection route changed while checking Gemini settings. Check the current account again.',
           settingsStore.readState(),
@@ -320,20 +355,30 @@ export function createPrivacyUiActions({
         const normalized = typeof memOutcome.value === 'boolean' ? memOutcome.value : null;
         memorySnapshot = { accountEpoch: epoch, enabled: normalized, checkedAt };
       }
+      if (canFetchWatermark && wmOutcome.status === 'fulfilled') {
+        const normalized = typeof wmOutcome.value === 'boolean' ? wmOutcome.value : null;
+        watermarkSnapshot = { accountEpoch: epoch, enabled: normalized, checkedAt };
+      }
       const attemptedFailed =
         (!canFetchHistory || histOutcome.status === 'rejected') &&
-        (!canFetchMemory || memOutcome.status === 'rejected');
+        (!canFetchMemory || memOutcome.status === 'rejected') &&
+        (!canFetchWatermark || wmOutcome.status === 'rejected');
       if (attemptedFailed) {
         if (canFetchHistory && histOutcome.status === 'rejected') {
           throw historyFailure(histOutcome.reason, signal, stop);
         }
-        throw memoryFailure(memOutcome.reason, signal, stop, false);
+        if (canFetchMemory && memOutcome.status === 'rejected') {
+          throw memoryFailure(memOutcome.reason, signal, stop, false);
+        }
+        throw watermarkFailure(wmOutcome.reason, signal, stop, false);
       }
       const h = historyStatusSnapshot();
       const m = memoryStatusSnapshot();
+      const w = watermarkStatusSnapshot();
       const parts = [];
       if (h.checked) parts.push(`History: ${h.enabled === true ? 'ON' : h.enabled === false ? 'OFF' : 'unknown'}`);
       if (m.checked) parts.push(`Memory: ${m.enabled === true ? 'ON' : m.enabled === false ? 'OFF' : 'unknown'}`);
+      if (w.checked) parts.push(`Media Watermark: ${w.enabled === true ? 'ON' : w.enabled === false ? 'OFF' : 'unset'}`);
       return {
         content: [{ type: 'text', text: parts.length ? `Gemini settings checked (${parts.join(', ')}).` : 'Gemini settings check completed.' }],
         structuredContent: buildAccountStructuredState({
@@ -344,6 +389,7 @@ export function createPrivacyUiActions({
     } finally {
       if (canFetchHistory) historyBusy = false;
       if (canFetchMemory) memoryBusy = false;
+      if (canFetchWatermark) watermarkBusy = false;
     }
   }
 
@@ -542,13 +588,39 @@ export function createPrivacyUiActions({
     );
   }
 
+  async function handleSetWatermark(args = {}, opts = {}) {
+    return await handleSetPreference(
+      {
+        actionName: 'set_watermark',
+        codePrefix: 'WATERMARK',
+        label: 'Media Watermark',
+        allowEnable: true,
+        updateFn: watermarkUpdate,
+        fetchFn: watermarkFetch,
+        failureFn: watermarkFailure,
+        isBusy: () => watermarkBusy,
+        setBusy: (v) => { watermarkBusy = v; },
+        setSnapshot: (v) => { watermarkSnapshot = v; },
+        setAttempt: (v) => { watermarkAttempt = v; },
+        successText: (verified) =>
+          verified === false
+            ? 'Media Watermark (visible corner logo) is now OFF for the signed-in Google account.'
+            : 'Media Watermark (visible corner logo) is now ON for the signed-in Google account.',
+      },
+      args,
+      opts,
+    );
+  }
+
   return {
     historyStatusSnapshot,
     memoryStatusSnapshot,
+    watermarkStatusSnapshot,
     handleHistoryCheck,
     handlePrivacyCheck,
     handleSetPreference,
     handleSetHistory,
     handleSetMemory,
+    handleSetWatermark,
   };
 }

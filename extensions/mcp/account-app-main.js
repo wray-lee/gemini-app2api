@@ -360,6 +360,79 @@ export const ACCOUNT_APP_MAIN_JS = `  function render() {
           : null,
       );
 
+      const wState = state.watermark || { checked: false, enabled: null, checkedAt: null };
+      const watermarkPillClass = !wState.checked
+        ? 'muted'
+        : wState.enabled === false
+          ? 'ok'
+          : wState.enabled === true
+            ? 'warn'
+            : 'muted';
+      const watermarkPillLabel = !wState.checked
+        ? t('historyLabelNotChecked')
+        : wState.enabled === true
+          ? t('watermarkLabelOn')
+          : wState.enabled === false
+            ? t('watermarkLabelOff')
+            : t('watermarkLabelUnset');
+      const watermarkDataState = !wState.checked
+        ? 'unchecked'
+        : wState.enabled === true
+          ? 'on'
+          : wState.enabled === false
+            ? 'off'
+            : 'unset';
+      const watermarkTargetEnabled = !wState.checked ? null : wState.enabled === false;
+      const confirmingWatermark =
+        snapshotMatchesCurrent(state.confirmWatermarkSnapshot) &&
+        watermarkTargetEnabled !== null &&
+        state.confirmWatermarkSnapshot.enabled === watermarkTargetEnabled;
+      const watermarkActionBtn = watermarkTargetEnabled === null
+        ? el('button', {
+            type: 'button',
+            class: 'sm',
+            'data-role': 'account-watermark-check-btn',
+            disabled: state.busy,
+            onclick: onCheckPrivacy,
+          }, t('privacyRecheckBtn'))
+        : el('button', {
+            type: 'button',
+            class: confirmingWatermark
+              ? (watermarkTargetEnabled ? 'sm' : 'primary sm')
+              : 'sm',
+            'data-role': 'account-watermark-toggle-btn',
+            disabled: state.busy,
+            onclick: () => onToggleWatermark(watermarkTargetEnabled),
+          }, confirmingWatermark
+            ? (watermarkTargetEnabled ? t('historyConfirmTurnOn') : (wState.enabled === null ? t('watermarkConfirmLockOff') : t('historyConfirmTurnOff')))
+            : (watermarkTargetEnabled ? t('watermarkTurnOnBtn') : (wState.enabled === null ? t('watermarkLockOffBtn') : t('watermarkTurnOffBtn'))));
+
+      const watermarkRow = el('div', { 'data-role': 'account-watermark-block', style: 'display:flex;flex-direction:column;gap:6px' },
+        el('div', { class: 'terms-row', 'data-role': 'account-watermark-row' },
+          el('span', { class: 'terms-meta' },
+            el('span', null, t('watermarkRowLabel')),
+            el('span', { class: 'pill ' + watermarkPillClass, 'data-role': 'account-watermark-status', 'data-watermark-state': watermarkDataState }, watermarkPillLabel),
+          ),
+          el('div', { class: 'btn-row' },
+            watermarkActionBtn,
+            confirmingWatermark
+              ? el('button', {
+                  type: 'button',
+                  class: 'sm',
+                  'data-role': 'account-watermark-cancel-btn',
+                  disabled: state.busy,
+                  onclick: () => { state.confirmWatermarkSnapshot = null; render(); },
+                }, t('cancel'))
+              : null,
+          ),
+        ),
+        confirmingWatermark
+          ? el('div', { class: 'history-notice', 'data-role': 'account-watermark-confirm-note' },
+              state.confirmWatermarkSnapshot.enabled ? t('watermarkConfirmOnDesc') : t('watermarkConfirmOffDesc'),
+            )
+          : null,
+      );
+
       const cState = state.conversations || { checked: false, count: null, truncated: false, checkedAt: null, lastClear: null };
       const conversationsDangerSection = el('details', {
         class: 'terms-details',
@@ -444,6 +517,7 @@ export const ACCOUNT_APP_MAIN_JS = `  function render() {
           identityRow,
           termsRow,
           historyRow,
+          watermarkRow,
           conversationsDangerSection,
           accountActions,
         ),

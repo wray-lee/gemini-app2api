@@ -113,6 +113,7 @@ export function buildStandaloneToolDefinitions({ includeYoutube = false, gateway
               'check_privacy',
               'set_history',
               'set_memory',
+              'set_watermark',
               'count_conversations',
               'clear_all_conversations',
               'check_updates',

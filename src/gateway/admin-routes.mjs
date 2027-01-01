@@ -299,8 +299,8 @@ export function createAdminRouteHandler({
       // A fixed-level model ignores caller thinking hints, so ask for its wire level (else the default 2).
       return await execute(req, res, { model, messages: [{ role: "user", content: "Reply with OK." }], thinking_level: fixedThinkingLevelFor(model) ?? 2 }, { owner: "admin-account-test", route: "chat", accountTestId: accountTest[1] });
     }
-    const accountLookup = p.match(/^\/admin\/api\/accounts\/([a-zA-Z0-9_-]+)\/(subscription|history|memory|quota)$/);
-    const updatePreference = (accountLookup?.[2] === 'memory' || accountLookup?.[2] === 'history') && req.method === 'PATCH';
+    const accountLookup = p.match(/^\/admin\/api\/accounts\/([a-zA-Z0-9_-]+)\/(subscription|history|memory|watermark|quota)$/);
+    const updatePreference = (accountLookup?.[2] === 'memory' || accountLookup?.[2] === 'history' || accountLookup?.[2] === 'watermark') && req.method === 'PATCH';
     if (accountLookup && (req.method === 'POST' || updatePreference)) {
       const [, id, kind] = accountLookup;
       const body = await readJson(req, 4096);
@@ -314,38 +314,35 @@ export function createAdminRouteHandler({
         const options = { signal: controller.signal };
         if (updatePreference) {
           let dispatched = false;
+          const evictContinuation = kind !== 'watermark';
+          const prefOptions = {
+            ...options,
+            enabled: body.enabled,
+            confirmed: body.confirmed,
+            onDispatch: () => {
+              dispatched = true;
+              if (evictContinuation) continuationCache.evictByAccount(id);
+            },
+          };
           try {
             const updated = kind === 'memory'
-              ? await accounts.updateMemory(id, {
-                  ...options,
-                  enabled: body.enabled,
-                  confirmed: body.confirmed,
-                  onDispatch: () => {
-                    dispatched = true;
-                    continuationCache.evictByAccount(id);
-                  },
-                })
-              : await accounts.updateHistory(id, {
-                  ...options,
-                  enabled: body.enabled,
-                  confirmed: body.confirmed,
-                  onDispatch: () => {
-                    dispatched = true;
-                    continuationCache.evictByAccount(id);
-                  },
-                });
+              ? await accounts.updateMemory(id, prefOptions)
+              : kind === 'watermark'
+                ? await accounts.updateWatermark(id, prefOptions)
+                : await accounts.updateHistory(id, prefOptions);
             auditEvent(`${kind}.updated`, id);
             return json(res, { [kind]: updated });
           } catch (error) {
             if (dispatched) auditEvent(`${kind}.unconfirmed`, id);
             throw error;
           } finally {
-            if (dispatched) continuationCache.evictByAccount(id);
+            if (dispatched && evictContinuation) continuationCache.evictByAccount(id);
           }
         }
         const result = kind === 'subscription' ? await accounts.refreshSubscription(id, options)
           : kind === 'quota' ? await accounts.refreshQuota(id, options)
           : kind === 'memory' ? await accounts.checkMemory(id, options)
+          : kind === 'watermark' ? await accounts.checkWatermark(id, options)
           : await accounts.checkHistory(id, options);
         auditEvent(`${kind}.${kind === 'subscription' || kind === 'quota' ? 'refresh' : 'check'}`, id);
         return json(res, { [kind]: result });
@@ -359,6 +356,7 @@ export function createAdminRouteHandler({
       if (req.aborted || res.destroyed) return;
       accounts.update(acc[1], body);
       invalidateProviderSessions();
+      admission.pump();
       auditEvent("account.updated", acc[1]);
       return json(res, { ok: true });
     }

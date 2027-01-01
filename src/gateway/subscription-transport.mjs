@@ -14,8 +14,10 @@ export function fetchGoogleSubscription(accessToken, options) {
 // Robin UserPreferences:
 // - field 5 (bard_activity_enabled): Gemini Apps Activity / History (read + explicit confirmed write).
 // - field 78 (enable_personal_context_gemini): Gemini App Settings -> Personal Intelligence -> Memory (read + explicit confirmed write).
+// - field 185 (enable_visible_watermark): Gemini App Settings -> Media Watermark (visible corner logo; read + explicit confirmed write).
 const HISTORY = { field: 5, path: 'bard_activity_enabled', code: 'HISTORY' };
 const MEMORY = { field: 78, path: 'enable_personal_context_gemini', code: 'MEMORY' };
+const WATERMARK = { field: 185, path: 'enable_visible_watermark', code: 'WATERMARK' };
 const preferenceMask = (pref) => message(1, Buffer.from(pref.path));
 const preferenceMetadata = (clientType = 21) => buildRequestMetadata({
   clientType: Number.isSafeInteger(clientType) && clientType >= 0 && clientType <= 255 ? clientType : 21,
@@ -65,3 +67,5 @@ export const fetchGoogleHistory = (accessToken, options) => readPreference(acces
 export const updateGoogleHistory = (accessToken, enabled, options) => writePreference(accessToken, HISTORY, enabled, options);
 export const fetchGoogleMemory = (accessToken, options) => readPreference(accessToken, MEMORY, options);
 export const updateGoogleMemory = (accessToken, enabled, options) => writePreference(accessToken, MEMORY, enabled, options);
+export const fetchGoogleWatermark = (accessToken, options) => readPreference(accessToken, WATERMARK, options);
+export const updateGoogleWatermark = (accessToken, enabled, options) => writePreference(accessToken, WATERMARK, enabled, options);
