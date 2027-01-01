@@ -12,9 +12,14 @@ export const MAX_THOUGHT_STREAM_BYTES = 1024 * 1024;
 // turn is final. A rewrite that lands inside that window is absorbed by tryRebaseLive
 // instead of failing the whole turn as NON_MONOTONIC_NATIVE_RESPONSE.
 export const LIVE_TAIL_HOLD_BYTES = 512;
-// Holdback only starts once the text is past the delivery layer's 2048-byte prefix
-// gate plus this window, so a turn near that gate still publishes exactly as before.
 export const LIVE_TAIL_HOLD_MIN_BYTES = 2048 + LIVE_TAIL_HOLD_BYTES;
+// Observed same-id rewrites (9 live turns) landed 1-186 bytes from the end, so a flat
+// 512-byte window leaves only ~2.7x headroom. Scale the window with the published
+// output, capped, and always keep a small output publishing on the flat window.
+export const LIVE_TAIL_HOLD_MAX_BYTES = 2048;
+/** Window size for a given text length: 512 up to 8 KiB of prose, then 1/16 capped. */
+export const tailHoldBytes = (textLength) =>
+  Math.min(LIVE_TAIL_HOLD_MAX_BYTES, Math.max(LIVE_TAIL_HOLD_BYTES, Math.floor(textLength / 16)));
 
 /** Cut point that never splits a UTF-16 surrogate pair. */
 const safeCut = (text, cut) => {
@@ -204,7 +209,7 @@ export function createLiveStreamBuffer({
     // of the last bytes is still recoverable instead of failing as non-monotonic.
     const publishLimit = final || interrupted || text.length <= LIVE_TAIL_HOLD_MIN_BYTES
       ? text.length
-      : safeCut(text, Math.max(0, text.length - LIVE_TAIL_HOLD_BYTES));
+      : safeCut(text, Math.max(0, text.length - tailHoldBytes(text.length)));
     const publishTarget = Math.max(publishedContent.length, publishLimit);
     if (!holdForSoftErrorCheck && publishTarget > publishedContent.length) {
       const content = text.slice(publishedContent.length, publishTarget);

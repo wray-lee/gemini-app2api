@@ -218,3 +218,12 @@ test("a same-id rewrite of the last bytes is absorbed instead of failing the tur
   const text = chunks.flatMap(c => c.choices ?? []).map(c => c.delta?.content ?? "").join("");
   assert.equal(text, b, "the delivered text must equal the final snapshot exactly");
 });
+
+test("tail holdback window scales with output and stays capped", async () => {
+  const { tailHoldBytes, LIVE_TAIL_HOLD_BYTES, LIVE_TAIL_HOLD_MAX_BYTES } = await import("../src/gateway/native-stream-buffer.mjs");
+  assert.equal(tailHoldBytes(2880), LIVE_TAIL_HOLD_BYTES, "small prose keeps the flat window");
+  assert.equal(tailHoldBytes(8192), LIVE_TAIL_HOLD_BYTES);
+  assert.equal(tailHoldBytes(16384), 1024);
+  assert.equal(tailHoldBytes(65536), LIVE_TAIL_HOLD_MAX_BYTES);
+  assert.equal(tailHoldBytes(10_000_000), LIVE_TAIL_HOLD_MAX_BYTES, "window stays capped");
+});
