@@ -102,6 +102,17 @@ export function parseChatStreamThoughtsEnv(value) {
   throw fault("INVALID_CHAT_STREAM_THOUGHTS", 400);
 }
 
+/** Parse optional GATEWAY_STREAM_TOOL_CALLS ("0" or "1"; default false).
+ * Opt-in only: publishes a validated caller tool call before the native turn ends.
+ * The default keeps holding calls until the final snapshot so a same-ID revision
+ * can still retract a draft call (see #11). */
+export function parseStreamToolCallsEnv(value) {
+  if (value === undefined || value === null || value === "") return false;
+  if (value === "0") return false;
+  if (value === "1") return true;
+  throw fault("INVALID_STREAM_TOOL_CALLS", 400);
+}
+
 /** Parse optional GATEWAY_ALLOWED_PROBE_HOSTS (comma-separated string or array of host[:port]). */
 export function parseProbeHosts(value) {
   if (value === undefined || value === null || value === "")

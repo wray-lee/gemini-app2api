@@ -83,6 +83,7 @@ export const productTests = Object.freeze([
   'test/gateway-terms-consent.test.mjs',
   'test/gateway-text-instructions.test.mjs',
   'test/gateway-tool-fences.test.mjs',
+  'test/stream-tool-calls-optin.test.mjs',
   'test/gateway-tos.test.mjs',
   'test/gateway-prefix-cache-core.test.mjs',
   'test/gateway-prefix-cache-delta.test.mjs',

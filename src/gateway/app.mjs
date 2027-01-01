@@ -52,6 +52,7 @@ import {
 } from "./native-video-generation.mjs";
 import {
   parseChatStreamThoughtsEnv,
+  parseStreamToolCallsEnv,
   parseProbeHosts,
   errorPayload,
   json,
@@ -72,7 +73,7 @@ import { createAnthropicRouteHandler } from "./anthropic-routes.mjs";
 import { createGeminiRouteHandler } from "./gemini-api-routes.mjs";
 import { createMcpHttpHandler } from "./mcp-http.mjs";
 
-export { parseChatStreamThoughtsEnv, parseProbeHosts, errorPayload };
+export { parseChatStreamThoughtsEnv, parseStreamToolCallsEnv, parseProbeHosts, errorPayload };
 
 const uiRoot = new URL("../admin-v2/", import.meta.url);
 function readPackageVersion() {
@@ -144,6 +145,7 @@ export function createGateway({
   downgradeBackoffJitter = 0.15,
   nativeSearchMaxPromptBytes = undefined,
   chatStreamThoughts = undefined,
+  streamToolCalls = undefined,
   prefixCacheLimits = undefined,
   toolLimits = undefined,
 } = {}) {
@@ -156,6 +158,9 @@ export function createGateway({
   }
   if (chatStreamThoughts !== undefined && typeof chatStreamThoughts !== "boolean") {
     throw fault("INVALID_CHAT_STREAM_THOUGHTS", 400);
+  }
+  if (streamToolCalls !== undefined && typeof streamToolCalls !== "boolean") {
+    throw fault("INVALID_STREAM_TOOL_CALLS", 400);
   }
   const effectiveNativeSearchMaxPromptBytes = resolveNativeSearchMaxPromptBytes(
     nativeSearchMaxPromptBytes ?? process.env.GATEWAY_NATIVE_SEARCH_MAX_PROMPT_BYTES,
@@ -562,6 +567,7 @@ export function createGateway({
     ...sharedCtx, nativeDiagnostic, effectiveNativeSearchMaxPromptBytes,
     effectiveToolLimits, getDefaultThinkingLevel: liveDefaultThinkingLevel,
     getChatStreamThoughts: liveChatStreamThoughts, keepaliveHeadersDelayMs,
+    streamToolCalls: streamToolCalls === true,
     persistentLedger, persistentDispatch,
   });
   const { executeImageGeneration, executeMusicGeneration, executeVideoGeneration } = createMediaExecutor({

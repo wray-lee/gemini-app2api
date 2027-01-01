@@ -17,7 +17,7 @@ import {
   parseAutomaticRecoveryEnv,
   fault,
 } from "./gateway/state.mjs";
-import { createGateway, parseProbeHosts, parseChatStreamThoughtsEnv } from "./gateway/app.mjs";
+import { createGateway, parseProbeHosts, parseChatStreamThoughtsEnv, parseStreamToolCallsEnv } from "./gateway/app.mjs";
 import { resolveNativeSearchMaxPromptBytes } from "./openai-contract.mjs";
 import { resolvePromptToolLimitsEnv } from "./prompt-tool-schema.mjs";
 import { loadLocalEnvironment } from "./gateway/environment.mjs";
@@ -63,6 +63,7 @@ try {
   const emptyResponseFailoverDefault = parseEmptyResponseFailoverEnv(process.env.GATEWAY_EMPTY_RESPONSE_FAILOVER);
   const automaticRecoveryDefault = parseAutomaticRecoveryEnv(process.env.GATEWAY_AUTOMATIC_RECOVERY);
   const chatStreamThoughtsDefault = parseChatStreamThoughtsEnv(process.env.GATEWAY_CHAT_STREAM_THOUGHTS);
+  const streamToolCallsDefault = parseStreamToolCallsEnv(process.env.GATEWAY_STREAM_TOOL_CALLS);
   const nativeSearchMaxPromptBytes = resolveNativeSearchMaxPromptBytes(process.env.GATEWAY_NATIVE_SEARCH_MAX_PROMPT_BYTES);
   const toolLimits = resolvePromptToolLimitsEnv(process.env);
   store = new StateStore({
@@ -159,6 +160,7 @@ try {
     callbackHost,
     nativeSearchMaxPromptBytes,
     chatStreamThoughts: chatStreamThoughtsDefault,
+    streamToolCalls: streamToolCallsDefault,
     prefixCacheLimits,
     toolLimits,
   });

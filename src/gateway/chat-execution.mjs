@@ -42,6 +42,7 @@ export function createChatExecutor({
   getDefaultThinkingLevel = null,
   chatStreamThoughts = false,
   getChatStreamThoughts = null,
+  streamToolCalls = false,
   keepaliveHeadersDelayMs,
   slotControls,
   state,
@@ -309,7 +310,9 @@ export function createChatExecutor({
           ...(effectiveToolLimits !== undefined ? { toolLimits: effectiveToolLimits } : {}),
           incrementalOutput: true,
           includeThoughts,
-          deferToolCalls: true,
+          // Opt-in GATEWAY_STREAM_TOOL_CALLS=1 publishes a validated caller tool call
+          // as soon as it closes instead of holding it until the final snapshot.
+          deferToolCalls: streamToolCalls !== true,
           outputMode: outputStreaming ? 'stream' : 'buffered',
           getOutputCommitState: delivery.outputCommitState,
           ...(attemptTiming ? { timing: attemptTiming } : {}),
