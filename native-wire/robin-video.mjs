@@ -110,7 +110,7 @@ export function buildGetConversationTurnRequest({
  *     - field 1: preview url, field 2: full-res download_url, field 8: file_attachment (12: mime_type),
  *       field 11: content_metadata (1: generated_animated_image URI), field 13: download/attachment metadata, field 14: image_size (1: w, 2: h)
  */
-const VIDEO_TOOL_IDS = new Set(['video_generation', 'veo', 'veo_tool', 'generate_video']);
+const VIDEO_TOOL_IDS = new Set(['video_generation', 'video_generation_tool', 'veo', 'veo_tool', 'generate_video']);
 
 function hasVideoToolQuotaLimit(fields, { saved = false } = {}) {
   const reportFieldNumber = saved ? 6 : 8;
