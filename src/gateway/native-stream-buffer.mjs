@@ -12,7 +12,10 @@ export const MAX_THOUGHT_STREAM_BYTES = 1024 * 1024;
 // turn is final. A rewrite that lands inside that window is absorbed by tryRebaseLive
 // instead of failing the whole turn as NON_MONOTONIC_NATIVE_RESPONSE.
 export const LIVE_TAIL_HOLD_BYTES = 512;
-export const LIVE_TAIL_HOLD_MIN_BYTES = 2048 + LIVE_TAIL_HOLD_BYTES;
+// Holdback starts as soon as the 2048-byte prefix gate can be crossed, but never withholds so
+// much that the published prefix drops below that gate: a 2.0-2.5 KiB answer used to publish
+// in full and then fail on a rewrite 70 bytes from its end (live traffic did exactly that).
+export const LIVE_TAIL_HOLD_MIN_BYTES = 2048;
 // Observed same-id rewrites (9 live turns) landed 1-186 bytes from the end, so a flat
 // 512-byte window leaves only ~2.7x headroom. Scale the window with the published
 // output, capped, and always keep a small output publishing on the flat window.
@@ -145,8 +148,13 @@ export function createLiveStreamBuffer({
       } else calls.push(item.call);
     }
     if (calls.length < publishedCalls) return false;
+    // A same-ID rewrite may restate a call that is already on the wire. Live evidence shows
+    // such rewrites landing inside a published fence while the prose before it stays intact:
+    // the client already holds the delivered arguments and they cannot be retracted, so the
+    // delivered call is kept as-is and only the not-yet-sent remainder is rebased. A changed
+    // tool name is a semantic substitution, not a refinement, and still fails closed.
     for (let i = 0; i < publishedCalls; i++) {
-      if (calls[i].function.name !== liveCalls[i].function.name || calls[i].function.arguments !== liveCalls[i].function.arguments) return false;
+      if (calls[i].function.name !== liveCalls[i].function.name) return false;
     }
     if (!visibleText(calls.length > 0, preCallContent, content, splitter, false).startsWith(publishedContent)) return false;
     // Preserve IDs of calls that were already delivered.
@@ -209,7 +217,7 @@ export function createLiveStreamBuffer({
     // of the last bytes is still recoverable instead of failing as non-monotonic.
     const publishLimit = final || interrupted || text.length <= LIVE_TAIL_HOLD_MIN_BYTES
       ? text.length
-      : safeCut(text, Math.max(0, text.length - tailHoldBytes(text.length)));
+      : safeCut(text, Math.max(LIVE_TAIL_HOLD_MIN_BYTES, text.length - tailHoldBytes(text.length)));
     const publishTarget = Math.max(publishedContent.length, publishLimit);
     if (!holdForSoftErrorCheck && publishTarget > publishedContent.length) {
       const content = text.slice(publishedContent.length, publishTarget);

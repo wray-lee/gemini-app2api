@@ -219,6 +219,91 @@ test("a same-id rewrite of the last bytes is absorbed instead of failing the tur
   assert.equal(text, b, "the delivered text must equal the final snapshot exactly");
 });
 
+test("a same-id rewrite inside a published tool call is absorbed", async t => {
+  // Live failures: streamToolCalls publishes the validated call as soon as its fence
+  // closes; Gemini App then restates the same fence with revised arguments while the
+  // prose before it stays intact. The delivered call cannot be retracted, so the turn
+  // must complete with the call the caller already holds instead of failing.
+  const head = "I will look that up. " + "p".repeat(1800);
+  const draft = head + call("draft");
+  const final = "I will look that up. " + "p".repeat(1800) + call("refined");
+  const f = await fixture({ allowFailover: false, allowAutomaticRecovery: true, streamToolCalls: true });
+  t.after(f.close);
+  let attempts = 0;
+  f.app.provider.openTurn = () => {
+    attempts++;
+    return {
+      cancel() {},
+      events: (async function* () {
+        yield snapshot(draft, { complete: false });
+        yield snapshot(final, { complete: true });
+        yield end;
+      })(),
+    };
+  };
+  const res = await f.api("/v1/chat/completions", { method: "POST",
+    body: { model: "gemini-argon", stream: true, tools, messages: [{ role: "user", content: "hi" }] } });
+  assert.equal(res.status, 200);
+  const wire = await res.text();
+  assert.equal(attempts, 1, "an absorbable rewrite must not need another attempt");
+  assert.doesNotMatch(wire, /NON_MONOTONIC_NATIVE_RESPONSE/);
+  const chunks = wire.split("\n").filter(l => l.startsWith("data: {")).map(l => JSON.parse(l.slice(6)));
+  const delivered = chunks.flatMap(c => c.choices ?? []).flatMap(c => c.delta?.tool_calls ?? []);
+  assert.equal(delivered.length, 1, "the call must be delivered exactly once");
+  assert.equal(JSON.parse(delivered[0].function.arguments).key, "draft",
+    "the call the caller already received is kept");
+});
+
+test("a same-id rewrite that changes the tool name still fails closed", async t => {
+  const f = await fixture({ allowFailover: false, allowAutomaticRecovery: true, streamToolCalls: true });
+  t.after(f.close);
+  const other = name => "```tool_call\n" + JSON.stringify({ name, arguments: { key: "x" } }) + "\n```\n";
+  f.app.provider.openTurn = () => ({
+    cancel() {},
+    events: (async function* () {
+      yield snapshot(other("fixture_lookup"), { complete: false });
+      yield snapshot(other("fixture_other"), { complete: true });
+      yield end;
+    })(),
+  });
+  const res = await f.api("/v1/chat/completions", { method: "POST",
+    body: { model: "gemini-argon", stream: true, tools, messages: [{ role: "user", content: "hi" }] } });
+  assert.equal(res.status, 200);
+  const wire = await res.text();
+  assert.match(wire, /NON_MONOTONIC_NATIVE_RESPONSE/);
+});
+
+test("a rewrite just above the prefix gate is absorbed, not published in full", async t => {
+  // Live failure shape: 2202 bytes of prose were published and the rewrite landed 70 bytes
+  // from the end, below the old 2048 + 512 holdback threshold.
+  const f = await fixture({ allowFailover: false, allowAutomaticRecovery: true });
+  t.after(f.close);
+  const head = "D".repeat(2132);
+  const a = head + "y".repeat(70);
+  const b = head + "Z".repeat(70) + "tail".repeat(10);
+  let attempts = 0;
+  f.app.provider.openTurn = () => {
+    attempts++;
+    return {
+      cancel() {},
+      events: (async function* () {
+        yield snapshot(a, { id: "same-id", complete: false });
+        yield snapshot(b, { id: "same-id", complete: true });
+        yield end;
+      })(),
+    };
+  };
+  const res = await f.api("/v1/chat/completions", { method: "POST",
+    body: { model: "gemini-argon", stream: true, messages: [{ role: "user", content: "hi" }] } });
+  assert.equal(res.status, 200);
+  const wire = await res.text();
+  assert.equal(attempts, 1);
+  assert.doesNotMatch(wire, /NON_MONOTONIC_NATIVE_RESPONSE/);
+  const chunks = wire.split("\n").filter(l => l.startsWith("data: {")).map(l => JSON.parse(l.slice(6)));
+  const text = chunks.flatMap(c => c.choices ?? []).map(c => c.delta?.content ?? "").join("");
+  assert.equal(text, b);
+});
+
 test("tail holdback window scales with output and stays capped", async () => {
   const { tailHoldBytes, LIVE_TAIL_HOLD_BYTES, LIVE_TAIL_HOLD_MAX_BYTES } = await import("../src/gateway/native-stream-buffer.mjs");
   assert.equal(tailHoldBytes(2880), LIVE_TAIL_HOLD_BYTES, "small prose keeps the flat window");
