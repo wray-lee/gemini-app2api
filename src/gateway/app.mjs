@@ -193,6 +193,12 @@ export function createGateway({
       : chatStreamThoughts !== undefined
         ? chatStreamThoughts === true
         : store.settings().chatStreamThoughts === true;
+  const liveStreamToolCalls = () =>
+    hasStoredSetting("streamToolCalls")
+      ? store.settings().streamToolCalls === true
+      : streamToolCalls !== undefined
+        ? streamToolCalls === true
+        : store.settings().streamToolCalls === true;
   const liveQuotaFailover = () =>
     liveValidationLocked
       ? false
@@ -464,6 +470,7 @@ export function createGateway({
       effectiveDefaultReasoningEffort: liveEffectiveDefaultReasoningEffort(),
       effectiveMaxRecoveryRetries: liveMaxRecoveryRetries(),
       chatStreamThoughts: liveChatStreamThoughts(),
+      streamToolCalls: liveStreamToolCalls(),
       quotaFailoverEnabled: liveQuotaFailover(),
       emptyResponseFailoverEnabled: liveEmptyResponseFailover(),
       automaticRecoveryEnabled: liveAutomaticRecovery(),
@@ -567,7 +574,7 @@ export function createGateway({
     ...sharedCtx, nativeDiagnostic, effectiveNativeSearchMaxPromptBytes,
     effectiveToolLimits, getDefaultThinkingLevel: liveDefaultThinkingLevel,
     getChatStreamThoughts: liveChatStreamThoughts, keepaliveHeadersDelayMs,
-    streamToolCalls: streamToolCalls === true,
+    getStreamToolCalls: liveStreamToolCalls,
     persistentLedger, persistentDispatch,
   });
   const { executeImageGeneration, executeMusicGeneration, executeVideoGeneration } = createMediaExecutor({

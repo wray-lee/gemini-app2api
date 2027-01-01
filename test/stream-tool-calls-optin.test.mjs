@@ -89,3 +89,41 @@ test("gateway switch: both modes deliver exactly one validated tool_calls over S
     assert.equal(finishes.length, 1);
   }
 });
+
+test("Admin setting streamToolCalls overrides the startup default live", async t => {
+  const seen = [];
+  const f = await fixture({ allowFailover: false });
+  t.after(f.close);
+  const original = f.app.provider.runTurn?.bind(f.app.provider);
+  f.app.provider.runTurn = (...args) => {
+    seen.push(args.at(-1)?.deferToolCalls);
+    return original(...args);
+  };
+  const send = () => f.api("/v1/chat/completions", { method: "POST",
+    body: { model: request.model, stream: true, tools, messages: request.messages } });
+
+  // 1. Startup default: calls are held until the final snapshot.
+  assert.equal((await send()).status, 200);
+  assert.equal(seen.at(-1), true, "default must defer tool calls");
+
+  // 2. Toggle ON through the Admin API, no restart.
+  const patch = await f.admin("settings", { method: "PATCH", body: { streamToolCalls: true } });
+  assert.equal(patch.status, 200);
+  assert.equal((await patch.json()).streamToolCalls, true);
+  assert.equal((await send()).status, 200);
+  assert.equal(seen.at(-1), false, "enabled setting must publish tool calls early");
+
+  // 3. Toggle back OFF.
+  assert.equal((await f.admin("settings", { method: "PATCH", body: { streamToolCalls: false } })).status, 200);
+  assert.equal((await send()).status, 200);
+  assert.equal(seen.at(-1), true, "disabling must restore deferral");
+});
+
+test("streamToolCalls is validated as a boolean setting", async t => {
+  const f = await fixture({ allowFailover: false });
+  t.after(f.close);
+  assert.equal((await f.admin("settings", { method: "PATCH", body: { streamToolCalls: "yes" } })).status, 400);
+  const effective = await (await f.admin("settings")).json();
+  assert.equal(effective.streamToolCalls, false);
+  assert.equal(effective.settings?.streamToolCalls ?? effective.streamToolCalls, false);
+});

@@ -43,6 +43,7 @@ export function createChatExecutor({
   chatStreamThoughts = false,
   getChatStreamThoughts = null,
   streamToolCalls = false,
+  getStreamToolCalls = null,
   keepaliveHeadersDelayMs,
   slotControls,
   state,
@@ -292,6 +293,10 @@ export function createChatExecutor({
           typeof getChatStreamThoughts === "function"
             ? getChatStreamThoughts() === true
             : Boolean(chatStreamThoughts);
+        const streamToolCallsActive =
+          typeof getStreamToolCalls === "function"
+            ? getStreamToolCalls() === true
+            : streamToolCalls === true;
         const includeThoughts = Boolean(
           ((route === "chat" && streamThoughtsActive) ||
             (route === "anthropic" && (streamThoughtsActive || Boolean(canonical.includeAnthropicThinking))) ||
@@ -310,9 +315,10 @@ export function createChatExecutor({
           ...(effectiveToolLimits !== undefined ? { toolLimits: effectiveToolLimits } : {}),
           incrementalOutput: true,
           includeThoughts,
-          // Opt-in GATEWAY_STREAM_TOOL_CALLS=1 publishes a validated caller tool call
-          // as soon as it closes instead of holding it until the final snapshot.
-          deferToolCalls: streamToolCalls !== true,
+          // Opt-in streamToolCalls setting (env default GATEWAY_STREAM_TOOL_CALLS=1)
+          // publishes a validated caller tool call as soon as it closes instead of
+          // holding it until the final snapshot.
+          deferToolCalls: streamToolCallsActive !== true,
           outputMode: outputStreaming ? 'stream' : 'buffered',
           getOutputCommitState: delivery.outputCommitState,
           ...(attemptTiming ? { timing: attemptTiming } : {}),

@@ -421,6 +421,7 @@ export class StateStore {
     queueMaxPendingDefault = undefined,
     downgradeBackoffRetriesDefault = undefined,
     chatStreamThoughtsDefault = undefined,
+    streamToolCallsDefault = undefined,
     quotaFailoverDefault = undefined,
     emptyResponseFailoverDefault = undefined,
     automaticRecoveryDefault = undefined,
@@ -448,6 +449,9 @@ export class StateStore {
     if (chatStreamThoughtsDefault !== undefined && typeof chatStreamThoughtsDefault !== "boolean") {
       throw fault("INVALID_CHAT_STREAM_THOUGHTS");
     }
+    if (streamToolCallsDefault !== undefined && typeof streamToolCallsDefault !== "boolean") {
+      throw fault("INVALID_STREAM_TOOL_CALLS");
+    }
     if (quotaFailoverDefault !== undefined && typeof quotaFailoverDefault !== "boolean") {
       throw fault("INVALID_QUOTA_FAILOVER");
     }
@@ -464,6 +468,7 @@ export class StateStore {
     this.queueMaxPendingDefault = queueMaxPendingDefault;
     this.downgradeBackoffRetriesDefault = downgradeBackoffRetriesDefault;
     this.chatStreamThoughtsDefault = chatStreamThoughtsDefault;
+    this.streamToolCallsDefault = streamToolCallsDefault;
     this.quotaFailoverDefault = quotaFailoverDefault;
     this.emptyResponseFailoverDefault = emptyResponseFailoverDefault;
     this.automaticRecoveryDefault = automaticRecoveryDefault;
@@ -848,6 +853,7 @@ export class StateStore {
       ...(this.queueMaxPendingDefault !== undefined ? { queueMaxPending: this.queueMaxPendingDefault } : {}),
       ...(this.downgradeBackoffRetriesDefault !== undefined ? { downgradeBackoffRetries: this.downgradeBackoffRetriesDefault } : {}),
       ...(this.chatStreamThoughtsDefault !== undefined ? { chatStreamThoughts: this.chatStreamThoughtsDefault } : {}),
+      ...(this.streamToolCallsDefault !== undefined ? { streamToolCalls: this.streamToolCallsDefault } : {}),
       ...(this.quotaFailoverDefault !== undefined ? { quotaFailoverEnabled: this.quotaFailoverDefault } : {}),
       ...(this.emptyResponseFailoverDefault !== undefined ? { emptyResponseFailoverEnabled: this.emptyResponseFailoverDefault } : {}),
       ...(this.automaticRecoveryDefault !== undefined ? { automaticRecoveryEnabled: this.automaticRecoveryDefault } : {}),

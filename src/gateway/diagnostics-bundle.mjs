@@ -89,6 +89,7 @@ function sanitizeSettingsSummary(settings) {
     'mcpEnabled',
     'nativeYoutubeEnabled',
     'chatStreamThoughts',
+    'streamToolCalls',
     'quotaFailoverEnabled',
     'emptyResponseFailoverEnabled',
     'automaticRecoveryEnabled',

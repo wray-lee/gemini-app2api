@@ -74,6 +74,7 @@ try {
     queueMaxPendingDefault,
     downgradeBackoffRetriesDefault,
     chatStreamThoughtsDefault,
+    streamToolCallsDefault,
     quotaFailoverDefault,
     emptyResponseFailoverDefault,
     automaticRecoveryDefault,
