@@ -6,6 +6,22 @@ import { TOOL_ERRORS } from './automatic-recovery.mjs';
 import { couldBeSoftErrorPrefix } from './soft-error.mjs';
 
 export const MAX_THOUGHT_STREAM_BYTES = 1024 * 1024;
+// Gemini App may rewrite the last bytes of a same-id snapshot after the sink already
+// received them (a revised formula, a corrected word). Bytes handed to the client can
+// never be retracted, so the live stream keeps the newest tail unpublished until the
+// turn is final. A rewrite that lands inside that window is absorbed by tryRebaseLive
+// instead of failing the whole turn as NON_MONOTONIC_NATIVE_RESPONSE.
+export const LIVE_TAIL_HOLD_BYTES = 512;
+// Holdback only starts once the text is past the delivery layer's 2048-byte prefix
+// gate plus this window, so a turn near that gate still publishes exactly as before.
+export const LIVE_TAIL_HOLD_MIN_BYTES = 2048 + LIVE_TAIL_HOLD_BYTES;
+
+/** Cut point that never splits a UTF-16 surrogate pair. */
+const safeCut = (text, cut) => {
+  if (cut <= 0 || cut >= text.length) return cut;
+  const code = text.charCodeAt(cut - 1);
+  return code >= 0xd800 && code <= 0xdbff ? cut - 1 : cut;
+};
 export const CLOSING_FENCE_LINE_RE = /^ {0,3}`{3,}/;
 export const PENDING_TOOL_OPEN_RE = /^ {0,3}`{3,}[ \t]*t(?:o(?:o(?:l(?:_(?:c(?:a(?:l(?:l)?)?)?)?)?)?)?)?[ \t]*$/;
 
@@ -153,7 +169,7 @@ export function createLiveStreamBuffer({
     return true;
   };
 
-  const publish = async (items, { final = false, releaseSoftErrorHold = false } = {}) => {
+  const publish = async (items, { final = false, releaseSoftErrorHold = false, interrupted = false } = {}) => {
     for (const item of items) {
       liveItems.push(item);
       if (item.type === 'content') {
@@ -184,10 +200,16 @@ export function createLiveStreamBuffer({
         : releaseSoftErrorHold === 'if_not_soft_error'
           ? Boolean(isSoftErrorText?.(text, liveCalls.length))
           : false);
-    if (!holdForSoftErrorCheck && text.length > publishedContent.length) {
-      const content = text.slice(publishedContent.length);
+    // Hold the newest tail unpublished until the turn is final so a same-id rewrite
+    // of the last bytes is still recoverable instead of failing as non-monotonic.
+    const publishLimit = final || interrupted || text.length <= LIVE_TAIL_HOLD_MIN_BYTES
+      ? text.length
+      : safeCut(text, Math.max(0, text.length - LIVE_TAIL_HOLD_BYTES));
+    const publishTarget = Math.max(publishedContent.length, publishLimit);
+    if (!holdForSoftErrorCheck && publishTarget > publishedContent.length) {
+      const content = text.slice(publishedContent.length, publishTarget);
       await deliver({ content, response: { ...identity, thinkingLevel: getObservedThinking() } });
-      publishedContent = text;
+      publishedContent = text.slice(0, publishTarget);
     }
     if (rejectParallelCallSalvage && (!deferCalls || final) && parallelToolCalls === false && liveCalls.length > 1) {
       throw protocolError('PARALLEL_TOOL_CALLS_DISABLED', 502);
@@ -238,7 +260,7 @@ export function createLiveStreamBuffer({
   };
 
   const flush = async ({ interrupted = false, final = true, releaseSoftErrorHold = false } = {}) => {
-    await publish(liveSplitter.flush(interrupted ? { interrupted: true } : undefined), { final, releaseSoftErrorHold });
+    await publish(liveSplitter.flush(interrupted ? { interrupted: true } : undefined), { final, releaseSoftErrorHold, interrupted });
   };
 
   const inspectIdleState = rawText => {

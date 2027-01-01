@@ -187,3 +187,34 @@ test("automaticRecoveryKind treats a zero-output 504 as retryable transport", as
   assert.equal(automaticRecoveryKind({ ...timeout("NATIVE_TURN_TIMEOUT"), zeroOutput: true,
     nativeEvidence: { phase: "read", nativeRefusalPresent: true } }, "gemini-neon"), null);
 });
+
+test("a same-id rewrite of the last bytes is absorbed instead of failing the turn", async t => {
+  const f = await fixture({ allowFailover: false, allowAutomaticRecovery: true });
+  t.after(f.close);
+  // Snapshot A then B: B rewrites the last 186 bytes of text the client already saw
+  // (the shape that used to fail as NON_MONOTONIC_NATIVE_RESPONSE at snapshot_stream).
+  const head = "Derivation. " + "x".repeat(2400);
+  const a = head + "y".repeat(186);
+  const b = head + "Z".repeat(186) + "w".repeat(94);
+  let attempts = 0;
+  f.app.provider.openTurn = () => {
+    attempts++;
+    return {
+      cancel() {},
+      events: (async function* () {
+        yield snapshot(a, { id: "same-id", complete: false });
+        yield snapshot(b, { id: "same-id", complete: true });
+        yield end;
+      })(),
+    };
+  };
+  const res = await f.api("/v1/chat/completions", { method: "POST",
+    body: { model: "gemini-argon", stream: true, messages: [{ role: "user", content: "hi" }] } });
+  assert.equal(res.status, 200);
+  const wire = await res.text();
+  assert.equal(attempts, 1, "a recoverable rewrite must not need another attempt");
+  assert.doesNotMatch(wire, /NON_MONOTONIC_NATIVE_RESPONSE/);
+  const chunks = wire.split("\n").filter(l => l.startsWith("data: {")).map(l => JSON.parse(l.slice(6)));
+  const text = chunks.flatMap(c => c.choices ?? []).map(c => c.delta?.content ?? "").join("");
+  assert.equal(text, b, "the delivered text must equal the final snapshot exactly");
+});

@@ -750,7 +750,10 @@ test('Batch 3A: incremental preCallContent scales linearly across 800 deferred f
   assert.equal(res.content, preCallExpected + '\nAfter call text.');
   assert.equal(res.quotaObservation, undefined, 'malformed quota metadata must stay isolated and never fail turn');
   // Verify post-call text and tool call were held until final flush (never leaked mid-stream).
-  assert.equal(textDuringStreamBeforeEnd, preCallExpected);
+  // The newest LIVE_TAIL_HOLD_BYTES stay held too, so a same-id rewrite of the last bytes
+  // can still be absorbed; everything before that window must already have been streamed.
+  const { LIVE_TAIL_HOLD_BYTES } = await import('../../src/gateway/native-stream-buffer.mjs');
+  assert.equal(textDuringStreamBeforeEnd, preCallExpected.slice(0, preCallExpected.length - LIVE_TAIL_HOLD_BYTES));
   assert.equal(deltas.filter(d => d.call).length, 1);
 
   // 1b. Same-id rebase and pre-commit reset keep livePreCallContent consistent with deferToolCalls: true.
