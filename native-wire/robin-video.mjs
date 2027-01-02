@@ -5,7 +5,7 @@
  * stay compact without bundling unused Veo polling/response codecs.
  */
 import { lengthDelimited as message, parse, varintField, MAX_MESSAGE_BYTES } from './protobuf.mjs';
-import { buildRequestMetadata, inspectNativeToolReports } from './robin-current.mjs';
+import { buildRequestMetadata, inspectNativeToolReports, VIDEO_TOOL_IDS } from './robin-current.mjs';
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
@@ -110,8 +110,6 @@ export function buildGetConversationTurnRequest({
  *     - field 1: preview url, field 2: full-res download_url, field 8: file_attachment (12: mime_type),
  *       field 11: content_metadata (1: generated_animated_image URI), field 13: download/attachment metadata, field 14: image_size (1: w, 2: h)
  */
-const VIDEO_TOOL_IDS = new Set(['video_generation', 'video_generation_tool', 'veo', 'veo_tool', 'generate_video']);
-
 function hasVideoToolQuotaLimit(fields, { saved = false } = {}) {
   const reportFieldNumber = saved ? 6 : 8;
   for (const repField of fields) {

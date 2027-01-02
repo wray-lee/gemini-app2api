@@ -128,64 +128,62 @@ test("streamToolCalls is validated as a boolean setting", async t => {
   assert.equal(effective.settings?.streamToolCalls ?? effective.streamToolCalls, false);
 });
 
-test("a zero-output timeout is retried instead of ending the turn", async t => {
+test("a silent stall returns zero-progress NATIVE_TURN_TIMEOUT that is retryable transport", async t => {
   const f = await fixture({ allowFailover: true, allowAutomaticRecovery: true, accountCount: 2 });
   t.after(f.close);
-  f.store.data.settings.timeoutMs = 400;
-  let attempts = 0;
   f.app.provider.openTurn = () => ({
     cancel() {},
     events: (async function* () {
-      attempts++;
-      if (attempts === 1) { await new Promise(() => {}); return; }   // stall: no output at all
-      yield snapshot("Recovered after timeout", { complete: true });
-      yield end;
+      yield { type: "headers", httpStatus: 200 };
+      await new Promise(() => {});
     })(),
   });
-  const res = await f.api("/v1/chat/completions", { method: "POST",
-    body: { model: "gemini-argon", stream: true, messages: [{ role: "user", content: "hi" }] } });
-  assert.equal(res.status, 200);
-  const wire = await res.text();
-  assert.equal(attempts, 2, "zero-output timeout must be retried");
-  assert.match(wire, /Recovered after timeout/);
-  assert.match(wire, /"delta":\{\}/, "chat keepalive is an empty data chunk, not a comment");
+  const { automaticRecoveryKind } = await import("../src/gateway/automatic-recovery.mjs");
+  let stallErr = null;
+  try {
+    await f.app.provider.runTurn("acc-0",
+      { model: "gemini-argon", messages: [{ role: "user", content: "stall" }] },
+      () => {}, { incrementalOutput: true, preProgressTimeoutMs: 40 });
+  } catch (err) { stallErr = err; }
+  assert.equal(stallErr?.code, "NATIVE_TURN_TIMEOUT");
+  assert.equal(stallErr?.status, 504);
+  assert.equal(stallErr?.hadGenerationProgress, false);
+  assert.equal(automaticRecoveryKind(stallErr, "gemini-argon"), "transport");
 });
 
 test("a chat keepalive is a real non-ping data event that never commits output", async t => {
   const f = await fixture({ allowFailover: true, allowAutomaticRecovery: true, accountCount: 2, keepaliveHeadersDelayMs: 10 });
   t.after(f.close);
   f.store.data.settings.timeoutMs = 400;
-  let attempts = 0;
   f.app.provider.openTurn = () => ({
     cancel() {},
-    events: (async function* () {
-      attempts++;
-      if (attempts === 1) { await new Promise(() => {}); return; }
-      yield snapshot("Second try", { complete: true });
-      yield end;
-    })(),
+    events: (async function* () { await new Promise(() => {}); })(),
   });
   const res = await f.api("/v1/chat/completions", { method: "POST",
     body: { model: "gemini-argon", stream: true, messages: [{ role: "user", content: "hi" }] } });
   const wire = await res.text();
-  assert.equal(res.status, 200);
-  assert.equal(attempts, 2);
   // The keepalive frame is a chat.completion.chunk with an empty delta and no content.
   const frames = wire.split("\n").filter(l => l.startsWith("data: {")).map(l => JSON.parse(l.slice(6)));
   const keepalives = frames.filter(x => x.choices?.[0]?.delta && Object.keys(x.choices[0].delta).length === 0);
   assert.ok(keepalives.length >= 1, "expected an empty-delta keepalive chunk");
-  assert.ok(frames.every(x => x.choices?.[0]?.delta?.content === undefined || x.choices[0].delta.content === "Second try"));
+  assert.ok(frames.every(x => x.choices?.[0]?.delta?.content === undefined), "keepalive must not publish content");
+  assert.match(wire, /GENERATION_FAILED|NATIVE_TURN_TIMEOUT/);
 });
 
-test("automaticRecoveryKind treats a zero-output 504 as retryable transport", async () => {
+test("automaticRecoveryKind treats a zero-progress 504 as retryable transport", async () => {
   const { automaticRecoveryKind } = await import("../src/gateway/automatic-recovery.mjs");
-  const timeout = code => ({ code, status: 504, nativeEvidence: { phase: "read", nativeRefusalPresent: false } });
-  assert.equal(automaticRecoveryKind({ ...timeout("NATIVE_TURN_TIMEOUT"), zeroOutput: true }, "gemini-neon"), "transport");
-  assert.equal(automaticRecoveryKind({ ...timeout("NATIVE_TRANSPORT_TIMEOUT"), zeroOutput: true }, "gemini-neon"), "transport");
-  // Output already published, refusal evidence, or no zero-output proof stay terminal.
-  assert.equal(automaticRecoveryKind(timeout("NATIVE_TURN_TIMEOUT"), "gemini-neon"), null);
-  assert.equal(automaticRecoveryKind({ ...timeout("NATIVE_TURN_TIMEOUT"), zeroOutput: true,
-    nativeEvidence: { phase: "read", nativeRefusalPresent: true } }, "gemini-neon"), null);
+  const timeout = (extra = {}, evidence = {}) => ({
+    code: "NATIVE_TURN_TIMEOUT", status: 504,
+    nativeEvidence: { phase: "read", nativeRefusalPresent: false, upstreamHttpStatus: 200, grpcStatus: 0, ...evidence },
+    ...extra,
+  });
+  assert.equal(automaticRecoveryKind(timeout({ hadGenerationProgress: false }), "gemini-neon"), "transport");
+  // Output already published, refusal evidence, or no zero-progress proof stay terminal.
+  assert.equal(automaticRecoveryKind(timeout(), "gemini-neon"), null);
+  assert.equal(automaticRecoveryKind(timeout({ hadGenerationProgress: true }), "gemini-neon"), null);
+  assert.equal(automaticRecoveryKind(timeout({ hadGenerationProgress: false, requestDeadlineExceeded: true }), "gemini-neon"), null);
+  assert.equal(automaticRecoveryKind(timeout({ hadGenerationProgress: false }, { nativeRefusalPresent: true }), "gemini-neon"), null);
+  assert.equal(automaticRecoveryKind(timeout({ hadGenerationProgress: false }, { nativeTextBytes: 12 }), "gemini-neon"), null);
 });
 
 test("a same-id rewrite of the last bytes is absorbed instead of failing the turn", async t => {
@@ -305,10 +303,12 @@ test("a rewrite just above the prefix gate is absorbed, not published in full", 
 });
 
 test("tail holdback window scales with output and stays capped", async () => {
-  const { tailHoldBytes, LIVE_TAIL_HOLD_BYTES, LIVE_TAIL_HOLD_MAX_BYTES } = await import("../src/gateway/native-stream-buffer.mjs");
-  assert.equal(tailHoldBytes(2880), LIVE_TAIL_HOLD_BYTES, "small prose keeps the flat window");
-  assert.equal(tailHoldBytes(8192), LIVE_TAIL_HOLD_BYTES);
-  assert.equal(tailHoldBytes(16384), 1024);
-  assert.equal(tailHoldBytes(65536), LIVE_TAIL_HOLD_MAX_BYTES);
-  assert.equal(tailHoldBytes(10_000_000), LIVE_TAIL_HOLD_MAX_BYTES, "window stays capped");
+  const { tailHoldUtf8Bytes, STREAM_TAIL_HOLD_MIN_COMMIT_BYTES, STREAM_TAIL_HOLD_SMALL_BYTES,
+    STREAM_TAIL_HOLD_MEDIUM_BYTES, STREAM_TAIL_HOLD_LARGE_BYTES } = await import("../src/gateway/native-stream-buffer.mjs");
+  assert.equal(tailHoldUtf8Bytes(2048), 0, "below the commit boundary nothing is held");
+  assert.equal(tailHoldUtf8Bytes(STREAM_TAIL_HOLD_MIN_COMMIT_BYTES), STREAM_TAIL_HOLD_SMALL_BYTES);
+  assert.equal(tailHoldUtf8Bytes(8191), STREAM_TAIL_HOLD_SMALL_BYTES);
+  assert.equal(tailHoldUtf8Bytes(8192), STREAM_TAIL_HOLD_MEDIUM_BYTES);
+  assert.equal(tailHoldUtf8Bytes(24576), STREAM_TAIL_HOLD_LARGE_BYTES);
+  assert.equal(tailHoldUtf8Bytes(10_000_000), STREAM_TAIL_HOLD_LARGE_BYTES, "window stays capped");
 });

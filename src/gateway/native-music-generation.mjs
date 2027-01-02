@@ -317,7 +317,8 @@ export async function generateNativeMusicAsset(
           hadMalformedFrame = true;
           return { malformed: true };
         }
-        checkMediaTools(fields, 'music_generation', markCommitted);
+        const detailed = decodeGeneratedMusicDetailed(fields);
+        checkMediaTools(fields, 'music_generation', markCommitted, detailed.tracks.length > 0 || latestTracks.length > 0);
         let modelCompleted = false;
         let sawTextField = false;
         try {
@@ -334,7 +335,6 @@ export async function generateNativeMusicAsset(
         }
         const displayName = extractModelDisplayName(fields);
         if (displayName) modelDisplayName = displayName;
-        const detailed = decodeGeneratedMusicDetailed(fields);
         if (detailed.malformed) hadMalformedFrame = true;
         if (detailed.tracks.length > 0) {
           latestTracks = detailed.tracks;

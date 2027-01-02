@@ -2,6 +2,20 @@
 
 Release notes for Gemini App2API.
 
+## 1.26.1 — 2027-01-02
+
+### Media Tool Allowlist (#98), UTF-8 Streaming Tail Holdback (#102), and Zero-Progress Timeout Failover (#100) (`gemini-app2api@1.26.1`, `pi-gemini-app@0.1.44`, `openclaw-gemini-app@0.1.39`, `opencode-gemini-app@0.1.38`, `mcp-gemini-app@0.2.12`, `gemini-app-cli@0.1.28`, `agy-gemini-app@0.3.10`)
+
+- **Media Tool Report Allowlist & Single Source of Truth (Fixes #98 — thanks `@wray-lee`)** (`native-wire/{robin-current,robin-video}.mjs`, `src/gateway/{native-media-turn,native-image-generation,native-music-generation}.mjs`):
+  - Allowed native `image_generation_tool` on `image_generation`, `music_generation_tool` on `music_generation`, and `video_generation_tool` on `video_generation` (exporting `VIDEO_TOOL_IDS` once from `native-wire/robin-current.mjs` and importing it in `native-wire/robin-video.mjs`), eliminating false `502 UNSUPPORTED_NATIVE_TOOL_REPORT` failures on Nano Banana image-to-image and media turns.
+  - Narrowed `requiresImage` in `checkMediaTools` specifically to provisional `data_analysis_tool` reports so legitimate image/music safety refusals still fall through to `422` without premature commit, and passed cumulative `hasAsset` state across multi-frame asset/completion delivery while keeping foreign modes, `mutatingOpStarted=1`, and final `data_analysis_tool` strictly fail-closed.
+- **UTF-8 Byte-Counted Streaming Tail Holdback (Fixes #102 — thanks `@wray-lee`)** (`src/gateway/native-stream-buffer.mjs`, `src/native-provider.mjs`):
+  - Added a monotonic UTF-8 byte-counted tail cushion (`512B` above `2 KiB`, `1024B` at `8 KiB`, `2048B` at `24 KiB`) inside `createLiveStreamBuffer` so late same-ID upstream tail revisions rebase silently across English, CJK, and emoji streams without triggering `502 NON_MONOTONIC_NATIVE_RESPONSE`.
+  - Preserved the exact `>2048`-byte (`2049B`) commit boundary for both Gateway and OpenCode, guarded multi-byte UTF-8 / UTF-16 surrogate boundaries from splitting or dropping below commit, and gated interrupted flush on `releaseTail: snapshotAccepted` so rejected non-monotonic/wrong-ID drafts never leak held tail bytes.
+- **Zero-Progress Upstream Timeout Failover Without Truncating Active Thinking Turns (Fixes #100 — thanks `@wray-lee`)** (`src/gateway/{native-idle,automatic-recovery,pool,chat-execution}.mjs`, `src/native-provider.mjs`):
+  - Added an attempt-0 pre-progress watchdog (`min(60s, budget/2)` when `budget >= 20s` and a real retry path exists) that cancels silent zero-progress hangs early and disarms immediately upon any upstream text, thinking (`nativeThoughtBytes` / `nativeShareableTextBytes`), tool status, or structured output — keeping legitimate 130–170s deep-thinking turns completely uninterrupted.
+  - Classified verified zero-progress `504 NATIVE_TURN_TIMEOUT` (`hadGenerationProgress === false`, clean `open`/`read` evidence, neither `requestDeadlineExceeded` nor full `turnDeadlineExceeded`) as retryable `'transport'`/`'transient'` in `automaticRecoveryKind` and `AccountPool`, bounded by remaining `deadlineAt` headroom so stalled HTTP/2 connects (`connectTimeoutMs`) and silent attempt-0 hangs fail over cleanly without doubling full `timeoutMs` on standalone extensions.
+
 ## 1.26.0 — 2027-01-01
 
 ### Optional Per-Account Routing Priority (#96) and Verified Media Watermark Toggle (`enable_visible_watermark`) + Model Training Guidance (#97) (`gemini-app2api@1.26.0`, `mcp-gemini-app@0.2.11`, `agy-gemini-app@0.3.9`; unchanged extensions stay at their existing versions)

@@ -242,28 +242,21 @@ function isThoughtSummaryStatus(statusFields) {
 
 // ClientGenerateResponse uses 6/8. SavedGenerateResponse (Veo polling) uses repeated 5/6.
 // No permission is inferred from the requested model, mode or a human-readable label.
-const VIDEO_TOOL_IDS = new Set(['video_generation', 'video_generation_tool', 'veo', 'veo_tool', 'generate_video']);
-function expectedInvocation(mode, toolId, final, { allowDataAnalysis = false, hasImage = false } = {}) {
+export const VIDEO_TOOL_IDS = new Set(['video_generation', 'video_generation_tool', 'veo', 'veo_tool', 'generate_video']);
+function expectedInvocation(mode, toolId, final, { allowDataAnalysis = false } = {}) {
   switch (mode) {
     case 'google': return toolId === 'google' || (allowDataAnalysis && toolId === 'data_analysis_tool');
     case 'youtube_tool': return toolId === mode;
     case 'video_generation': return VIDEO_TOOL_IDS.has(toolId);
-    // Lyria may report its own image/music generator progress; a final track is
-    // still required, so only provisional progress is tolerated.
-    case 'music_generation': return toolId === 'music_gen' || (!final && toolId === 'music_generation_tool');
-    // Nano Banana 3 reports data_analysis_tool progress; newer turns also report its
-    // own image_generation_tool progress. A final image_generation_tool report is only
-    // the completion status of the asset decoded from the same frame, so it is tolerated
-    // solely when that frame carries a validated image. Every path still requires a
-    // validated generated image, and a rejected turn never releases analysis text.
-    case 'image_generation':
-      if (toolId === 'data_analysis_tool') return !final;
-      return toolId === 'image_generation_tool' && (!final || hasImage);
+    case 'music_generation': return toolId === 'music_gen' || toolId === 'music_generation_tool';
+    // Nano Banana emits image_generation_tool status/final reports and may report
+    // provisional data_analysis_tool progress (never a final analysis invocation).
+    case 'image_generation': return toolId === 'image_generation_tool' || (!final && toolId === 'data_analysis_tool');
     default: return false;
   }
 }
 export const MAX_NATIVE_TOOL_STATUS_REPORTS = 256;
-export function inspectNativeToolReports(fields, mode = null, remaining = MAX_NATIVE_TOOL_STATUS_REPORTS, { saved = false, hasImage = false, allowDataAnalysis = false } = {}) {
+export function inspectNativeToolReports(fields, mode = null, remaining = MAX_NATIVE_TOOL_STATUS_REPORTS, { saved = false, hasImage = false, hasAsset = false, allowDataAnalysis = false } = {}) {
   const progressField = saved ? 5 : 6, finalField = saved ? 6 : 8;
   const events = [];
   let count = 0, unexpected = 0, unexpectedToolInvocations = 0;
@@ -298,7 +291,7 @@ export function inspectNativeToolReports(fields, mode = null, remaining = MAX_NA
     if (id?.payload.length > 128) invalid();
     const toolId = id ? utf8.decode(id.payload) : null;
     const validToolId = Boolean(toolId && Buffer.from(toolId, 'utf8').equals(id.payload));
-    if (!validToolId || !expectedInvocation(mode, toolId, final, { allowDataAnalysis, hasImage })) {
+    if (!validToolId || !expectedInvocation(mode, toolId, final, { allowDataAnalysis, hasAsset: hasAsset || hasImage })) {
       unexpected++;
       if (validToolId) unexpectedToolInvocations++;
       continue;

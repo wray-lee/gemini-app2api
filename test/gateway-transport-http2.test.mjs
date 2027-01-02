@@ -630,7 +630,10 @@ test("connectTimeoutMs bounds stalled proxy CONNECT handshakes while preserving 
   assert.ok(disabledEvents.includes("transport_deadline"));
 
   const stalledProvider = new NativeDirectProvider({ getValidAccessToken: async () => "synthetic-token" }, { openTurn: (tok, opts) => openDirectTurn(tok, { ...opts, connectTimeoutMs: 60 }, { connect: proxyConnect }), timeoutMs: 2000 });
-  await assert.rejects(stalledProvider.runTurn("synthetic", { model: "gemini-neon", messages: [{ role: "user", content: "stalled" }] }), (err) => err.code === "NATIVE_TURN_TIMEOUT" && err.status === 504 && automaticRecoveryKind(err, "gemini-neon") === null);
+  await assert.rejects(
+    stalledProvider.runTurn("synthetic", { model: "gemini-neon", messages: [{ role: "user", content: "stalled" }] }),
+    (err) => err.code === "NATIVE_TURN_TIMEOUT" && err.status === 504 && err.hadGenerationProgress === false && automaticRecoveryKind(err, "gemini-neon") === "transport",
+  );
 
   const replyFrame = frameGrpcMessage(m(1003, m(1, Buffer.concat([m(1, m(2, m(1, Buffer.from("SlowOk")))), v(9, 1), m(30, Buffer.from("Used 4 Neon High model")), v(41, 3), v(42, 2)]))));
   const slowConnect = await serverFor(t, (stream) => {

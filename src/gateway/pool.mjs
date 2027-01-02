@@ -80,6 +80,13 @@ export function classifyFailure(error) {
   if (error?.status === 429 || error?.grpcStatus === 8 || ["NATIVE_QUOTA_EXHAUSTED", "NATIVE_QUOTA_INSUFFICIENT", "NATIVE_RATE_LIMITED", "UPSTREAM_QUOTA", "QUOTA_EXHAUSTED"].includes(code)) return "quota";
   if (error?.status === 401 || error?.status === 403 || ["NATIVE_PERMISSION_OR_AUTH", "NATIVE_AUTH_REJECTED", "NATIVE_PERMISSION_REJECTED", "ACCOUNT_LOGIN_REQUIRED"].includes(code)) return "auth";
   if (code === "NATIVE_PRECONDITION_REQUIRED" || isProviderRejection(error)) return "precondition";
+  if (
+    code === "NATIVE_TURN_TIMEOUT" &&
+    error?.hadGenerationProgress === false &&
+    error?.requestDeadlineExceeded !== true &&
+    error?.turnDeadlineExceeded !== true &&
+    ["open", "read"].includes(error?.nativeEvidence?.phase)
+  ) return "transient";
   if (["NATIVE_CONNECTION_FAILED", "NATIVE_STREAM_FAILED", "NATIVE_TRANSPORT_TIMEOUT", "NATIVE_IMAGE_UPLOAD_RESET", "NATIVE_IMAGE_UPLOAD_TIMEOUT", "OAUTH_REFRESH_FAILED", "UPSTREAM_UNAVAILABLE", "NATIVE_UPSTREAM_UNAVAILABLE", "ACCOUNT_CLEAR_IN_PROGRESS", "NO_AVAILABLE_ACCOUNTS"].includes(code)) return "transient";
   return "other";
 }
@@ -736,6 +743,7 @@ export class AccountPool {
     let heldSlot = null;
     let pendingDowngradeError = null;
     const maxAttempts = this.allowAutomaticRecovery || this.allowQuotaFailover || this.allowEmptyResponseFailover ? 4 : 3;
+    const runBudgetMs = Number.isFinite(deadlineAt) ? Math.max(0, deadlineAt - this.now()) : null;
     try {
       if (signal?.aborted) {
         reservation?.release();
@@ -848,7 +856,7 @@ export class AccountPool {
         }
         let keepSlotForBackoff = false;
         try {
-          const result = await execute(account.id, { owner, sessionId: sessionId ?? null, responseSessionId: id, signal,
+          const result = await execute(account.id, { owner, sessionId: sessionId ?? null, responseSessionId: id, signal, attempt,
             ...(effectivePreferTierOrder === 'high_first' && subscriptionPolicy(account).skipImageUpscale ? { skipImageUpscale: true } : {}),
             failover: previous !== null, failoverReason: previous?.reason ?? null, recoveryCode: formatRecoveryCode, recoveryReason: formatRecoveryReason });
           stat.successes++;
@@ -921,6 +929,11 @@ export class AccountPool {
             keepSlotForBackoff = true;
             heldSlot = { accountId: account.id, stat };
             pendingDowngradeError = error;
+          } else if (Number.isFinite(deadlineAt)) {
+            const minHeadroomMs = Math.max(1, Math.min(MIN_DEADLINE_HEADROOM_MS, Math.floor(runBudgetMs * 0.1)));
+            if ((deadlineAt - this.now()) <= (decision.delayMs ?? 0) + minHeadroomMs) {
+              throw error;
+            }
           }
           quotaFailures += decision.budgetDelta.quotaFailures;
           emptyRecoveries += decision.budgetDelta.emptyRecoveries;

@@ -22,15 +22,18 @@ export function autoMediaModel(id, routingModel) {
 
 // Stop before releasing any media or terminal text. A rejected generation may
 // already have consumed quota, so never replay it on a different account.
-export function checkMediaTools(fields, mode, markCommitted, hasImage = false) {
+export function checkMediaTools(fields, mode, markCommitted, hasAsset = false) {
   let reportReason = 'unexpected_tool';
   try {
-    const reports = inspectNativeToolReports(fields, mode, 256, { hasImage });
+    const reports = inspectNativeToolReports(fields, mode, 256, {
+      hasImage: mode === 'image_generation' && hasAsset,
+      hasAsset,
+    });
     const hasField7 = fields.some(f => f.number === 7);
     if (!hasField7 && !reports.unexpected) {
-      // The only permitted typed image status is provisional analysis progress.
-      // It commits this attempt but never authorizes returning analysis text.
-      const requiresImage = mode === 'image_generation' && reports.events.length > 0;
+      // Provisional data_analysis_tool progress commits this image attempt and
+      // requires a validated generated image (never return analysis text as refusal).
+      const requiresImage = mode === 'image_generation' && reports.events.some(e => e.toolId === 'data_analysis_tool');
       if (requiresImage) markCommitted();
       return requiresImage;
     }

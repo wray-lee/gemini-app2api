@@ -130,16 +130,18 @@ test('Nano Banana tolerates its own provisional image_generation_tool progress a
   // Provisional progress plus the empty asset marker is a successful generation.
   await run(Buffer.concat([progress, empty]));
   assert.equal(downloads, 1);
-  // A final image_generation_tool report is the asset's completion status, so it is
-  // tolerated only when the same frame carries a validated image; a final report with
-  // no asset, a foreign tool, or a final analysis call still fails closed.
+  // A final image_generation_tool report is the asset's completion status (accepted in
+  // v1.26.1 upstream). Without a validated image the turn still fails closed as
+  // IMAGE_GENERATION_NO_IMAGE (so safety refusals stay 422 rather than committing);
+  // a foreign tool or a final analysis call still fails as UNSUPPORTED_NATIVE_TOOL_REPORT.
   await run(Buffer.concat([typed(8, 'image_generation_tool'), empty]));
-  for (const report of [typed(8, 'image_generation_tool'), typed(6, 'gmail'), typed(8, 'data_analysis_tool')]) {
+  await assert.rejects(run(typed(8, 'image_generation_tool'), false), { code: 'IMAGE_GENERATION_NO_IMAGE' });
+  for (const report of [typed(6, 'gmail'), typed(8, 'data_analysis_tool')]) {
     await assert.rejects(run(report, false), { code: 'UNSUPPORTED_NATIVE_TOOL_REPORT', generationCommitted: true });
   }
   await assert.rejects(run(typed(6, 'gmail')), { code: 'UNSUPPORTED_NATIVE_TOOL_REPORT', generationCommitted: true });
-  // Provisional progress with no asset still fails closed.
-  await assert.rejects(run(progress, false), { code: 'UNSUPPORTED_NATIVE_TOOL_REPORT', generationCommitted: true });
+  // Provisional progress with no asset still fails closed (no validated image).
+  await assert.rejects(run(progress, false), { code: 'IMAGE_GENERATION_NO_IMAGE' });
 });
 
 test('image diagnostics distinguish advertised sizes from downloaded pixels without retaining asset URLs', async () => {

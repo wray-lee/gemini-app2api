@@ -760,7 +760,7 @@ export async function generateNativeImageAsset(
         const displayName = extractModelDisplayName(fields);
         if (displayName) modelDisplayName = displayName;
         const detailed = decodeGeneratedImagesDetailed(fields);
-        if (checkMediaTools(fields, 'image_generation', markCommitted, detailed.images.length > 0)) requiresImage = true;
+        if (checkMediaTools(fields, 'image_generation', markCommitted, detailed.images.length > 0 || latestImages.length > 0)) requiresImage = true;
         if (detailed.malformed) hadMalformedFrame = true;
         if (detailed.images.length > 0) {
           latestImages = detailed.images;

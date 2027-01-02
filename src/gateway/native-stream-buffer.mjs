@@ -6,32 +6,45 @@ import { TOOL_ERRORS } from './automatic-recovery.mjs';
 import { couldBeSoftErrorPrefix } from './soft-error.mjs';
 
 export const MAX_THOUGHT_STREAM_BYTES = 1024 * 1024;
-// Gemini App may rewrite the last bytes of a same-id snapshot after the sink already
-// received them (a revised formula, a corrected word). Bytes handed to the client can
-// never be retracted, so the live stream keeps the newest tail unpublished until the
-// turn is final. A rewrite that lands inside that window is absorbed by tryRebaseLive
-// instead of failing the whole turn as NON_MONOTONIC_NATIVE_RESPONSE.
-export const LIVE_TAIL_HOLD_BYTES = 512;
-// Holdback starts as soon as the 2048-byte prefix gate can be crossed, but never withholds so
-// much that the published prefix drops below that gate: a 2.0-2.5 KiB answer used to publish
-// in full and then fail on a rewrite 70 bytes from its end (live traffic did exactly that).
-export const LIVE_TAIL_HOLD_MIN_BYTES = 2048;
-// Observed same-id rewrites (9 live turns) landed 1-186 bytes from the end, so a flat
-// 512-byte window leaves only ~2.7x headroom. Scale the window with the published
-// output, capped, and always keep a small output publishing on the flat window.
-export const LIVE_TAIL_HOLD_MAX_BYTES = 2048;
-/** Window size for a given text length: 512 up to 8 KiB of prose, then 1/16 capped. */
-export const tailHoldBytes = (textLength) =>
-  Math.min(LIVE_TAIL_HOLD_MAX_BYTES, Math.max(LIVE_TAIL_HOLD_BYTES, Math.floor(textLength / 16)));
-
-/** Cut point that never splits a UTF-16 surrogate pair. */
-const safeCut = (text, cut) => {
-  if (cut <= 0 || cut >= text.length) return cut;
-  const code = text.charCodeAt(cut - 1);
-  return code >= 0xd800 && code <= 0xdbff ? cut - 1 : cut;
-};
+export const STREAM_TAIL_HOLD_MIN_COMMIT_BYTES = 2049;
+export const STREAM_TAIL_HOLD_SMALL_BYTES = 512;
+export const STREAM_TAIL_HOLD_MEDIUM_BYTES = 1024;
+export const STREAM_TAIL_HOLD_LARGE_BYTES = 2048;
 export const CLOSING_FENCE_LINE_RE = /^ {0,3}`{3,}/;
 export const PENDING_TOOL_OPEN_RE = /^ {0,3}`{3,}[ \t]*t(?:o(?:o(?:l(?:_(?:c(?:a(?:l(?:l)?)?)?)?)?)?)?)?[ \t]*$/;
+
+export function tailHoldUtf8Bytes(totalBytes) {
+  if (!Number.isFinite(totalBytes) || totalBytes < STREAM_TAIL_HOLD_MIN_COMMIT_BYTES) return 0;
+  if (totalBytes < 8192) return STREAM_TAIL_HOLD_SMALL_BYTES;
+  if (totalBytes < 24576) return STREAM_TAIL_HOLD_MEDIUM_BYTES;
+  return STREAM_TAIL_HOLD_LARGE_BYTES;
+}
+
+export function streamPublishEndIndex(text, minIndex = 0) {
+  const floor = Math.max(0, Math.min(text.length, minIndex));
+  if (text.length <= floor) return floor;
+  const totalBytes = Buffer.byteLength(text, 'utf8');
+  const holdBytes = tailHoldUtf8Bytes(totalBytes);
+  if (holdBytes <= 0) return text.length;
+  const maxHold = totalBytes - STREAM_TAIL_HOLD_MIN_COMMIT_BYTES;
+  const needToHold = Math.min(holdBytes, maxHold);
+  if (needToHold <= 0) return text.length;
+  let i = text.length;
+  let held = 0;
+  while (i > floor && held < needToHold) {
+    const code = text.charCodeAt(i - 1);
+    let step = 1, charBytes = code <= 0x7f ? 1 : code <= 0x7ff ? 2 : 3;
+    if (code >= 0xdc00 && code <= 0xdfff && i - 2 >= floor) {
+      const prev = text.charCodeAt(i - 2);
+      if (prev >= 0xd800 && prev <= 0xdbff) { step = 2; charBytes = 4; }
+    }
+    if (held + charBytes > maxHold) break;
+    i -= step;
+    held += charBytes;
+  }
+  if (i > floor && i < text.length && text.charCodeAt(i - 1) >= 0xd800 && text.charCodeAt(i - 1) <= 0xdbff && text.charCodeAt(i) >= 0xdc00 && text.charCodeAt(i) <= 0xdfff) i -= 1;
+  return Math.max(floor, i);
+}
 
 // Diagnosis only: identifies which guard produced a non-monotonic failure. Byte counts
 // and booleans travel with the error; no text and no identifiers.
@@ -182,7 +195,7 @@ export function createLiveStreamBuffer({
     return true;
   };
 
-  const publish = async (items, { final = false, releaseSoftErrorHold = false, interrupted = false } = {}) => {
+  const publish = async (items, { final = false, releaseSoftErrorHold = false, releaseTail = final } = {}) => {
     for (const item of items) {
       liveItems.push(item);
       if (item.type === 'content') {
@@ -213,16 +226,16 @@ export function createLiveStreamBuffer({
         : releaseSoftErrorHold === 'if_not_soft_error'
           ? Boolean(isSoftErrorText?.(text, liveCalls.length))
           : false);
-    // Hold the newest tail unpublished until the turn is final so a same-id rewrite
-    // of the last bytes is still recoverable instead of failing as non-monotonic.
-    const publishLimit = final || interrupted || text.length <= LIVE_TAIL_HOLD_MIN_BYTES
-      ? text.length
-      : safeCut(text, Math.max(LIVE_TAIL_HOLD_MIN_BYTES, text.length - tailHoldBytes(text.length)));
-    const publishTarget = Math.max(publishedContent.length, publishLimit);
-    if (!holdForSoftErrorCheck && publishTarget > publishedContent.length) {
-      const content = text.slice(publishedContent.length, publishTarget);
-      await deliver({ content, response: { ...identity, thinkingLevel: getObservedThinking() } });
-      publishedContent = text.slice(0, publishTarget);
+    if (!holdForSoftErrorCheck && text.length > publishedContent.length) {
+      const minPublishLen = !releaseTail && !deferCalls && publishedCalls < liveCalls.length
+        ? Math.max(publishedContent.length, livePreCallContent.length)
+        : publishedContent.length;
+      const targetLen = releaseTail ? text.length : streamPublishEndIndex(text, minPublishLen);
+      if (targetLen > publishedContent.length) {
+        const content = text.slice(publishedContent.length, targetLen);
+        await deliver({ content, response: { ...identity, thinkingLevel: getObservedThinking() } });
+        publishedContent = text.slice(0, targetLen);
+      }
     }
     if (rejectParallelCallSalvage && (!deferCalls || final) && parallelToolCalls === false && liveCalls.length > 1) {
       throw protocolError('PARALLEL_TOOL_CALLS_DISABLED', 502);
@@ -272,8 +285,8 @@ export function createLiveStreamBuffer({
     }
   };
 
-  const flush = async ({ interrupted = false, final = true, releaseSoftErrorHold = false } = {}) => {
-    await publish(liveSplitter.flush(interrupted ? { interrupted: true } : undefined), { final, releaseSoftErrorHold, interrupted });
+  const flush = async ({ interrupted = false, final = true, releaseSoftErrorHold = false, releaseTail = true } = {}) => {
+    await publish(liveSplitter.flush(interrupted ? { interrupted: true } : undefined), { final, releaseSoftErrorHold, releaseTail });
   };
 
   const inspectIdleState = rawText => {

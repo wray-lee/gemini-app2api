@@ -21,6 +21,7 @@ import { fault } from "./state.mjs";
 import { resolveSessionIdentity, describeRequest } from "./request-identity.mjs";
 import { safeNativeEvidence } from "./native-evidence.mjs";
 import { observeNative } from "./native-diagnostic.mjs";
+import { resolvePreProgressTimeoutMs } from "./native-idle.mjs";
 import { createRequestTimings } from "./request-timings.mjs";
 import { createResponseDelivery } from "./response-delivery.mjs";
 import { createAnthropicDelivery } from "./anthropic-delivery.mjs";
@@ -307,17 +308,25 @@ export function createChatExecutor({
           !canonical.native_search &&
           !canonical.native_youtube,
         );
-        // The request deadline is timeoutMs + 1s, so an attempt allowed to use the whole
-        // budget leaves no room to retry a zero-output stall. On the first attempt only,
-        // hold back a bounded reserve so a timed-out attempt can still be retried once.
-        const attemptRemaining = Math.max(1, deadlineAt - Date.now());
-        const retryReserveMs = providerAttempts === 1 && (pool.allowAutomaticRecovery || pool.allowFailover)
-          ? Math.min(120_000, Math.floor(settings.timeoutMs / 3))
-          : 0;
-        const attemptTimeoutMs = Math.max(1, Math.min(settings.timeoutMs, attemptRemaining - retryReserveMs));
+        const remainingBudgetMs = Number.isFinite(deadlineAt) ? Math.max(1, deadlineAt - Date.now()) : settings.timeoutMs;
+        const attemptTimeoutMs = Math.min(settings.timeoutMs, remainingBudgetMs);
+        const canRetryZeroProgress =
+          !accountTestId &&
+          (pool.allowAutomaticRecovery ||
+            (pool.allowFailover &&
+              pool.available(canonical.model, {
+                owner,
+                publishedModel: canonical.model,
+                excludeClearing: isNonTemporaryTurn,
+              }).some((a) => a.id !== acc)));
+        const preProgressTimeoutMs = resolvePreProgressTimeoutMs(attemptTimeoutMs, {
+          attempt: context.attempt ?? 0,
+          allowRetry: canRetryZeroProgress,
+        });
         const baseTurnOptions = {
           ...context,
           timeoutMs: attemptTimeoutMs,
+          ...(preProgressTimeoutMs !== null ? { preProgressTimeoutMs } : {}),
           preNormalized: true,
           nativeSearchMaxPromptBytes: effectiveNativeSearchMaxPromptBytes,
           ...(effectiveToolLimits !== undefined ? { toolLimits: effectiveToolLimits } : {}),
@@ -405,7 +414,6 @@ export function createChatExecutor({
           // or comment-only SSE keepalive header is still replaceable without splicing output.
           const disposition = delivery.attemptDisposition(error);
           error.responseStarted = disposition.replayBlocked;
-          if (!disposition.replayBlocked && !delivery.hasContent) error.zeroOutput = true;
           if (disposition.shortOutput) error.shortOutput = true;
           const evidence = safeNativeEvidence(error.nativeEvidence);
           const failure = { accountId: acc, status: Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : 502,

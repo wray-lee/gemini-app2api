@@ -415,7 +415,7 @@ test('OpenCode SSE prefix commit boundary (#68): >2 KiB live streaming disables 
   const reader = liveRes.body.getReader();
   const dec = new TextDecoder();
   let wire = '';
-  while (!wire.includes(livePrefix)) {
+  while (sseText(wire).length <= 2048) {
     const { value, done } = await reader.read();
     assert.equal(done, false, '>2 KiB prefix must flush before upstream finishes');
     wire += dec.decode(value, { stream: true });
@@ -426,6 +426,7 @@ test('OpenCode SSE prefix commit boundary (#68): >2 KiB live streaming disables 
     if (done) break;
     wire += dec.decode(value, { stream: true });
   }
+  assert.equal(sseText(wire), `${livePrefix}\n`);
   assert.equal(liveAttempts, 1, 'committed >2 KiB stream must not retry');
   assert.match(wire, /TRUNCATED_TOOL_CALL[\s\S]*"incomplete":true/);
 

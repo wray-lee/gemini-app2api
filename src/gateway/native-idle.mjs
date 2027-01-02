@@ -14,6 +14,31 @@ export const ASYNC_DEEP_THINK_PLACEHOLDER_RE = /^\s*I'm on it\.\s*Responses with
 export const DEFAULT_POST_COMPLETE_GRACE_MS = 2_000;
 export const DEFAULT_CONTINUATION_POST_COMPLETE_GRACE_MS = 15_000;
 export const DEFAULT_MEDIA_CONTINUATION_POST_COMPLETE_GRACE_MS = DEFAULT_CONTINUATION_POST_COMPLETE_GRACE_MS;
+export const DEFAULT_PRE_PROGRESS_TIMEOUT_MS = 60_000;
+export const MIN_PRE_PROGRESS_BUDGET_MS = 20_000;
+
+export function resolvePreProgressTimeoutMs(attemptTimeoutMs, { attempt = 0, allowRetry = false } = {}) {
+  if (!allowRetry || attempt !== 0 || !Number.isFinite(attemptTimeoutMs) || attemptTimeoutMs < MIN_PRE_PROGRESS_BUDGET_MS) return null;
+  return Math.min(DEFAULT_PRE_PROGRESS_TIMEOUT_MS, Math.floor(attemptTimeoutMs / 2));
+}
+
+export function createPreProgressWatchdog(timeoutMs, onTimeout) {
+  const limitMs = Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : null;
+  let hasProgress = false;
+  let timer = null;
+  const clear = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+  return {
+    get hasProgress() { return hasProgress; },
+    arm() {
+      clear();
+      if (hasProgress || limitMs === null) return;
+      timer = setTimeout(() => { timer = null; if (!hasProgress) onTimeout(); }, limitMs);
+      timer.unref?.();
+    },
+    markProgress() { if (!hasProgress) { hasProgress = true; clear(); } },
+    clear,
+  };
+}
 
 /** Continuation-captured turns (text or multimodal) can take several seconds after
  * modelComplete for Google Robin to persist the turn and emit HTTP/2 END_STREAM.
