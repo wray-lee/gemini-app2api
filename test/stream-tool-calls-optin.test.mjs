@@ -302,6 +302,31 @@ test("a rewrite just above the prefix gate is absorbed, not published in full", 
   assert.equal(text, b);
 });
 
+test("every chat chunk carries the id the first chunk committed", async t => {
+  // Keepalives are written during the comments_only phase, before the provider identity
+  // arrives. The provider identity then carries its own id, which used to rewrite the id
+  // of every later chunk mid-stream (issue #101 review point 1).
+  const f = await fixture({ allowFailover: false, allowAutomaticRecovery: false, keepaliveHeadersDelayMs: 10 });
+  t.after(f.close);
+  f.app.provider.openTurn = () => ({
+    cancel() {},
+    events: (async function* () {
+      await new Promise(r => setTimeout(r, 80));
+      yield snapshot("Second try", { complete: true });
+      yield end;
+    })(),
+  });
+  const res = await f.api("/v1/chat/completions", { method: "POST",
+    body: { model: "gemini-argon", stream: true, messages: [{ role: "user", content: "hi" }] } });
+  assert.equal(res.status, 200);
+  const wire = await res.text();
+  const frames = wire.split("\n").filter(l => l.startsWith("data: {")).map(l => JSON.parse(l.slice(6)));
+  assert.ok(frames.length >= 3, `expected keepalive + data frames, saw ${frames.length}`);
+  const ids = [...new Set(frames.map(x => x.id))];
+  assert.equal(ids.length, 1, `one stream must carry one id, saw ${ids.join(", ")}`);
+  assert.ok(frames.some(x => x.choices?.[0]?.delta?.content === "Second try"));
+});
+
 test("tail holdback window scales with output and stays capped", async () => {
   const { tailHoldUtf8Bytes, STREAM_TAIL_HOLD_MIN_COMMIT_BYTES, STREAM_TAIL_HOLD_SMALL_BYTES,
     STREAM_TAIL_HOLD_MEDIUM_BYTES, STREAM_TAIL_HOLD_LARGE_BYTES } = await import("../src/gateway/native-stream-buffer.mjs");

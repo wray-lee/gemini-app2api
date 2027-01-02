@@ -246,10 +246,22 @@ export function createResponseDelivery(res, { route = 'chat', stream = false, in
     await write(res, chunk, signal, writeTimeoutMs, onWrite);
     armKeepalive();
   };
-  const responseId = () => meta.id.startsWith('resp_') ? meta.id : 'resp_' + meta.id.replace(/^chatcmpl-/, '');
-  const chatBase = () => ({ id: meta.id, object: 'chat.completion.chunk', created: meta.created, model: meta.model,
-    ...(meta.requestedReasoningEffort === undefined ? {} : { reasoning_effort: meta.requestedReasoningEffort }) });
-  const response = (status, error = null, incompleteDetails = null) => ({ id: responseId(), object: 'response', created_at: meta.created, status,
+  // The first chunk written to the wire commits the stream identity. Keepalives are emitted
+  // during the comments_only phase, before the provider identity arrives, and the attempt
+  // that opens the stream may fail over: every later chunk must carry the same id/created
+  // that the caller already saw, or a client keying the response by id breaks mid-stream.
+  let wireIdentity = null;
+  const pinWireIdentity = () => (wireIdentity ??= { id: meta.id, created: meta.created });
+  const responseId = () => {
+    const id = wireIdentity?.id ?? meta.id;
+    return id.startsWith('resp_') ? id : 'resp_' + id.replace(/^chatcmpl-/, '');
+  };
+  const chatBase = () => {
+    const identity = pinWireIdentity();
+    return { id: identity.id, object: 'chat.completion.chunk', created: identity.created, model: meta.model,
+      ...(meta.requestedReasoningEffort === undefined ? {} : { reasoning_effort: meta.requestedReasoningEffort }) };
+  };
+  const response = (status, error = null, incompleteDetails = null) => ({ id: responseId(), object: 'response', created_at: (wireIdentity ?? meta).created, status,
     error, ...(incompleteDetails ? { incomplete: true } : {}),
     incomplete_details: incompleteDetails, model: meta.model,
     output: output.map(item => ({ ...item, status: status === 'completed' ? 'completed' : 'incomplete' })),
